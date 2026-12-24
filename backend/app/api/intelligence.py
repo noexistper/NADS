@@ -8,7 +8,7 @@ from app.intelligence.task_analyzer import task_analyzer
 from app.intelligence.model_allocator import model_allocator
 from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 from app.database.model_selection_policy_repository import model_selection_policy_repository
 
 
@@ -103,7 +103,7 @@ async def understand_task(request: TaskRequest):
 
 @router.post("/execute", dependencies=[Depends(require_operator)])
 async def execute_understood_task(request: TaskExecutionRequest):
-    saved_policy = model_selection_policy_repository.get_policy()
+    saved_policy = model_selection_policy_repository.get_policy(get_current_principal_id())
     if saved_policy["selection_mode"] != "authorized_auto" and request.model_id is None:
         raise HTTPException(
             status_code=409,

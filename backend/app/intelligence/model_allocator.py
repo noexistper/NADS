@@ -5,6 +5,7 @@ from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.providers import provider_manager
 from app.database.model_selection_policy_repository import model_selection_policy_repository
+from app.security.api_key import get_current_principal_id
 
 
 class ModelAllocator:
@@ -32,7 +33,7 @@ class ModelAllocator:
 
         models = model_registry.list_all()
         excluded_ids = set(excluded_model_ids or [])
-        selection_policy = self.selection_policy_repository.get_policy()
+        selection_policy = self.selection_policy_repository.get_policy(get_current_principal_id())
         excluded_ids.update(selection_policy.get("excluded_model_ids", []))
         pinned_ids = set(selection_policy.get("pinned_model_ids", []))
         allowed_providers = {

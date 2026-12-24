@@ -20,7 +20,7 @@ from app.schemas.model import (
     ModelStatus,
     ProviderType,
 )
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 
 
 router = APIRouter(
@@ -78,10 +78,11 @@ class ModelSelectionPolicyUpdateRequest(BaseModel):
 
 
 @router.get("/selection-policy")
-async def get_model_selection_policy():
+async def get_model_selection_policy(role: str = Depends(require_api_key)):
+    owner_id = get_current_principal_id() if role != "admin" else None
     return {
-        "policy": model_selection_policy_repository.get_policy(),
-        "history": model_selection_policy_repository.list_history(20),
+        "policy": model_selection_policy_repository.get_policy(owner_id),
+        "history": model_selection_policy_repository.list_history(20, owner_id=owner_id),
     }
 
 
@@ -93,6 +94,7 @@ async def update_model_selection_policy(
     try:
         return model_selection_policy_repository.update_policy(
             values=request.model_dump(), actor_role=actor_role,
+            owner_id=get_current_principal_id() if actor_role != "admin" else None,
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

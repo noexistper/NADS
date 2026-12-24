@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
+from app.security.api_key import get_current_principal_id
 
 
 class ModelSelectionPolicyRepository:
@@ -32,10 +33,16 @@ class ModelSelectionPolicyRepository:
             if row.updated_at.tzinfo is None else row.updated_at.isoformat(),
         }
 
-    def get_policy(self):
+    @staticmethod
+    def _policy_id(owner_id: str | None) -> str:
+        return f"user:{owner_id}" if owner_id else "global"
+
+    def get_policy(self, owner_id: str | None = None):
         self._ensure()
         with self.sessions() as db:
-            row = db.get(ModelSelectionPolicy, "global")
+            row = db.get(ModelSelectionPolicy, self._policy_id(owner_id))
+            if row is None and owner_id is not None:
+                row = db.get(ModelSelectionPolicy, "global")
             if row is None:
                 return {
                     "selection_mode": "authorized_auto",
@@ -45,7 +52,7 @@ class ModelSelectionPolicyRepository:
                 }
             return self._snapshot(row)
 
-    def update_policy(self, *, values: dict, actor_role: str):
+    def update_policy(self, *, values: dict, actor_role: str, owner_id: str | None = None):
         self._ensure()
         allowed = {
             "selection_mode", "allowed_provider_names", "preferred_model_ids",
@@ -55,10 +62,11 @@ class ModelSelectionPolicyRepository:
             "manual", "recommend_then_confirm", "authorized_auto",
         }:
             raise ValueError("Model selection policy is invalid.")
+        policy_id = self._policy_id(owner_id)
         with self._lock, self.sessions.begin() as db:
-            row = db.get(ModelSelectionPolicy, "global")
+            row = db.get(ModelSelectionPolicy, policy_id)
             if row is None:
-                row = ModelSelectionPolicy(policy_id="global")
+                row = ModelSelectionPolicy(policy_id=policy_id)
                 db.add(row)
                 db.flush()
             for key, value in values.items():
@@ -66,14 +74,14 @@ class ModelSelectionPolicyRepository:
             row.updated_at = datetime.now(timezone.utc)
             snapshot = self._snapshot(row)
             db.add(ModelSelectionPolicyEvent(
-                policy_id="global", actor_role=actor_role,
+                policy_id=policy_id, actor_role=actor_role,
                 action="selection_policy_updated", snapshot=snapshot,
             ))
             db.flush()
             return snapshot
 
     def permission_reason(self, *, provider_name: str, model_id: str, execution_scope: str) -> str | None:
-        policy = self.get_policy()
+        policy = self.get_policy(get_current_principal_id())
         provider = provider_name.strip().casefold()
         allowed = {item.casefold() for item in policy["allowed_provider_names"]}
         if allowed and provider not in allowed:
@@ -89,11 +97,16 @@ class ModelSelectionPolicyRepository:
                 return "Model is outside the pinned model selection."
         return None
 
-    def list_history(self, limit=100):
+    def list_history(self, limit=100, owner_id: str | None = None):
         self._ensure()
         with self.sessions() as db:
+            statement = select(ModelSelectionPolicyEvent)
+            if owner_id is not None:
+                statement = statement.where(
+                    ModelSelectionPolicyEvent.policy_id.in_(["global", self._policy_id(owner_id)])
+                )
             rows = db.scalars(
-                select(ModelSelectionPolicyEvent)
+                statement
                 .order_by(ModelSelectionPolicyEvent.event_id.desc()).limit(limit)
             ).all()
             return [{

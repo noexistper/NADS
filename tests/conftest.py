@@ -30,7 +30,7 @@ def allow_deterministic_external_provider_fixtures(monkeypatch):
             return {"remaining_usd": 1_000_000.0}
 
     class TestSelectionPolicy:
-        def get_policy(self):
+        def get_policy(self, owner_id=None):
             return {
                 "selection_mode": "authorized_auto",
                 "allowed_provider_names": [],

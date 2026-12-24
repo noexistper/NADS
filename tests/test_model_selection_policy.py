@@ -15,6 +15,7 @@ from app.database.connection import Base
 from app.database.model_selection_policy_repository import ModelSelectionPolicyRepository
 from app.intelligence.model_registry import ModelRegistry
 from app.providers.provider_manager import ProviderExecutionNotAuthorized, ProviderManager
+from app.security.api_key import principal_scope
 from app.schemas.model import ModelRecord, ModelStatus
 
 
@@ -37,26 +38,52 @@ def test_selection_policy_and_actor_history_persist_in_additive_tables(tmp_path)
         history = repository.list_history()
         assert history[0]["actor_role"] == "operator"
         assert history[0]["snapshot"]["pinned_model_ids"] == ["lab:model-a"]
+
+        user_values = {
+            **values, "allowed_provider_names": ["private-user-provider"],
+            "pinned_model_ids": [], "excluded_model_ids": [], "local_only": False,
+        }
+        user_saved = repository.update_policy(
+            values=user_values, actor_role="operator", owner_id="credential_owner_a",
+        )
+        assert repository.get_policy("credential_owner_a") == user_saved
+        assert repository.get_policy("credential_owner_b") == saved
+        assert repository.list_history(owner_id="credential_owner_a")[0]["snapshot"] == user_saved
+        assert all(
+            item["snapshot"] != user_saved
+            for item in repository.list_history(owner_id="credential_owner_b")
+        )
+        with principal_scope("credential_owner_a"):
+            assert repository.permission_reason(
+                provider_name="private-user-provider", model_id="any:model", execution_scope="external",
+            ) is None
+            assert repository.permission_reason(
+                provider_name="private-lab", model_id="lab:model-a", execution_scope="local",
+            ) is not None
     finally:
         engine.dispose()
 
 
 def test_selection_policy_api_is_operator_writable_and_readable(monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "selection-admin")
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "selection-operator")
     monkeypatch.setenv("NADS_READONLY_API_KEY", "selection-reader")
 
     class Repository:
         def __init__(self):
             self.saved = None
+            self.requested_owners = []
 
-        def get_policy(self):
+        def get_policy(self, owner_id=None):
+            self.requested_owners.append(owner_id)
             return {"selection_mode": "authorized_auto", "allowed_provider_names": []}
 
-        def list_history(self, limit):
+        def list_history(self, limit, owner_id=None):
+            self.requested_owners.append(owner_id)
             return [{"action": "selection_policy_updated", "actor_role": "admin"}]
 
-        def update_policy(self, *, values, actor_role):
-            self.saved = (values, actor_role)
+        def update_policy(self, *, values, actor_role, owner_id=None):
+            self.saved = (values, actor_role, owner_id)
             return values
 
     repository = Repository()
@@ -74,13 +101,22 @@ def test_selection_policy_api_is_operator_writable_and_readable(monkeypatch):
     }
     reader = {"Authorization": "Bearer selection-reader"}
     admin = {"Authorization": "Bearer selection-admin"}
+    operator = {"Authorization": "Bearer selection-operator"}
 
     assert client.get("/api/v1/models/selection-policy", headers=reader).status_code == 200
+    assert client.get("/api/v1/models/selection-policy", headers=operator).status_code == 200
     assert client.put("/api/v1/models/selection-policy", headers=reader, json=request).status_code == 403
     saved = client.put("/api/v1/models/selection-policy", headers=admin, json=request)
     assert saved.status_code == 200
     assert saved.json()["allowed_provider_names"] == ["private-lab"]
-    assert repository.saved[1] == "admin"
+    assert repository.saved[1:] == ("admin", None)
+    user_saved = client.put("/api/v1/models/selection-policy", headers=operator, json=request)
+    assert user_saved.status_code == 200
+    assert repository.saved[1] == "operator"
+    assert repository.saved[2].startswith("credential_")
+    assert repository.requested_owners[0].startswith("credential_")
+    assert repository.requested_owners[2].startswith("credential_")
+    assert repository.requested_owners[0] != repository.requested_owners[2]
 
 
 def test_allocator_obeys_saved_pins_provider_scope_and_local_only(monkeypatch):
@@ -94,7 +130,7 @@ def test_allocator_obeys_saved_pins_provider_scope_and_local_only(monkeypatch):
         execution_scope = "local"
 
     class Policy:
-        def get_policy(self):
+        def get_policy(self, owner_id=None):
             return {
                 "selection_mode": "authorized_auto",
                 "allowed_provider_names": ["private-lab"],
@@ -146,7 +182,7 @@ def test_manual_policy_requires_model_choice_before_intelligence_execution(monke
     monkeypatch.setenv("NADS_API_KEY", "selection-admin")
 
     class Policy:
-        def get_policy(self):
+        def get_policy(self, owner_id=None):
             return {"selection_mode": "manual"}
 
     monkeypatch.setattr(intelligence_api, "model_selection_policy_repository", Policy())
@@ -163,7 +199,7 @@ def test_manual_policy_requires_model_choice_before_intelligence_execution(monke
 
 def test_manual_policy_blocks_unconfirmed_automatic_agent_team(monkeypatch):
     class Policy:
-        def get_policy(self):
+        def get_policy(self, owner_id=None):
             return {"selection_mode": "recommend_then_confirm"}
 
     monkeypatch.setattr(agents_api, "model_selection_policy_repository", Policy())

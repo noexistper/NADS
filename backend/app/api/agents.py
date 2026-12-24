@@ -154,7 +154,7 @@ async def recommend_collaboration_team(request: CollaborationRequest):
 
 
 def prepare_collaboration(request: CollaborationRequest) -> dict:
-    saved_policy = model_selection_policy_repository.get_policy()
+    saved_policy = model_selection_policy_repository.get_policy(get_current_principal_id())
     if request.agents is None and saved_policy["selection_mode"] != "authorized_auto":
         raise HTTPException(
             status_code=409,
