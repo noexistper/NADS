@@ -31,6 +31,7 @@ Updated: 2026-12-24
 - Weighted progress remains **69.50%** (previous **69.50%**); this is meaningful partial multimodal support but does not close multi-stage heterogeneous handover, binary output generation, or the broader weighted workflow acceptance criterion.
 - Deterministic artifact-DAG acceptance now covers image → vision → persisted text → text model and audio → transcription → persisted text → text model. Binary outputs, speech/video artifact inputs, and broader conversions remain incomplete.
 - Latest artifact dispatch targeted suite: **25 passed**; full regression after this acceptance coverage: **445 passed, 10 expected skips**.
+- Latest implementation checkpoint: `b3bd1b4 Verify heterogeneous media artifact pipelines`; documentation checkpoint: `79fba26 Record heterogeneous artifact pipeline acceptance`.
 
 ## Current workspace ownership work
 

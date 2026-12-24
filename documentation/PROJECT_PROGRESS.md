@@ -132,8 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: pending heterogeneous artifact-DAG checkpoint.
+- Latest implementation checkpoint: `b3bd1b4 Verify heterogeneous media artifact pipelines`.
 - Latest full regression: **445 passed, 10 expected skips**; latest targeted artifact dispatch: **25 passed**; selection-policy/allocator/provider/job tests: **77 passed**.
+- Latest documentation checkpoint: `79fba26 Record heterogeneous artifact pipeline acceptance`.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 
 ## Known limitations and blockers
