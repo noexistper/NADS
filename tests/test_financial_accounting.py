@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import importlib
 
 from fastapi import FastAPI
@@ -15,7 +16,7 @@ import app.api.models as models_api
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from app.database.connection import Base
+from app.database.connection import Base, upgrade_financial_scope_schema
 from app.database.execution_history_repository import ExecutionHistoryRepository
 from app.database.financial_policy_repository import FinancialPolicyError, FinancialPolicyRepository
 import app.api.financial as financial_api
@@ -158,18 +159,24 @@ def test_provider_model_and_project_budgets_reserve_settle_and_reconcile(tmp_pat
     policy.update_policy(enabled=True, max_spend_usd=5.0, actor_role="operator")
     policy.configure_budget(scope_type="provider", scope_id="Custom-Gateway", max_spend_usd=2.0,
                             actor_role="operator")
+    policy.configure_budget(scope_type="provider", scope_id="custom-gateway", max_spend_usd=0.8,
+                            actor_role="operator", period="daily")
     policy.configure_budget(scope_type="model", scope_id="private:model-r3", max_spend_usd=1.0,
                             actor_role="operator")
     policy.configure_budget(scope_type="project", scope_id="project-a", max_spend_usd=0.8,
                             actor_role="operator")
     reservation = policy.reserve(provider="custom-gateway", model_id="private:model-r3",
                                  project_id="project-a", amount_usd=0.7)
-    with pytest.raises(FinancialPolicyError, match="project spending budget"):
+    with pytest.raises(FinancialPolicyError, match="provider spending budget"):
         policy.reserve(provider="custom-gateway", model_id="private:model-r3",
                        project_id="project-a", amount_usd=0.2)
     policy.settle(reservation, None, "unknown")
     budgets = {f"{row['scope_type']}:{row['scope_id']}": row for row in policy.list_budgets()}
     assert budgets["provider:custom-gateway"]["reserved_usd"] == pytest.approx(0.7)
+    daily = next(row for row in policy.list_budgets()
+                 if row["scope_type"] == "provider" and row["period"] == "daily")
+    assert daily["reserved_usd"] == pytest.approx(0.7)
+    assert daily["window_key"] == datetime.now(timezone.utc).strftime("%Y-%m-%d")
     assert budgets["model:private:model-r3"]["reserved_usd"] == pytest.approx(0.7)
     assert budgets["project:project-a"]["reserved_usd"] == pytest.approx(0.7)
     policy.reconcile(reservation, 0.6, "provider_reported", "operator")
@@ -177,6 +184,40 @@ def test_provider_model_and_project_budgets_reserve_settle_and_reconcile(tmp_pat
     assert budgets["provider:custom-gateway"]["spent_usd"] == pytest.approx(0.6)
     assert budgets["model:private:model-r3"]["reserved_usd"] == 0
     assert budgets["project:project-a"]["remaining_usd"] == pytest.approx(0.2)
+    engine.dispose()
+
+
+def test_periodic_budget_keys_advance_by_utc_day_and_month():
+    first = datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)
+    next_day = datetime(2027, 1, 1, 0, 1, tzinfo=timezone.utc)
+    assert FinancialPolicyRepository._scope_key("provider", "gateway", "daily", first) != \
+           FinancialPolicyRepository._scope_key("provider", "gateway", "daily", next_day)
+    assert FinancialPolicyRepository._scope_key("provider", "gateway", "monthly", first) != \
+           FinancialPolicyRepository._scope_key("provider", "gateway", "monthly", next_day)
+    assert FinancialPolicyRepository._scope_key("provider", "gateway", "lifetime", first) == \
+           FinancialPolicyRepository._scope_key("provider", "gateway", "lifetime", next_day)
+
+
+def test_financial_scope_period_schema_upgrade_preserves_existing_rows(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-budget.sqlite'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE financial_scoped_budgets (scope_key VARCHAR(600) PRIMARY KEY, "
+            "scope_type VARCHAR(24) NOT NULL, scope_id VARCHAR(512) NOT NULL, "
+            "max_spend_usd FLOAT NOT NULL, spent_usd FLOAT NOT NULL, reserved_usd FLOAT NOT NULL, "
+            "updated_at DATETIME NOT NULL)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO financial_scoped_budgets VALUES "
+            "('provider:legacy', 'provider', 'legacy', 3.0, 0.5, 0.25, '2026-12-24')"
+        )
+    upgrade_financial_scope_schema(engine)
+    with engine.connect() as connection:
+        row = connection.exec_driver_sql(
+            "SELECT scope_key, spent_usd, reserved_usd, period, window_key "
+            "FROM financial_scoped_budgets"
+        ).one()
+    assert tuple(row) == ("provider:legacy", 0.5, 0.25, "lifetime", "all")
     engine.dispose()
 
 

@@ -1057,7 +1057,7 @@ async function loadFinancialPolicy() {
   for (const budget of scopedBudgets.budgets || []) {
     const item = document.createElement("article");
     item.className = "list-item";
-    appendText(item, "strong", `${budget.scope_type}: ${budget.scope_id}`);
+    appendText(item, "strong", `${budget.scope_type}: ${budget.scope_id} (${budget.period || "lifetime"}${budget.window_key !== "all" ? ` · ${budget.window_key}` : ""})`);
     appendText(item, "p", `Ceiling $${budget.max_spend_usd}; spent $${budget.spent_usd}; reserved $${budget.reserved_usd}; remaining $${budget.remaining_usd}.`);
     budgetContainer.append(item);
   }
@@ -1522,6 +1522,7 @@ byId("scopedBudgetForm").addEventListener("submit", async (event) => {
         scope_type: byId("budgetScopeType").value,
         scope_id: byId("budgetScopeId").value.trim(),
         max_spend_usd: Number(byId("budgetScopeMaximum").value),
+        period: byId("budgetScopePeriod").value,
       }),
     });
     await loadFinancialPolicy();

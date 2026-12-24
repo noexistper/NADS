@@ -40,6 +40,7 @@ class FinancialScopedBudgetRequest(BaseModel):
     scope_type: Literal["provider", "model", "project"]
     scope_id: str = Field(min_length=1, max_length=512)
     max_spend_usd: float = Field(gt=0, le=1_000_000)
+    period: Literal["lifetime", "daily", "monthly"] = "lifetime"
 
 
 @router.get("/policy")
@@ -90,6 +91,7 @@ def configure_financial_budget(
             scope_id=request.scope_id,
             max_spend_usd=request.max_spend_usd,
             actor_role=actor_role,
+            period=request.period,
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error

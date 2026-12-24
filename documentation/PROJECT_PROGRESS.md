@@ -4,11 +4,11 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 56% (56.13 published weighted points; arithmetic correction below)
+**Previous checkpoint estimate:** 58% (58.00 weighted points)
 **Current verified estimate:** 58% (58.00 weighted points)
 **Remaining:** 42% (42.00 weighted points)
 
-The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; this checkpoint corrects that arithmetic. The provider contract criterion rises from 50% to 75%; the financial criterion is 75% because budgets remain lifetime-only and project scope is absent from generic workflows.
+The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; that arithmetic was corrected in the last checkpoint. Financial ceilings now cover lifetime, daily, and monthly windows, but user attribution and project identity for generic workflows remain incomplete.
 
 | Major component | Weight | Criterion scores (four equally weighted) | Component | Weighted points |
 | --- | ---: | --- | ---: | ---: |
@@ -20,7 +20,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted selection and external-execution/spend policies with audit history 75% | 68.75% | 5.50 |
 | General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% | 50% | 5.00 |
 | Resource management | 8 | host/container monitoring/history 75%; resource admission/single inference 75%; provider limits/reservations/residency 25%; adaptive resource-aware concurrency 0% | 43.75% | 3.50 |
-| Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persistent global/provider/model/workspace ceilings, atomic reservations, reconciliation and history 75% (lifetime only; project identity is unavailable to non-workspace workflows) | 81.25% | 8.13 |
+| Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persistent global/provider/model/workspace lifetime, daily, and monthly ceilings, atomic reservations, reconciliation and history 75% (user attribution and non-workspace project identity remain) | 81.25% | 8.13 |
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
@@ -39,8 +39,8 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 - Provider execution defaults to denying external providers unless explicitly authorized. Text, embeddings, image/audio/video, benchmarks, collaboration and workspace entry points carry the opt-in, and a persistent global external-call policy plus spend ceiling is also required. Reservations are made before dispatch, costs settle against them, and unknown costs hold reservations until operator reconciliation. Policy changes are durably attributed to the operator role. Background project automation remains local-only by default.
 - The dashboard exposes a distinct operator-only, one-request external execution authorization control. The authorization is cleared as soon as an execution request is composed, and recommendation-only requests do not carry it.
 - Persistent financial reservations use SQLite `BEGIN IMMEDIATE` around budget read/modify/write operations, so separate server connections cannot reserve against the same stale remaining balance. A two-repository concurrent reservation test verifies the spending ceiling.
-- Operator-configured provider, model, and project/workspace budgets persist in additive tables. The central external-call reservation checks each matching configured scope in the same transaction as the global policy. Workspace-bound generation, repair, planning, artifact dispatch, and lifecycle tasks supply their workspace scope. Settlement/reconciliation updates linked scopes; unknown costs hold all reservations.
-- Financial dashboard and protected API list and configure scoped ceilings. API tests verify read-only writes are denied. The scopes use lifetime totals; there is no daily/monthly reset, per-user accounting, or project identity for generic non-workspace workflows.
+- Operator-configured provider, model, and project/workspace budgets persist in additive tables and support lifetime, daily, and monthly UTC windows. The central external-call reservation checks each matching configured scope in the same transaction as the global policy. Workspace-bound generation, repair, planning, artifact dispatch, and lifecycle tasks supply their workspace scope. Settlement/reconciliation updates linked scopes; unknown costs hold all reservations. An additive migration preserves older scoped rows as lifetime records.
+- Financial dashboard and protected API list and configure scoped ceilings. API tests verify read-only writes are denied. Per-user accounting and project identity for generic non-workspace workflows remain unavailable.
 - Financial dashboard now lists persisted external execution reservations and offers operator-only reconciliation for active or unknown-held reservations. Reconciliation requires an amount and explicit evidence basis; read-only users cannot submit it.
 - Operator-managed model-selection policy persists selection mode, allowed providers, preferred and pinned model IDs, exclusions and local-only scope, with actor-attributed history. The allocator honors constraints/preferences, central provider execution fails closed if policy denies a model/provider, and manual/recommend-confirm modes require an explicit model/team before execution.
 - Evidence-based evaluator snapshots are durably stored per model with a stable fingerprint, method, result and timestamp. Identical repeated assessments are deduplicated; changed capability/evaluation results create a new history item. Evaluation does not invoke inference, and the dashboard shows current evidence plus persisted history.
@@ -64,26 +64,26 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 1. Extend artifact dispatch beyond text/plain with trusted format adapters, schema validation, capability checks, and explicit handover controls; never convert binary content implicitly.
 2. Extend durable lifecycle history to provider/model evaluation evidence; add per-user policy changes and approvals as an auditable timeline.
 3. Extend global selection policy with user/project/provider scopes, privacy/data-sharing policy and revocation; global constraints and per-request external execution authorization are enforced.
-4. Add daily/monthly and user-aware budgets, and propagate reliable project identity to non-workspace workflows; provider/model/workspace lifetime budgets are implemented.
+4. Add user-aware budgets and propagate reliable project identity to non-workspace workflows; provider/model/workspace lifetime, daily, and monthly budgets are implemented.
 5. Trusted explicit plugin mechanism, external-agent interfaces, execution streaming/cancel and provider rate-limit contracts.
 6. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
 7. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
 
 ## Current milestone
 
-Optional adapter contracts are the current milestone after provider/model/project financial scopes. NADS verifies declared streaming/cancel/report support against implemented methods. Runtime dispatch for these interfaces and trusted plugin onboarding remain pending.
+Daily and monthly provider/model/project budget windows are the current milestone after truthful provider adapter contracts. Existing global and scoped authorization remains required; per-user scopes and project identity outside workspace execution remain.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Scoped financial/workspace/artifact/task-executor targeted tests: **59 passed**; the focused `ProviderManager` denial test verifies an exhausted model scope blocks dispatch before provider execution. Provider-manager/adapter/custom-provider tests: **36 passed**. Latest full regression: **353 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- Financial scoped-budget suite: **12 passed**, including UTC window boundaries and migration preservation; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **355 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: adapter-contract code/docs are pending the current milestone checkpoint; financial checkpoints are `cbad1b8` and `99fbcdd`.
+- Latest implementation checkpoint: `e79454c Validate provider adapter capability contracts`; periodic financial window changes are pending this milestone checkpoint.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

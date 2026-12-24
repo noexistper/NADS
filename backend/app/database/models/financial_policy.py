@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String
+from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.connection import Base
@@ -57,6 +57,8 @@ class FinancialScopedBudget(Base):
     max_spend_usd: Mapped[float] = mapped_column(Float, nullable=False)
     spent_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     reserved_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    period: Mapped[str] = mapped_column(String(12), nullable=False, default="lifetime", server_default="lifetime")
+    window_key: Mapped[str] = mapped_column(String(10), nullable=False, default="all", server_default="all")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 

@@ -495,6 +495,12 @@
               </select>
               <label for="budgetScopeId">Provider, model, or project identifier</label>
               <input id="budgetScopeId" maxlength="512" required>
+              <label for="budgetScopePeriod">Budget period</label>
+              <select id="budgetScopePeriod">
+                <option value="lifetime">Lifetime</option>
+                <option value="daily">Daily</option>
+                <option value="monthly">Monthly</option>
+              </select>
               <label for="budgetScopeMaximum">USD ceiling</label>
               <input id="budgetScopeMaximum" type="number" min="0.000001" max="1000000" step="0.01" required>
               <button class="button secondary" type="submit" disabled>Save scoped budget</button>

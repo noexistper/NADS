@@ -109,16 +109,22 @@ class FinancialPolicyRepository:
             return snapshot
 
     @staticmethod
-    def _scope_key(scope_type: str, scope_id: str) -> str:
+    def _scope_key(scope_type: str, scope_id: str, period: str = "lifetime", now: datetime | None = None) -> str:
         if scope_type == "provider":
             scope_id = scope_id.strip().lower()
-        return f"{scope_type}:{scope_id}"
+        if period == "lifetime":
+            return f"{scope_type}:{scope_id}"
+        now = now or datetime.now(timezone.utc)
+        window = now.strftime("%Y-%m-%d" if period == "daily" else "%Y-%m")
+        return f"{scope_type}:{scope_id}:{period}:{window}"
 
     @staticmethod
     def _scope_snapshot(row: FinancialScopedBudget) -> dict:
         return {
             "scope_type": row.scope_type,
             "scope_id": row.scope_id,
+            "period": row.period,
+            "window_key": row.window_key,
             "max_spend_usd": row.max_spend_usd,
             "spent_usd": row.spent_usd,
             "reserved_usd": row.reserved_usd,
@@ -135,7 +141,10 @@ class FinancialPolicyRepository:
             )).all()
             return [self._scope_snapshot(row) for row in rows]
 
-    def configure_budget(self, *, scope_type: str, scope_id: str, max_spend_usd: float, actor_role: str) -> dict:
+    def configure_budget(
+        self, *, scope_type: str, scope_id: str, max_spend_usd: float,
+        actor_role: str, period: str = "lifetime",
+    ) -> dict:
         self._ensure()
         scope_type = scope_type.strip().lower() if isinstance(scope_type, str) else ""
         scope_id = scope_id.strip() if isinstance(scope_id, str) else ""
@@ -143,15 +152,23 @@ class FinancialPolicyRepository:
             scope_id = scope_id.lower()
         if scope_type not in {"provider", "model", "project"} or not scope_id or len(scope_id) > 512:
             raise ValueError("Budget scope must be provider, model, or project with a bounded identifier.")
+        period = period.strip().lower() if isinstance(period, str) else ""
+        if period not in {"lifetime", "daily", "monthly"}:
+            raise ValueError("Budget period must be lifetime, daily, or monthly.")
         if isinstance(max_spend_usd, bool) or not isinstance(max_spend_usd, (int, float)) \
                 or not math.isfinite(float(max_spend_usd)) or not 0 < max_spend_usd <= 1_000_000:
             raise ValueError("Scoped budget must be finite, positive, and at most 1,000,000 USD.")
-        key = self._scope_key(scope_type, scope_id)
+        now = datetime.now(timezone.utc)
+        key = self._scope_key(scope_type, scope_id, period, now)
+        window_key = "all" if period == "lifetime" else now.strftime(
+            "%Y-%m-%d" if period == "daily" else "%Y-%m"
+        )
         with self._write_transaction() as db:
             row = db.get(FinancialScopedBudget, key)
             if row is None:
                 row = FinancialScopedBudget(scope_key=key, scope_type=scope_type, scope_id=scope_id,
-                                            max_spend_usd=float(max_spend_usd))
+                                            max_spend_usd=float(max_spend_usd), period=period,
+                                            window_key=window_key)
                 db.add(row)
                 db.flush()
             elif max_spend_usd < row.spent_usd + row.reserved_usd:
@@ -180,9 +197,12 @@ class FinancialPolicyRepository:
                 raise FinancialPolicyError("External execution is disabled by the persistent financial policy.")
             if row.spent_usd + row.reserved_usd + amount_usd > row.max_spend_usd:
                 raise FinancialPolicyError("Configured external-provider spending budget is exhausted.")
-            scope_keys = [self._scope_key("provider", provider), self._scope_key("model", model_id)]
+            scopes = [("provider", provider), ("model", model_id)]
             if project_id:
-                scope_keys.append(self._scope_key("project", project_id))
+                scopes.append(("project", project_id))
+            scope_keys = [self._scope_key(scope_type, scope_id, period)
+                          for scope_type, scope_id in scopes
+                          for period in ("lifetime", "daily", "monthly")]
             scoped_rows = [db.get(FinancialScopedBudget, key) for key in scope_keys]
             for scoped in scoped_rows:
                 if scoped and scoped.spent_usd + scoped.reserved_usd + amount_usd > scoped.max_spend_usd:

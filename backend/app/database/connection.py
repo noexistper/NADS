@@ -53,6 +53,7 @@ def create_database():
     Base.metadata.create_all(bind=engine)
     upgrade_model_record_schema(engine)
     upgrade_agent_job_schema(engine)
+    upgrade_financial_scope_schema(engine)
 
 
 def upgrade_agent_job_schema(target_engine):
@@ -64,6 +65,23 @@ def upgrade_agent_job_schema(target_engine):
     if "result" not in columns:
         with target_engine.begin() as connection:
             connection.exec_driver_sql("ALTER TABLE agent_jobs ADD COLUMN result JSON")
+
+
+def upgrade_financial_scope_schema(target_engine):
+    """Add period metadata to existing scoped budget rows without replacing data."""
+    inspector = inspect(target_engine)
+    if "financial_scoped_budgets" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("financial_scoped_budgets")}
+    with target_engine.begin() as connection:
+        if "period" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE financial_scoped_budgets ADD COLUMN period VARCHAR(12) NOT NULL DEFAULT 'lifetime'"
+            )
+        if "window_key" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE financial_scoped_budgets ADD COLUMN window_key VARCHAR(10) NOT NULL DEFAULT 'all'"
+            )
 
 
 def upgrade_model_record_schema(target_engine):
