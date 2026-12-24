@@ -43,7 +43,10 @@ def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     with ThreadPoolExecutor(max_workers=2) as pool:
         claims = list(pool.map(lambda _: repo.claim_next(0), range(2)))
     assert claims.count(None) == 1
-    assert (first["job_id"], {"task": "First"}) in claims
+    first_claim = next(claim for claim in claims if claim is not None)
+    assert first_claim[0] == first["job_id"]
+    assert first_claim[1]["task"] == "First"
+    assert len(first_claim[1]["_lease_id"]) == 32
     assert not repo.cancel(first["job_id"])
     repo.recover_expired()
     repo.finish(first["job_id"], "completed")
@@ -63,6 +66,7 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
     })
     claimed = repo.claim_next(600)
     assert claimed[0] == job["job_id"]
+    old_lease_id = claimed[1]["_lease_id"]
     first = {
         "index": 0, "provider": "private", "model_id": "private:a", "success": True,
         "output": {"parts": [{"content_kind": "structured_data", "format": "application/json",
@@ -72,9 +76,9 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
                                    "format": "application/json", "provenance": {},
                                }}]},
     }
-    assert repo.checkpoint_pipeline_stage(job["job_id"], first)
-    assert repo.checkpoint_pipeline_stage(job["job_id"], first)
-    assert not repo.checkpoint_pipeline_stage(job["job_id"], {**first, "index": 1})
+    assert repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, first)
+    assert repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, first)
+    assert not repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, {**first, "index": 1})
     repo.finish(job["job_id"], "interrupted", "simulated restart")
 
     assert repo.resume(job["job_id"], paid_execution_authorized=False)
@@ -82,7 +86,12 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
     assert payload["completed_stages"] == [first]
     assert payload["paid_execution_authorized"] is False
     assert payload["resume_count"] == 1
-    assert repo.claim_next(600)[0] == job["job_id"]
+    next_claim = repo.claim_next(600)
+    assert next_claim[0] == job["job_id"]
+    assert next_claim[1]["_lease_id"] != old_lease_id
+    assert not repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, first)
+    repo.finish(job["job_id"], "completed", lease_id=old_lease_id)
+    assert repo.get(job["job_id"])["status"] == "running"
     repo.finish(job["job_id"], "interrupted", "second interruption")
     assert repo.resume(job["job_id"], paid_execution_authorized=False)
     repo.claim_next(600)
@@ -125,7 +134,9 @@ def test_agent_job_result_column_migration_preserves_queued_rows(tmp_path):
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM agent_jobs")) == 1
         assert connection.scalar(text("SELECT result FROM agent_jobs WHERE job_id='existing-job'")) is None
-    assert "result" in {column["name"] for column in inspect(engine).get_columns("agent_jobs")}
+    columns = {column["name"] for column in inspect(engine).get_columns("agent_jobs")}
+    assert "result" in columns
+    assert "lease_id" in columns
     engine.dispose()
 
 

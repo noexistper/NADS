@@ -97,6 +97,7 @@ class AgentJobWorker:
                     "cancelled",
                     "Development session is not active.",
                     clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
+                    lease_id=payload.get("_lease_id"),
                 )
                 return True
             if payload.get("job_type") == "artifact_pipeline":
@@ -108,6 +109,7 @@ class AgentJobWorker:
                 )
                 self.repository.finish(
                     job_id, "completed" if result.get("success") else "failed", result=result,
+                    lease_id=payload.get("_lease_id"),
                 )
             elif payload.get("job_type") == "workspace_repair":
                 if self.workspace_repair_handler is None:
@@ -125,6 +127,7 @@ class AgentJobWorker:
                     status,
                     result=self._workspace_repair_summary(payload, result),
                     clear_snapshot=True,
+                    lease_id=payload.get("_lease_id"),
                 )
                 if session_id:
                     task_status = (
@@ -150,6 +153,7 @@ class AgentJobWorker:
                 self.repository.finish(
                     job_id, "completed" if task_status in {"completed", "review_required"} else "failed",
                     result=summary, clear_snapshot=True,
+                    lease_id=payload.get("_lease_id"),
                 )
                 if session_id:
                     self.development_sessions.finish_task(
@@ -161,7 +165,7 @@ class AgentJobWorker:
                     raise RuntimeError("Agent job type is unsupported.")
                 collaboration_payload = {
                     key: value for key, value in payload.items()
-                    if key not in {"job_type", "budget_user_id", "reassignment_history"}
+                    if key not in {"job_type", "budget_user_id", "reassignment_history", "_lease_id"}
                 }
                 result = await asyncio.wait_for(
                     self.engine.run(run_id=job_id, **collaboration_payload),
@@ -170,7 +174,10 @@ class AgentJobWorker:
                 status = result["status"]
                 if status not in {"completed", "partial", "failed"}:
                     raise RuntimeError("Collaboration returned an invalid job status.")
-                self.repository.finish(job_id, status, result={"run_id": job_id, "status": status})
+                self.repository.finish(
+                    job_id, status, result={"run_id": job_id, "status": status},
+                    lease_id=payload.get("_lease_id"),
+                )
         except asyncio.CancelledError:
             action = self._cancel_reasons.pop(job_id, None)
             if action:
@@ -178,6 +185,7 @@ class AgentJobWorker:
                 self.repository.finish(
                     job_id, "interrupted" if action == "pause" else "cancelled", message,
                     clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
+                    lease_id=payload.get("_lease_id"),
                 )
                 if payload.get("session_id") and self.development_sessions is not None:
                     self.development_sessions.finish_task(
@@ -189,6 +197,7 @@ class AgentJobWorker:
             self.repository.finish(
                 job_id, "interrupted", "Worker shut down.",
                 clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
+                lease_id=payload.get("_lease_id"),
             )
             if payload.get("session_id") and self.development_sessions is not None:
                 self.development_sessions.finish_task(
@@ -202,6 +211,7 @@ class AgentJobWorker:
                 "interrupted" if payload.get("job_type") == "artifact_pipeline" else "failed",
                 "Job reached its execution deadline.",
                 clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
+                lease_id=payload.get("_lease_id"),
             )
             if payload.get("session_id") and self.development_sessions is not None:
                 self.development_sessions.finish_task(
@@ -213,6 +223,7 @@ class AgentJobWorker:
             self.repository.finish(
                 job_id, "failed", "Job could not complete.",
                 clear_snapshot=payload.get("job_type") == "workspace_repair",
+                lease_id=payload.get("_lease_id"),
             )
             if payload.get("session_id") and self.development_sessions is not None:
                 self.development_sessions.finish_task(

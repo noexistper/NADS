@@ -16,5 +16,6 @@ class AgentJob(Base):
     finished_at: Mapped[str | None] = mapped_column(String(40))
     expires_at: Mapped[str | None] = mapped_column(String(40))
     run_id: Mapped[str | None] = mapped_column(String(32))
+    lease_id: Mapped[str | None] = mapped_column(String(32))
     error: Mapped[str | None] = mapped_column(String(250))
     result: Mapped[dict | None] = mapped_column(JSON)

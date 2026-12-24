@@ -78,14 +78,16 @@ def upgrade_collaboration_run_schema(target_engine):
 
 
 def upgrade_agent_job_schema(target_engine):
-    """Add durable result storage to older agent-job tables without rewriting rows."""
+    """Add durable result and lease-fencing fields without rewriting existing job rows."""
     inspector = inspect(target_engine)
     if "agent_jobs" not in inspector.get_table_names():
         return
     columns = {column["name"] for column in inspector.get_columns("agent_jobs")}
-    if "result" not in columns:
-        with target_engine.begin() as connection:
+    with target_engine.begin() as connection:
+        if "result" not in columns:
             connection.exec_driver_sql("ALTER TABLE agent_jobs ADD COLUMN result JSON")
+        if "lease_id" not in columns:
+            connection.exec_driver_sql("ALTER TABLE agent_jobs ADD COLUMN lease_id VARCHAR(32)")
 
 
 def upgrade_development_session_schema(target_engine):

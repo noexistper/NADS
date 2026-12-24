@@ -71,13 +71,20 @@ class AgentJobRepository:
             job = db.get(AgentJob, job_id)
             return dict(job.payload) if job is not None else None
 
-    def checkpoint_pipeline_stage(self, job_id: str, stage: dict) -> bool:
+    def checkpoint_pipeline_stage(self, job_id: str, lease_id: str, stage: dict) -> bool:
         """Persist a bounded artifact-reference stage result while its job lease is active."""
-        if not isinstance(stage, dict) or not isinstance(stage.get("index"), int):
+        if (
+            not isinstance(stage, dict)
+            or isinstance(stage.get("index"), bool)
+            or not isinstance(stage.get("index"), int)
+        ):
             return False
         with self.sessions.begin() as db:
             job = db.get(AgentJob, job_id)
-            if job is None or job.status != "running" or job.payload.get("job_type") != "artifact_pipeline":
+            if (
+                job is None or job.status != "running" or job.lease_id != lease_id
+                or job.payload.get("job_type") != "artifact_pipeline"
+            ):
                 return False
             payload = dict(job.payload)
             completed = list(payload.get("completed_stages", []))
@@ -128,6 +135,7 @@ class AgentJobRepository:
 
     def claim_next(self, lease_seconds: int) -> tuple[str, dict] | None:
         now = utc_now()
+        lease_id = uuid4().hex
         next_id = (
             select(AgentJob.job_id)
             .where(AgentJob.status == "queued")
@@ -143,17 +151,21 @@ class AgentJobRepository:
                 started_at=now.isoformat(),
                 expires_at=(now + timedelta(seconds=lease_seconds)).isoformat(),
                 run_id=AgentJob.job_id,
+                lease_id=lease_id,
             )
-            .returning(AgentJob.job_id, AgentJob.payload)
+            .returning(AgentJob.job_id, AgentJob.payload, AgentJob.lease_id)
         )
         with self.sessions.begin() as db:
             row = db.execute(claim).first()
-            return (row.job_id, row.payload) if row is not None else None
+            if row is None:
+                return None
+            return (row.job_id, {**dict(row.payload), "_lease_id": row.lease_id})
 
     def finish(
         self, job_id: str, status: str, error: str | None = None,
         result: dict | None = None,
         clear_snapshot: bool = False,
+        lease_id: str | None = None,
     ) -> None:
         with self.sessions.begin() as db:
             values = {
@@ -161,6 +173,7 @@ class AgentJobRepository:
                 "error": error,
                 "result": result,
                 "finished_at": utc_now().isoformat(),
+                "lease_id": None,
             }
             if clear_snapshot:
                 job = db.get(AgentJob, job_id)
@@ -168,11 +181,10 @@ class AgentJobRepository:
                     payload = dict(job.payload)
                     payload.pop("snapshot", None)
                     values["payload"] = payload
-            db.execute(
-                update(AgentJob)
-                .where(AgentJob.job_id == job_id, AgentJob.status == "running")
-                .values(**values)
-            )
+            query = update(AgentJob).where(AgentJob.job_id == job_id, AgentJob.status == "running")
+            if lease_id is not None:
+                query = query.where(AgentJob.lease_id == lease_id)
+            db.execute(query.values(**values))
 
     def cancel(self, job_id: str) -> bool:
         with self.sessions.begin() as db:
@@ -214,7 +226,9 @@ class AgentJobRepository:
                 return False
             payload = dict(job.payload)
             if payload.get("job_type") == "artifact_pipeline":
-                resume_count = int(payload.get("resume_count", 0))
+                resume_count = payload.get("resume_count", 0)
+                if isinstance(resume_count, bool) or not isinstance(resume_count, int) or resume_count < 0:
+                    return False
                 if resume_count >= 2:
                     return False
                 payload["resume_count"] = resume_count + 1
@@ -226,7 +240,7 @@ class AgentJobRepository:
                 .where(AgentJob.job_id == job_id, AgentJob.status == job.status)
                 .values(
                     status="queued", started_at=None, finished_at=None, expires_at=None,
-                    run_id=None, error=None, result=None, payload=payload,
+                    run_id=None, lease_id=None, error=None, result=None, payload=payload,
                 )
             )
             return result.rowcount == 1
@@ -302,6 +316,7 @@ class AgentJobRepository:
                 payload.pop("snapshot", None)
                 job.payload = payload
                 job.status = "interrupted"
+                job.lease_id = None
                 job.error = "Worker lease expired. Submit a new job to run it again."
                 job.finished_at = now
         return recovered

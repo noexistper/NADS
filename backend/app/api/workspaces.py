@@ -2026,7 +2026,9 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         models.append(ModelRecord.model_validate(stored))
 
     async def checkpoint(stage_result: dict):
-        if not agent_job_repository.checkpoint_pipeline_stage(payload["job_id"], stage_result):
+        if not agent_job_repository.checkpoint_pipeline_stage(
+            payload["job_id"], payload.get("_lease_id"), stage_result,
+        ):
             raise RuntimeError("Could not persist the completed pipeline stage checkpoint.")
 
     return await artifact_dispatch_service.dispatch_pipeline(
