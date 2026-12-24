@@ -173,7 +173,7 @@ function setOperatorAccess(allowed) {
     button.disabled = !canOperate;
   }
   for (const formId of [
-    "taskForm",
+    "taskForm", "projectForm",
     "collaborationForm",
     "customProviderForm",
     "benchmarkForm", "uploadMediaForm", "benchmarkDefinitionForm",
@@ -1392,6 +1392,69 @@ async function loadExecutionCostSummary() {
   ].join("\n");
 }
 
+let workflowProjects = new Map();
+
+async function loadProjects(selected = byId("workflowProject").value) {
+  const session = dashboardSession;
+  const data = await api("/api/v1/financial/projects");
+  if (session !== dashboardSession) return;
+  workflowProjects = new Map(data.projects.map(item => [item.project_id, item]));
+  const select = byId("workflowProject");
+  select.replaceChildren(new Option("No project selected", ""),
+    ...data.projects.map(item => new Option(item.name, item.project_id)));
+  if (workflowProjects.has(selected)) select.value = selected;
+  renderProject();
+}
+
+function renderProject() {
+  const id = byId("workflowProject").value;
+  const row = workflowProjects.get(id);
+  byId("projectSave").textContent = row ? "Save project" : "Create project";
+  byId("projectName").value = row?.name || "";
+  byId("projectObjective").value = row?.objective || "";
+  byId("projectLocal").checked = row?.policy.local_only ?? true;
+  byId("projectPause").checked = row?.policy.paused ?? false;
+  byId("projectProviders").value = (row?.policy.allowed_providers || []).join("\n");
+  byId("projectExcluded").value = (row?.policy.excluded_models || []).join("\n");
+  byId("projectSummary").textContent = row
+    ? [id, row.policy.paused ? "Paused" : "Active", row.policy.local_only ? "Local only" : "External calls require approval", row.objective].join(" / ")
+    : "Select a project to scope objectives, model teams and text benchmarks. Workspace workflows use their own scope.";
+  for (const field of ["taskBudgetScope", "collaborationBudgetScope", "benchmarkBudgetScope"]) {
+    byId(field).value = id;
+    byId(field).readOnly = !!id;
+  }
+  byId("projectJobFilter").disabled = !id;
+  if (!id) byId("projectJobFilter").checked = false;
+  if (row) {
+    byId("taskInput").value = row.objective.slice(0, 10000);
+    byId("collaborationTask").value = row.objective;
+    byId("budgetScopeType").value = "project";
+    byId("budgetScopeId").value = id;
+  }
+}
+
+byId("workflowProject").addEventListener("change", () => {
+  renderProject();
+  loadAgentJobs().catch(error => showResult("projectStatus", error.message));
+});
+byId("projectJobFilter").addEventListener("change", () => loadAgentJobs().catch(error => showResult("projectStatus", error.message)));
+byId("projectForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const id = byId("workflowProject").value;
+  const lines = field => byId(field).value.split("\n").map(value => value.trim()).filter(Boolean);
+  const body = {name: byId("projectName").value, objective: byId("projectObjective").value,
+    policy: {local_only: byId("projectLocal").checked, paused: byId("projectPause").checked,
+      allowed_providers: lines("projectProviders"), excluded_models: lines("projectExcluded")}};
+  try {
+    const saved = await api("/api/v1/financial/projects" + (id ? "/" + encodeURIComponent(id) : ""), {
+      method: id ? "PUT" : "POST", body: JSON.stringify(body),
+    });
+    await loadProjects(saved.project_id);
+    showResult("projectStatus", "Project saved. Set its spending limit in Budgets.");
+  } catch (error) { showResult("projectStatus", error.message); }
+});
+
 async function loadFinancialPolicy() {
   const [policy, history, reservations, scopedBudgets] = await Promise.all([
     api("/api/v1/financial/policy"),
@@ -1436,6 +1499,7 @@ async function loadFinancialPolicy() {
     item.className = "list-item";
     appendText(item, "strong", `${reservation.provider} / ${reservation.model_id}`);
     appendText(item, "p", `Status: ${reservation.status}; reserved: $${reservation.reserved_usd}; actual: ${reservation.actual_cost_usd == null ? "unknown" : `$${reservation.actual_cost_usd}`}; basis: ${reservation.cost_basis || "pending"}.`);
+    appendText(item, "small", [reservation.project_id || "Unscoped", reservation.user_id || "Legacy owner"].join(" / "));
     appendText(item, "small", reservation.created_at || "time unavailable");
     if (["reserved", "unknown_held"].includes(reservation.status)) {
       const form = document.createElement("form");
@@ -1493,6 +1557,7 @@ async function loadFinancialPolicy() {
 async function refreshAll() {
   const checks = await Promise.allSettled([
     loadProviders(),
+    loadProjects(),
     loadModels(),
     loadWorkspaces(),
     loadCollaborations(),
@@ -1554,6 +1619,11 @@ byId("disconnectButton").addEventListener("click", () => {
   byId("disconnectButton").disabled = true;
   setOperatorAccess(false);
   modelInventory = [];
+  workflowProjects.clear();
+  byId("workflowProject").replaceChildren();
+  renderProject();
+  byId("liveOverview").replaceChildren();
+  byId("runtimeActivity").replaceChildren();
   benchmarkCatalog.clear();
   updateFixtures([]);
   byId("workspaceArtifacts").replaceChildren();
@@ -2256,7 +2326,8 @@ async function loadAgentJobs() {
   const session = dashboardSession;
   const selectedScope = byId("agentJobWorkspaceFilter").value || "all";
   const query = new URLSearchParams({ limit: "20" });
-  if (selectedScope === "unscoped") query.set("unscoped", "true");
+  if (byId("projectJobFilter").checked && byId("workflowProject").value) query.set("project_id", byId("workflowProject").value);
+  else if (selectedScope === "unscoped") query.set("unscoped", "true");
   else if (selectedScope.startsWith("workspace:")) query.set("workspace_id", selectedScope.slice("workspace:".length));
   const data = await api(`/api/v1/agents/jobs?${query.toString()}`);
   if (session !== dashboardSession) return;
@@ -2275,6 +2346,21 @@ async function loadAgentJobs() {
       workspace_repair: "workspace repair",
     }[job.job_type] || "agent job";
     appendText(item, "strong", `${jobType}: ${job.status} / ${job.task_excerpt}`);
+    if (job.project_id && !job.workspace_id) appendText(item, "small", "Project " + job.project_id);
+    if (canOperate && job.status === "queued") {
+      const priority = document.createElement("select");
+      priority.setAttribute("aria-label", "Job priority, highest runs first");
+      for (let value = 0; value <= 9; value++) priority.add(new Option("Priority " + value, value));
+      priority.value = job.priority || 0;
+      priority.addEventListener("change", async () => {
+        try {
+          await api("/api/v1/agents/jobs/" + encodeURIComponent(job.job_id) + "/priority?priority=" + priority.value, {method:"PUT"});
+          priority.blur();
+          await loadAgentJobs();
+        } catch (error) { showResult("agentJobStatus", error.message); priority.value = job.priority || 0; }
+      });
+      item.append(priority);
+    }
     if (job.workspace_id) appendText(item, "small", `Workspace: ${job.workspace_id}`);
     for (const agent of job.agents || []) {
       if (agent.role && agent.provider && agent.model) {
@@ -2291,6 +2377,12 @@ async function loadAgentJobs() {
     if (job.job_type === "artifact_pipeline") {
       appendText(item, "small", `Pipeline progress: ${job.completed_stages || 0}/${job.stage_count || 0} stages`);
       for (const stage of job.pipeline_stages || []) {
+        appendText(item, "strong", stage.role);
+        if (stage.output) {
+          appendText(item, "small", [stage.output.parts[0].artifact.artifact_id,
+            (stage.execution_time_ms ?? "Unknown") + " ms", (stage.usage?.total_tokens ?? "Unknown") + " tokens",
+            "USD " + (stage.cost?.amount ?? "unknown"), stage.cost?.basis].join(" / "));
+        }
         appendText(
           item,
           "small",
@@ -2369,7 +2461,7 @@ async function loadAgentJobs() {
       ) || (
         job.status === "failed" && job.job_type === "artifact_pipeline" && (job.resume_count || 0) < 2
       )
-        ? ["resume"] : [];
+        ? (job.status === "failed" ? ["resume"] : ["resume", "cancel"]) : [];
     if (canOperate) {
       for (const action of jobActions) {
         const control = appendText(item, "button", `${action[0].toUpperCase()}${action.slice(1)} job`, "button secondary");
@@ -2546,6 +2638,20 @@ async function loadResourceSnapshot() {
   const activity = byId("runtimeActivity");
   activity.replaceChildren();
   const live = data.model_calls || [];
+  const overview = byId("liveOverview");
+  overview.replaceChildren();
+  for (const [label, value] of Object.entries({
+    "Registered models": modelInventory.length, "Available": modelInventory.filter(m => ["available","deployed"].includes(m.status)).length,
+    "Connected providers": runtimeProviders.filter(p => p.available).length,
+    "Working models": live.filter(row => row.state === "working").length, "Queued jobs": data.agents?.queued_jobs,
+    "Running jobs": data.agents?.running_jobs, "CPU": data.host?.cpu_percent + "%", "RAM": data.host?.memory_percent + "%",
+  })) {
+    const card = document.createElement("article");
+    card.className = "provider-card";
+    appendText(card, "small", label);
+    appendText(card, "strong", value ?? "Unknown");
+    overview.append(card);
+  }
   for (const row of live) appendText(activity, "strong", [row.provider, row.model_id, row.state, row.queued_calls + " waiting"].join(" / "));
   for (const row of runtime.activity || []) {
     if (!live.some(item => item.provider === row.provider && item.model_id === row.model)) {
@@ -2697,6 +2803,11 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
 
 const stageContainer = byId("pipelineStages");
 function configureStage(group, index) {
+  const role = document.createElement("input");
+  role.className = "stage-role";
+  role.placeholder = "Stage " + (index + 1);
+  role.maxLength = 100;
+  appendText(group, "label", "Role").append(role);
   const label = appendText(group, "label", "Output");
   const format = document.createElement("select");
   format.className = "output-format";
@@ -2731,6 +2842,7 @@ function pipelineStages() {
     const format = group.querySelector(".output-format").value;
     return {
       model_id: group.querySelector("select").value,
+      role: group.querySelector(".stage-role").value.trim() || null,
       instructions: group.querySelector("input:not(.stage-voice)").value.trim() || null,
       output_format: format, output_content_kind: contentKind(format),
       voice: speechFormats.includes(format) ? group.querySelector(".stage-voice").value.trim() : null,

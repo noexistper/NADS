@@ -35,6 +35,13 @@ router = APIRouter(
     dependencies=[Depends(require_api_key)],
 )
 
+def _history_owner(role):
+    # Preserve the existing deployment operator's audit role. Named identities
+    # are scoped to their own data even though they may execute workflows.
+    owner = get_current_principal_id()
+    return owner if role == "read_only" or (owner or "").startswith("user_") else None
+
+
 class ModelComparisonRequest(BaseModel):
     model_ids: list[str] = Field(
         min_length=1,
@@ -511,7 +518,7 @@ def list_executions(
     role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
-    principal_id = get_current_principal_id() if role == "read_only" else None
+    principal_id = _history_owner(role)
 
     records = repository.list(
         limit=limit,
@@ -560,7 +567,7 @@ def execution_statistics(
 ):
     repository = ExecutionHistoryRepository(db)
 
-    principal_id = get_current_principal_id() if role == "read_only" else None
+    principal_id = _history_owner(role)
     return repository.get_statistics(principal_id=principal_id)
 
 
@@ -573,7 +580,7 @@ def execution_cost_summary(
     role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
-    principal_id = get_current_principal_id() if role == "read_only" else None
+    principal_id = _history_owner(role)
     return repository.get_cost_summary(
         limit=limit, provider=provider, model_id=model_id, principal_id=principal_id,
     )
@@ -588,7 +595,7 @@ def model_performance(
 
     results = repository.get_model_performance(
         provider=provider,
-        principal_id=get_current_principal_id() if role == "read_only" else None,
+        principal_id=_history_owner(role),
     )
 
     return {
@@ -606,7 +613,7 @@ def compare_models(
 
     results = repository.compare_models(
         model_ids=request.model_ids,
-        principal_id=get_current_principal_id() if role == "read_only" else None,
+        principal_id=_history_owner(role),
     )
 
     return {
@@ -631,7 +638,7 @@ def get_execution(
 ):
     repository = ExecutionHistoryRepository(db)
 
-    principal_id = get_current_principal_id() if role == "read_only" else None
+    principal_id = _history_owner(role)
     record = repository.get_by_id(execution_id, principal_id=principal_id)
 
     if record is None:

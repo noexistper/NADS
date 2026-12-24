@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 
 from app.database.connection import SessionLocal
 from app.database.models.agent_job import AgentJob
@@ -70,6 +70,10 @@ class AgentJobRepository:
                 "model_id": stage.get("model_id") if isinstance(stage, dict) else None,
                 "state": state,
                 "output": output,
+                "role": stage.get("role") or f"Stage {index + 1}",
+                "usage": result.get("usage") if result else None,
+                "cost": result.get("cost") if result else None,
+                "execution_time_ms": result.get("execution_time_ms") if result else None,
             })
         return summary
 
@@ -79,6 +83,9 @@ class AgentJobRepository:
             "job_id": job.job_id,
             "job_type": job.payload.get("job_type", "collaboration"),
             "workspace_id": job.payload.get("workspace_id"),
+            "project_id": job.payload.get("budget_scope_id") or job.payload.get("workspace_id"),
+            "priority": job.payload.get("priority", 0),
+            "priority_history": job.payload.get("priority_history", []),
             "task_excerpt": str(
                 job.payload.get("task")
                 or job.payload.get("session_task", {}).get("title")
@@ -161,7 +168,7 @@ class AgentJobRepository:
             payload = dict(job.payload)
             completed = list(payload.get("completed_stages", []))
             planned = payload.get("stages", [])
-            if stage["index"] >= len(planned):
+            if not 0 <= stage["index"] < len(planned):
                 return False
             expected = planned[stage["index"]]
             if (
@@ -195,9 +202,11 @@ class AgentJobRepository:
     def list_all(
         self, limit: int, offset: int, status: str | None,
         workspace_id: str | None = None, unscoped: bool = False,
-        owner_id: str | None = None,
+        owner_id: str | None = None, project_id: str | None = None,
     ) -> list[dict]:
         query = select(AgentJob)
+        if project_id:
+            query = query.where(AgentJob.payload["budget_scope_id"].as_string() == project_id)
         if status is not None:
             query = query.where(AgentJob.status == status)
         if workspace_id is not None:
@@ -223,13 +232,28 @@ class AgentJobRepository:
                 )
             ]
 
+    def set_priority(self, job_id, priority, actor):
+        with self.sessions.begin() as db:
+            if db.get_bind().dialect.name == "sqlite":
+                db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            job = db.get(AgentJob, job_id)
+            if job is None or job.status != "queued" or type(priority) is not int or not 0 <= priority <= 9:
+                return False
+            payload = dict(job.payload)
+            history = list(payload.get("priority_history", []))
+            history.append({"at": utc_now().isoformat(), "actor": actor,
+                            "previous": payload.get("priority", 0), "priority": priority})
+            job.payload = {**payload, "priority": priority, "priority_history": history[-20:]}
+            return True
+
     def claim_next(self, lease_seconds: int) -> tuple[str, dict] | None:
         now = utc_now()
         lease_id = uuid4().hex
         next_id = (
             select(AgentJob.job_id)
             .where(AgentJob.status == "queued")
-            .order_by(AgentJob.created_at, AgentJob.job_id)
+            .order_by(func.coalesce(AgentJob.payload["priority"].as_integer(), 0).desc(),
+                      AgentJob.created_at, AgentJob.job_id)
             .limit(1)
             .scalar_subquery()
         )
@@ -279,13 +303,13 @@ class AgentJobRepository:
     def cancel(self, job_id: str) -> bool:
         with self.sessions.begin() as db:
             job = db.get(AgentJob, job_id)
-            if job is None or job.status != "queued":
+            if job is None or job.status not in {"queued", "paused", "interrupted"}:
                 return False
             payload = dict(job.payload)
             payload.pop("snapshot", None)
             result = db.execute(
                 update(AgentJob)
-                .where(AgentJob.job_id == job_id, AgentJob.status == "queued")
+                .where(AgentJob.job_id == job_id, AgentJob.status == job.status)
                 .values(
                     status="cancelled",
                     payload=payload,

@@ -167,6 +167,13 @@ def upgrade_financial_scope_schema(target_engine):
         {column["name"] for column in inspector.get_columns("financial_reservations")}
         if "financial_reservations" in table_names else set()
     )
+    if "financial_reservations" in table_names:
+        with target_engine.begin() as connection:
+            if "project_id" not in reservation_columns:
+                connection.exec_driver_sql("ALTER TABLE financial_reservations ADD COLUMN project_id VARCHAR(512)")
+            connection.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_financial_reservations_project_id ON financial_reservations (project_id)"
+            )
     if "financial_scoped_budgets" not in table_names:
         if "financial_reservations" in table_names:
             with target_engine.begin() as connection:

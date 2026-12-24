@@ -17,7 +17,7 @@ from app.providers.local_inference_lease import LocalInferenceLease
 from app.finance.cost_accounting import calculate_execution_cost
 from app.intelligence.model_registry import model_registry
 from app.database.financial_policy_repository import (
-    FinancialPolicyError,
+    FinancialPolicyError, managed_project,
     financial_policy_repository,
 )
 from app.database.model_selection_policy_repository import model_selection_policy_repository
@@ -33,7 +33,7 @@ from app.database.trusted_extension_repository import trusted_extension_reposito
 from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
 )
-from app.security.api_key import get_current_principal_id
+from app.security.api_key import active_principal, get_current_principal_id
 
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ class ProviderManager:
         self._availability: dict[str, tuple[float, bool]] = {}
         self._availability_observed_at: dict[str, str] = {}
         self._discovery: dict[str, dict[str, Any]] = {}
+        self._stream_owners = {}
         self._active_streams: dict[str, BaseProvider] = {}
         self._stream_cancel_events: dict[str, asyncio.Event] = {}
         self._model_call_lock = threading.RLock()
@@ -117,7 +118,7 @@ class ProviderManager:
             return states
 
     async def _begin_provider_call(self, provider, provider_name: str, model: str, cancel_event=None,
-                                   context_tokens=2048):
+                                   context_tokens=2048, scope=None):
         local = getattr(provider, "execution_scope", "external") == "local"
         key = self._model_call_key(provider_name, model)
         acquired = False
@@ -146,6 +147,11 @@ class ProviderManager:
             if self.get_provider(provider_name) is not provider:
                 raise RuntimeError("Provider registration changed while waiting for resources.")
             self._verify_extension(provider)
+            if model_selection_policy_repository.permission_reason(
+                provider_name=provider_name, model_id=model, execution_scope=getattr(provider, "execution_scope", "external"),
+            ):
+                raise ProviderExecutionNotAuthorized("Execution policy changed while waiting for resources.")
+            self.authorize_scope(provider, model, scope)
             self._begin_model_call(provider_name, model)
             return key, acquired, host_lease
         except BaseException:
@@ -298,6 +304,21 @@ class ProviderManager:
                 raise ProviderExecutionNotAuthorized(
                     "Trusted extension approval is missing or revoked; provider execution is denied."
                 )
+
+    def authorize_scope(self, provider, model, scope):
+        owner = get_current_principal_id()
+        if not active_principal(owner):
+            raise ProviderExecutionNotAuthorized("This user no longer has execution access.")
+        if scope is not None and (not scope or scope != scope.strip()):
+            raise ProviderExecutionNotAuthorized("Invalid budget scope.")
+        if managed_project(scope):
+            try:
+                financial_policy_repository.authorize_project(
+                    project_id=scope, user_id=owner, provider=provider.provider_name,
+                    model_id=model, external=provider.execution_scope != "local",
+                )
+            except FinancialPolicyError as error:
+                raise ProviderExecutionNotAuthorized(str(error)) from error
 
     def _require_execution_authorization(
         self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
@@ -493,6 +514,7 @@ class ProviderManager:
         contract = provider.adapter_contract()
         if not contract.get("streaming"):
             raise ValueError(f"Provider does not implement verified streaming: {provider_name}")
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(
             provider, paid_execution_authorized, model=model, operation="streaming generation",
         )
@@ -517,6 +539,7 @@ class ProviderManager:
         history_recorded = False
         model_call_admission = None
         cancel_event = asyncio.Event()
+        self._stream_owners[execution_id] = get_current_principal_id()
         self._active_streams[execution_id] = provider
         self._stream_cancel_events[execution_id] = cancel_event
         try:
@@ -526,7 +549,7 @@ class ProviderManager:
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
             model_call_admission = await self._begin_provider_call(
                 provider, provider_name, model, cancel_event,
-                context_tokens=max(1, len(prompt) // 4 + max_output_tokens),
+                context_tokens=max(1, len(prompt) // 4 + max_output_tokens), scope=budget_scope_id,
             )
             stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
             while True:
@@ -604,6 +627,8 @@ class ProviderManager:
                     if source in stream_metadata:
                         result.metadata[target] = stream_metadata[source]
             self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+            if budget_scope_id:
+                result.metadata["project_id"] = budget_scope_id
             self._settle_paid_execution(reservation_id, result)
             settled = True
             if record_history:
@@ -624,6 +649,8 @@ class ProviderManager:
             )
             if not settled:
                 self._apply_cost_metadata(result, provider, model, {}, paid_execution_authorized)
+                if budget_scope_id:
+                    result.metadata["project_id"] = budget_scope_id
                 self._settle_paid_execution(reservation_id, result)
                 settled = True
             if record_history and not history_recorded:
@@ -638,6 +665,8 @@ class ProviderManager:
             )
             if not settled:
                 self._apply_cost_metadata(result, provider, model, {}, paid_execution_authorized)
+                if budget_scope_id:
+                    result.metadata["project_id"] = budget_scope_id
                 self._settle_paid_execution(reservation_id, result)
                 settled = True
             if record_history and not history_recorded:
@@ -647,11 +676,14 @@ class ProviderManager:
         finally:
             if model_call_admission is not None:
                 self._end_provider_call(model_call_admission)
+            self._stream_owners.pop(execution_id, None)
             self._active_streams.pop(execution_id, None)
             self._stream_cancel_events.pop(execution_id, None)
 
     async def cancel_stream(self, execution_id: str) -> dict[str, Any]:
         provider = self._active_streams.get(execution_id)
+        if self._stream_owners.get(execution_id) != get_current_principal_id():
+            provider = None
         if provider is None:
             return {"execution_id": execution_id, "state": "not_active"}
         # The manager can always stop consuming and close its adapter stream.
@@ -1216,6 +1248,7 @@ class ProviderManager:
                 if not 1 <= len(decoded) <= 5_000_000:
                     raise ValueError("Each image must be between one byte and 5 MB.")
 
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "generation")
@@ -1242,7 +1275,7 @@ class ProviderManager:
                 )
 
             model_call_admission = await self._begin_provider_call(
-                provider, provider_name, model, context_tokens=max(1, len(prompt) // 4 + max_output_tokens),
+                provider, provider_name, model, context_tokens=max(1, len(prompt) // 4 + max_output_tokens), scope=budget_scope_id,
             )
             try:
                 raw_result = await provider.generate(model=model, prompt=prompt, **kwargs)
@@ -1291,6 +1324,8 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
         self._settle_paid_execution(reservation_id, result)
 
         if record_history:
@@ -1326,6 +1361,7 @@ class ProviderManager:
                 f"Provider does not support embeddings: {provider_name}"
             )
 
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "embedding")
@@ -1340,7 +1376,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
             try:
                 raw_result = await provider.embed(model=model, inputs=inputs)
             finally:
@@ -1382,6 +1418,8 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
         self._settle_paid_execution(reservation_id, result)
 
         if record_history:
@@ -1438,6 +1476,7 @@ class ProviderManager:
                 f"Provider does not support audio transcription: {provider_name}"
             )
 
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "audio transcription")
@@ -1452,7 +1491,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
             try:
                 raw_result = await provider.transcribe_audio(
                     model=model,
@@ -1495,6 +1534,8 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
         self._settle_paid_execution(reservation_id, result)
 
         if record_history:
@@ -1535,6 +1576,7 @@ class ProviderManager:
                 f"Provider does not support speech generation: {provider_name}"
             )
 
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "speech generation")
@@ -1549,7 +1591,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
             try:
                 raw_result = await provider.synthesize_speech(
                     model=model,
@@ -1598,6 +1640,8 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
         self._settle_paid_execution(reservation_id, result)
 
         if record_history:
@@ -1674,6 +1718,7 @@ class ProviderManager:
         provider = self.get_provider(provider_name)
         if provider is None:
             raise ValueError(f"Provider not registered: {provider_name}")
+        self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="video generation")
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
@@ -1690,7 +1735,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
             try:
                 raw_result = await provider.generate_video(
                     model=model,
@@ -1742,6 +1787,8 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
         self._settle_paid_execution(reservation_id, result)
 
         if record_history:

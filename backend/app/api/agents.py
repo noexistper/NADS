@@ -258,6 +258,13 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
             },
         )
 
+    if request.budget_scope_id:
+        for item in configured_models:
+            try:
+                provider_manager.authorize_scope(provider_manager.get_provider(item["provider"]),
+                                                 item.get("model"), request.budget_scope_id)
+            except ProviderExecutionNotAuthorized as error:
+                raise HTTPException(error.http_status_code, str(error)) from error
     return {
         "task": request.task,
         "budget_scope_id": request.budget_scope_id,
@@ -303,6 +310,7 @@ def list_agent_jobs(
     offset: int = Query(default=0, ge=0),
     status: JobStatus | None = None,
     workspace_id: str | None = Query(default=None, min_length=1, max_length=128),
+    project_id: str | None = Query(default=None, min_length=1, max_length=512),
     unscoped: bool = False,
     role: str = Depends(require_api_key),
 ):
@@ -310,6 +318,7 @@ def list_agent_jobs(
         raise HTTPException(status_code=422, detail="Choose a workspace filter or the unscoped workflow filter.")
     jobs = agent_job_repository.list_all(
         limit=limit, offset=offset, status=status, workspace_id=workspace_id, unscoped=unscoped,
+        **({"project_id": project_id} if project_id else {}),
         owner_id=get_current_principal_id() if role != "admin" else None,
     )
     return {"count": len(jobs), "jobs": jobs}
@@ -330,6 +339,14 @@ def get_agent_job(job_id: str, role: str = Depends(require_api_key)):
         raise HTTPException(status_code=404, detail="Agent job not found.")
     _require_job_owner(job_id, role)
     return job
+
+
+@router.put("/jobs/{job_id}/priority", dependencies=[Depends(require_operator)])
+def change_priority(job_id: str, priority: int = Query(ge=0, le=9), role: str = Depends(require_api_key)):
+    _require_job_owner(job_id, role)
+    if not agent_job_repository.set_priority(job_id, priority, get_current_principal_id()):
+        raise HTTPException(409, "Only a queued job can change priority.")
+    return get_agent_job(job_id, role=role)
 
 
 @router.post("/jobs/{job_id}/{action}", dependencies=[Depends(require_operator)])

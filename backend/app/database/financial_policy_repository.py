@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 import json
 import math
+import re
 from threading import RLock
 from uuid import uuid4
 
@@ -11,8 +12,12 @@ from sqlalchemy.orm import sessionmaker
 from app.database.connection import SessionLocal, create_database
 from app.database.models.financial_policy import (
     FinancialPolicy, FinancialPolicyEvent, FinancialReservation,
-    FinancialScopedBudget, FinancialReservationScope,
+    FinancialScopedBudget, FinancialReservationScope, WorkflowProject,
 )
+
+
+def managed_project(project_id):
+    return bool(project_id and re.fullmatch("project_[a-f0-9]{32}", project_id))
 
 
 class FinancialPolicyError(PermissionError):
@@ -152,7 +157,9 @@ class FinancialPolicyRepository:
                 FinancialScopedBudget.scope_type, FinancialScopedBudget.scope_id,
             )).all()
             if not include_all_users:
-                rows = [row for row in rows if row.scope_type != "user" or row.scope_id == user_id]
+                owned = set(db.scalars(select(WorkflowProject.project_id).where(WorkflowProject.owner_id == user_id)))
+                rows = [row for row in rows if (row.scope_type != "user" or row.scope_id == user_id)
+                        and (row.scope_type != "project" or row.scope_id in owned)]
             return [self._scope_snapshot(row) for row in rows]
 
     def configure_budget(
@@ -178,6 +185,11 @@ class FinancialPolicyRepository:
             "%Y-%m-%d" if period == "daily" else "%Y-%m"
         )
         with self._write_transaction() as db:
+            if scope_type == "project" and managed_project(scope_id):
+                from app.security.api_key import get_current_principal_id
+                project = db.get(WorkflowProject, scope_id)
+                if project is None or (actor_role != "admin" and project.owner_id != get_current_principal_id()):
+                    raise ValueError("Project budget access denied.")
             row = db.get(FinancialScopedBudget, key)
             if row is None:
                 row = FinancialScopedBudget(scope_key=key, scope_type=scope_type, scope_id=scope_id,
@@ -198,6 +210,56 @@ class FinancialPolicyRepository:
             db.flush()
             return snapshot
 
+    @staticmethod
+    def _project_snapshot(row):
+        return {"project_id": row.project_id, "name": row.name, "objective": row.objective,
+                "policy": row.policy, "created_at": row.created_at.isoformat()}
+
+    def save_project(self, owner_id, name, objective, policy, project_id=None):
+        self._ensure()
+        with self._write_transaction() as db:
+            if project_id:
+                row = db.get(WorkflowProject, project_id)
+                if not row or row.owner_id != owner_id:
+                    raise FinancialPolicyError("Project not found.")
+                row.name, row.objective, row.policy = name, objective, policy
+            else:
+                row = WorkflowProject(project_id="project_" + uuid4().hex, owner_id=owner_id,
+                                      name=name, objective=objective, policy=policy)
+                db.add(row)
+            db.flush()
+            db.add(FinancialPolicyEvent(policy_id="global", actor_role="owner", action="project_policy_updated",
+                                        snapshot={"project_id": row.project_id, "policy": policy,
+                                                  "owner_id": owner_id}))
+            return self._project_snapshot(row)
+
+    def projects(self, owner_id):
+        self._ensure()
+        with self.sessions() as db:
+            rows = db.scalars(select(WorkflowProject).where(WorkflowProject.owner_id == owner_id)
+                              .order_by(WorkflowProject.created_at.desc()))
+            return [self._project_snapshot(row) for row in rows]
+
+    @staticmethod
+    def _authorize_project(db, project_id, user_id, provider, model_id, external):
+        row = db.get(WorkflowProject, project_id)
+        if not row or row.owner_id != user_id:
+            raise FinancialPolicyError("Project not found for this user.")
+        policy = row.policy
+        if policy["paused"]:
+            raise FinancialPolicyError("This project is paused.")
+        if external and policy["local_only"]:
+            raise FinancialPolicyError("Project is restricted to local execution.")
+        if policy["allowed_providers"] and provider.casefold() not in policy["allowed_providers"]:
+            raise FinancialPolicyError("Project provider restriction denied execution.")
+        if model_id in policy["excluded_models"]:
+            raise FinancialPolicyError("Model is excluded from this project.")
+
+    def authorize_project(self, **kwargs):
+        self._ensure()
+        with self.sessions() as db:
+            self._authorize_project(db, **kwargs)
+
     def reserve(
         self, *, provider: str, model_id: str, amount_usd: float,
         project_id: str | None = None, user_id: str | None = None,
@@ -214,6 +276,8 @@ class FinancialPolicyRepository:
                 raise FinancialPolicyError("External execution is disabled by the persistent financial policy.")
             if row.spent_usd + row.reserved_usd + amount_usd > row.max_spend_usd:
                 raise FinancialPolicyError("Configured external-provider spending budget is exhausted.")
+            if managed_project(project_id):
+                self._authorize_project(db, project_id, user_id, provider, model_id, True)
             scopes = [("provider", provider), ("model", model_id)]
             if project_id:
                 scopes.append(("project", project_id))
@@ -264,7 +328,7 @@ class FinancialPolicyRepository:
                 reservation_id=reservation_id,
                 provider=provider,
                 model_id=model_id,
-                user_id=user_id,
+                user_id=user_id, project_id=project_id,
                 amount_usd=float(amount_usd),
                 status="reserved",
             ))
@@ -361,7 +425,7 @@ class FinancialPolicyRepository:
                     "reservation_id": row.reservation_id,
                     "provider": row.provider,
                     "model_id": row.model_id,
-                    "user_id": row.user_id,
+                    "user_id": row.user_id, "project_id": row.project_id,
                     "reserved_usd": row.amount_usd,
                     "actual_cost_usd": row.actual_cost_usd,
                     "cost_basis": row.cost_basis,
@@ -383,6 +447,10 @@ class FinancialPolicyRepository:
             raise ValueError("Reconciled cost must be a finite non-negative USD amount.")
         with self._write_transaction() as db:
             reservation = db.get(FinancialReservation, reservation_id)
+            from app.security.api_key import get_current_principal_id
+            if (reservation and actor_role != "admin" and reservation.user_id is not None
+                    and reservation.user_id != get_current_principal_id()):
+                raise ValueError("Reservation is not available to this user.")
             if reservation is None or reservation.status not in {"reserved", "unknown_held"}:
                 raise ValueError("Reservation is missing or is not awaiting reconciliation.")
             policy = db.get(FinancialPolicy, "global")

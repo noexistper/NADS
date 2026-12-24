@@ -74,6 +74,8 @@ class AgentJobWorker:
             return False
 
         job_id, payload = job
+        payload.pop("priority", None)
+        payload.pop("priority_history", None)
         budgets = payload.get("budgets") or {}
         try:
             job_timeout = max(1, min(self.timeout_seconds, int(budgets.get("execution_timeout_seconds", self.timeout_seconds))))

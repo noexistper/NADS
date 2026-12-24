@@ -124,11 +124,13 @@ class AgentSelector:
                 candidate_ids = [
                     candidate["model_id"] for candidate in runnable_candidates
                 ]
+                from app.security.api_key import get_current_principal_id
+                owner = get_current_principal_id()
                 for category in categories_to_compare:
                     benchmark_results.extend(
                         self.benchmarks.compare(
                             candidate_ids,
-                            category=category,
+                            category=category, **({"owner_id": owner} if owner else {}),
                         )
                     )
             except Exception as error:

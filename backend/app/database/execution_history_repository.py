@@ -416,6 +416,8 @@ class ExecutionHistoryEvidenceReader:
             return []
 
         self._ensure_database()
+        from app.security.api_key import get_current_principal_id
+        owner = get_current_principal_id()
         records: list[dict[str, Any]] = []
         with self._session_factory() as db:
             for model_id in unique_model_ids:
@@ -434,6 +436,7 @@ class ExecutionHistoryEvidenceReader:
                         ExecutionHistory.execution_time_ms,
                     )
                     .filter(matching)
+                    .filter(ExecutionHistory.principal_id == owner if owner else True)
                     .order_by(desc(ExecutionHistory.created_at), desc(ExecutionHistory.id))
                     .limit(per_model_limit)
                     .all()

@@ -134,7 +134,7 @@ async def workspace_benchmark(workspace_id: str, request: WorkspaceBenchmarkRequ
         raise HTTPException(404, "Workspace not found.") from error
     definition = benchmark_definition_repository.get(request.category)
     stored = model_repository.get(request.model_id)
-    if not definition or not stored:
+    if not definition or not stored or stored.get("is_active") is False:
         raise HTTPException(404, "Unknown benchmark or model.")
     try:
         run = await run_media_benchmark(artifact_dispatch_service, workspace_id,
@@ -160,6 +160,7 @@ class WorkspaceArtifactDispatchRequest(BaseModel):
 
 
 class WorkspaceArtifactPipelineStage(BaseModel):
+    role: str | None = Field(default=None, min_length=1, max_length=100)
     voice: str | None = Field(default=None, min_length=1, max_length=128)
     model_config = {"extra": "forbid"}
 
@@ -1961,6 +1962,9 @@ def download_workspace_artifact(workspace_id: str, artifact_id: str):
         media_type=artifact["media_type"],
         headers={
             "Cache-Control": "no-store",
+            "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "ETag": f'"{artifact["sha256"]}"',
             "X-NADS-Artifact-Id": artifact["artifact_id"],
             "X-NADS-Artifact-Format": artifact["format"],
@@ -2021,7 +2025,7 @@ async def dispatch_workspace_artifact_pipeline(
     models = []
     for stage in request.stages:
         stored = model_repository.get(stage.model_id)
-        if stored is None:
+        if stored is None or stored.get("is_active") is False:
             raise HTTPException(status_code=404, detail=f"Model not found: {stage.model_id}.")
         try:
             models.append(ModelRecord.model_validate(stored))
@@ -2101,7 +2105,7 @@ def queue_workspace_artifact_pipeline(
     stages = []
     for stage in request.stages:
         stored = model_repository.get(stage.model_id)
-        if stored is None:
+        if stored is None or stored.get("is_active") is False:
             raise HTTPException(status_code=404, detail=f"Model not found: {stage.model_id}.")
         try:
             model = ModelRecord.model_validate(stored)
@@ -2133,7 +2137,7 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
     models = []
     for stage in payload.get("stages", []):
         stored = model_repository.get(stage.get("model_id"))
-        if stored is None:
+        if stored is None or stored.get("is_active") is False:
             raise ArtifactDispatchError("A pipeline model is no longer registered.")
         model = ModelRecord.model_validate(stored)
         if stage.get("provider") and stage["provider"] != model.provider:

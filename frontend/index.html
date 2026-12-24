@@ -38,6 +38,29 @@
     </section>
 
     <div id="dashboard" hidden>
+      <nav class="inline-controls" aria-label="Dashboard sections">
+        <a href="#projects">Projects</a><a href="#modelRows">Models</a><a href="#providerStatus">Providers</a>
+        <a href="#collaborationForm">Teams</a><a href="#agentJobs">Jobs</a><a href="#runtimePolicyForm">Resources</a>
+        <a href="#artifactPipelineForm">Workflows</a><a href="#financialPolicyForm">Budgets</a>
+      </nav>
+      <div id="liveOverview" class="provider-grid" aria-live="polite"></div>
+      <section class="panel" id="projects">
+        <h2>Workflow projects</h2>
+        <label>Current project <select id="workflowProject"><option value="">No project selected</option></select></label>
+        <p class="muted" id="projectSummary">Select a project to apply its scope to objectives, model teams and text benchmarks. Workspace jobs use the selected workspace.</p>
+        <details><summary>Create or edit a project</summary>
+          <form id="projectForm" class="stack-form">
+            <label>Name <input id="projectName" maxlength="160" required></label>
+            <label>Objective <textarea id="projectObjective" maxlength="20000" required></textarea></label>
+            <label>Allowed providers, one per line (blank allows any) <textarea id="projectProviders"></textarea></label>
+            <label>Excluded models, one per line <textarea id="projectExcluded"></textarea></label>
+            <label class="inline-check"><input id="projectLocal" type="checkbox" checked> Local execution only</label>
+            <label class="inline-check"><input id="projectPause" type="checkbox"> Block new model calls until resumed</label>
+            <button type="submit" class="button secondary" id="projectSave">Create project</button>
+          </form>
+        </details>
+        <p id="projectStatus" role="status"></p>
+      </section>
       <section class="overview-grid" aria-label="System overview">
         <article class="panel">
           <div class="section-heading">
@@ -354,6 +377,7 @@
           </select>
           <p id="agentJobStatus" class="status-line" role="status"></p>
           <div id="agentJobs" class="item-list"></div>
+            <label class="inline-check"><input type="checkbox" id="projectJobFilter"> Show only current workflow project jobs</label>
             <h3 class="subheading">Local resource monitor</h3>
             <p class="muted compact-note">Read-only host, Ollama, Docker, worker and workspace workload snapshot.</p>
             <form id="runtimePolicyForm" class="stack-form">

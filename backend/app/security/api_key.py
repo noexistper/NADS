@@ -1,6 +1,8 @@
 import hmac
 import hashlib
 import os
+import json
+import re
 from contextvars import ContextVar, Token
 from contextlib import contextmanager
 from collections.abc import Iterator
@@ -38,6 +40,27 @@ def _authenticate(authorization: str | None) -> str:
     return _authenticate_identity(authorization)[0]
 
 
+def _named_operators():
+    """Deployment-managed key digests let a trusted operator rotate keys without changing ownership."""
+    try:
+        values = json.loads(os.getenv("NADS_OPERATOR_IDENTITIES", "{}"))
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(values, dict) or len(values) > 256:
+        return {}
+    result = {}
+    for name, digest in values.items():
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", name) or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest) or digest in result):
+            return {}
+        result[digest] = "user_" + name
+    return result
+
+
+def active_principal(owner_id):
+    return not (owner_id or "").startswith("user_") or owner_id in _named_operators().values()
+
+
 def _authenticate_identity(authorization: str | None) -> tuple[str, str]:
     configured_keys = (
         ("admin", os.getenv("NADS_API_KEY")),
@@ -50,7 +73,8 @@ def _authenticate_identity(authorization: str | None) -> tuple[str, str]:
         if key
     ]
 
-    if not active_keys:
+    identities = _named_operators()
+    if not active_keys and not identities:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
@@ -74,8 +98,13 @@ def _authenticate_identity(authorization: str | None) -> tuple[str, str]:
     matches = [
         (role, key)
         for role, key in active_keys
-        if hmac.compare_digest(supplied_key, key)
+        if hmac.compare_digest(supplied_key.encode(), key.encode())
     ]
+    if not matches and identities and len(supplied_key) >= 32:
+        digest = hashlib.sha256(supplied_key.encode()).hexdigest()
+        for stored, identity in identities.items():
+            if hmac.compare_digest(digest, stored):
+                return "operator", identity
     if not matches:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
