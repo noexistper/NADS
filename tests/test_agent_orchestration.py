@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+import pytest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -136,6 +137,70 @@ def test_collaboration_runs_agents_concurrently_and_persists_synthesis():
     assert len(provider_manager.calls) == 3
     assert all(call["record_history"] is False for call in provider_manager.calls)
     assert repository.get(result["run_id"])["completed_at"] is not None
+
+
+def test_dependency_aware_collaboration_hands_off_prerequisite_results_by_role():
+    repository = FakeRepository()
+    provider_manager = FakeProviderManager()
+    engine = CollaborationEngine(provider_manager, repository)
+    dependencies = {"reviewer": ["architect"], "tester": ["architect"]}
+
+    result = asyncio.run(engine.run(
+        task="Assess a proposed workflow.",
+        agents=[
+            {"role": "architect", "provider": "private-a", "model": "unknown-r1"},
+            {"role": "reviewer", "provider": "private-b", "model": "unknown-r2"},
+            {"role": "tester", "provider": "private-c", "model": "unknown-r3"},
+        ],
+        synthesizer_provider="private-a",
+        synthesizer_model="unknown-r4",
+        task_dependencies=dependencies,
+        record_history=False,
+    ))
+
+    assert result["status"] == "completed"
+    assert repository.get(result["run_id"])["task_dependencies"] == {
+        "architect": [], "reviewer": ["architect"], "tester": ["architect"],
+    }
+    roles = [
+        next(line.removeprefix("Assigned role: ") for line in call["prompt"].splitlines()
+             if line.startswith("Assigned role:"))
+        for call in provider_manager.calls if not call["prompt"].startswith("Synthesize")
+    ]
+    assert roles[0] == "architect"
+    assert set(roles[1:]) == {"reviewer", "tester"}
+    for call in provider_manager.calls:
+        if "Assigned role: reviewer" in call["prompt"] or "Assigned role: tester" in call["prompt"]:
+            assert "Dependency handover" in call["prompt"]
+            assert "Contribution from architect." in call["prompt"]
+
+
+def test_failed_dependency_blocks_downstream_stage_and_cycle_is_rejected():
+    agents = [
+        {"role": "architect", "provider": "private-a", "model": "unknown-r1"},
+        {"role": "reviewer", "provider": "private-b", "model": "unknown-r2"},
+    ]
+    repository = FakeRepository()
+    provider_manager = FakeProviderManager(fail_role="architect")
+    engine = CollaborationEngine(provider_manager, repository)
+
+    result = asyncio.run(engine.run(
+        task="Review this plan.", agents=agents,
+        synthesizer_provider="private-a", synthesizer_model="unknown-r3",
+        task_dependencies={"reviewer": ["architect"]}, record_history=False,
+    ))
+    reviewer_result = next(item for item in result["results"] if item["role"] == "reviewer")
+    assert reviewer_result["success"] is False
+    assert reviewer_result["dependency_state"] == "blocked"
+    assert "Assigned role: reviewer" not in "\n".join(call["prompt"] for call in provider_manager.calls)
+
+    with pytest.raises(ValueError, match="cycle"):
+        asyncio.run(engine.run(
+            task="Review this plan.", agents=agents,
+            synthesizer_provider="private-a", synthesizer_model="unknown-r3",
+            task_dependencies={"architect": ["reviewer"], "reviewer": ["architect"]},
+            record_history=False,
+        ))
 
 
 def test_recommendation_returns_confirmable_team_without_starting_inference(monkeypatch):

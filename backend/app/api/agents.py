@@ -59,10 +59,20 @@ class CollaborationRequest(BaseModel):
     min_context_length: int | None = Field(default=None, ge=1)
     synthesizer_provider: str | None = Field(default=None, max_length=100)
     synthesizer_model: str | None = Field(default=None, max_length=512)
+    task_dependencies: dict[str, list[str]] = Field(default_factory=dict, max_length=4)
     max_output_tokens: int = Field(default=2048, ge=1, le=4096)
     record_history: bool = True
     decompose_task: bool = False
     paid_execution_authorized: bool = False
+
+    @model_validator(mode="after")
+    def validate_task_dependencies(self):
+        for role, dependencies in self.task_dependencies.items():
+            if not role.strip() or len(dependencies) > 3:
+                raise ValueError("Task dependencies require bounded role names and at most three prerequisites per role.")
+            if any(not dependency.strip() for dependency in dependencies):
+                raise ValueError("Task dependency role names cannot be blank.")
+        return self
 
 
 class AgentJobControlRequest(BaseModel):
@@ -213,6 +223,13 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
             )
         agent_specs = [agent.model_dump() for agent in request.agents]
 
+    try:
+        task_dependencies = CollaborationEngine._validate_dependencies(
+            agent_specs, request.task_dependencies,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
     if (request.synthesizer_provider is None) != (
         request.synthesizer_model is None
     ):
@@ -250,6 +267,7 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
         "max_output_tokens": request.max_output_tokens,
         "record_history": request.record_history,
         "decompose_task": request.decompose_task,
+        "task_dependencies": task_dependencies,
         "paid_execution_authorized": request.paid_execution_authorized,
     }
 

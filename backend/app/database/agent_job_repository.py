@@ -79,6 +79,7 @@ class AgentJobRepository:
                 for item in job.payload.get("agents", [])
                 if isinstance(item, dict)
             ],
+            "task_dependencies": job.payload.get("task_dependencies", {}),
             "synthesizer_provider": job.payload.get("synthesizer_provider"),
             "synthesizer_model": job.payload.get("synthesizer_model"),
             "reassignment_history": list(job.payload.get("reassignment_history", []))[-20:],

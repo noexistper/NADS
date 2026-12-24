@@ -2096,6 +2096,11 @@ async function loadAgentJobs() {
         appendText(item, "small", `${agent.role}: ${agent.provider} / ${agent.model}`);
       }
     }
+    for (const [role, prerequisites] of Object.entries(job.task_dependencies || {})) {
+      if (Array.isArray(prerequisites) && prerequisites.length) {
+        appendText(item, "small", `${role} waits for ${prerequisites.join(", ")}`);
+      }
+    }
     appendText(item, "small", job.created_at);
     if (job.error) appendText(item, "p", job.error);
     if (job.job_type === "artifact_pipeline") {
@@ -2340,6 +2345,10 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       .filter(Boolean);
     const requiredCapabilities = byId("collaborationCapabilities").value
       .split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+    const taskDependencies = JSON.parse(byId("collaborationDependencies").value.trim() || "{}");
+    if (!taskDependencies || Array.isArray(taskDependencies) || typeof taskDependencies !== "object") {
+      throw new Error("Role dependencies must be a JSON object mapping roles to prerequisite roles.");
+    }
     const result = await api(
       recommendOnly ? "/api/v1/agents/recommend" : (queued ? "/api/v1/agents/jobs" : "/api/v1/agents/collaborate"),
       {
@@ -2355,6 +2364,7 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
         ...(byId("agentProviderType").value ? { agent_provider_type: byId("agentProviderType").value } : {}),
         ...(!confirmRecommended && roles.length ? { agent_roles: roles } : {}),
         ...(requiredCapabilities.length ? { required_capabilities: requiredCapabilities } : {}),
+        task_dependencies: taskDependencies,
         ...(confirmRecommended && pendingRecommendedTeam
           ? { agents: pendingRecommendedTeam.map(({ role, provider, model }) => ({ role, provider, model })) }
           : {}),

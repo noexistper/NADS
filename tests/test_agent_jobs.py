@@ -324,12 +324,21 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     payload = {
         "task": task,
         "agents": recommendation.json()["agents"],
+        "task_dependencies": {"reviewer": ["designer"]},
         "record_history": False,
     }
+    invalid_graph = {
+        **payload,
+        "task_dependencies": {"designer": ["reviewer"], "reviewer": ["designer"]},
+    }
+    assert client.post("/api/v1/agents/jobs", json=invalid_graph, headers=admin).status_code == 422
     assert client.post("/api/v1/agents/jobs", json=payload, headers=viewer).status_code == 403
     submitted = client.post("/api/v1/agents/jobs", json=payload, headers=admin)
     assert submitted.status_code == 202
     job_id = submitted.json()["job_id"]
+    assert submitted.json()["task_dependencies"] == {
+        "designer": [], "reviewer": ["designer"],
+    }
     assert calls == []
     assert jobs.get_payload(job_id)["budget_user_id"].startswith("credential_")
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
@@ -363,6 +372,8 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert {call["provider_name"] for call in calls} == {
         "private-provider-a", "private-provider-c", "private-provider-d",
     }
+    reviewer_call = next(call for call in calls if call["provider_name"] == "private-provider-d")
+    assert "Dependency handover" in reviewer_call["prompt"]
     assert all(call["record_history"] is False for call in calls)
     job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
     assert job["status"] == "completed"

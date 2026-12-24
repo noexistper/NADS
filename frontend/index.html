@@ -303,6 +303,9 @@
             </select>
             <label for="agentRoles">Specialist roles (optional, comma separated)</label>
             <input id="agentRoles" type="text" maxlength="403" placeholder="e.g. architecture reviewer, security analyst">
+            <label for="collaborationDependencies">Role dependencies (JSON, optional)</label>
+            <textarea id="collaborationDependencies" rows="2" maxlength="4000" placeholder='{"reviewer":["architect"]}'></textarea>
+            <p class="muted compact-note">Dependent roles receive bounded predecessor results as untrusted context and wait until prerequisites finish.</p>
             <label for="collaborationCapabilities">Required capabilities for every participant (comma separated)</label>
             <input id="collaborationCapabilities" type="text" maxlength="2000" placeholder="robotics_navigation, trajectory_forecasting">
             <label class="checkbox-control" for="decomposeTask">
