@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Active-call fencing for model unloading (2026-12-24)
+
+- ProviderManager now tracks active generation, streaming, embedding, transcription, speech and video calls per provider/model. An unload conflicts with an active call; new NADS calls are held off while unload is in progress.
+- The Ollama unload adapter remains operator-only and resident-only. Targeted provider adapter/manager/dispatch suite: **47 passed**; full regression: **398 passed, 10 expected skips**.
+- Weighted completion remains **65.13%** (previous **65.13%**); this strengthens safe residency controls without completing automatic idle detection or reuse.
+
 ## Reversible custom model retirement (2026-12-24)
 
 - Added a soft-retirement operation for custom endpoint models. It removes the model from active NADS inventory and the in-memory registry while preserving the database record and history. Re-registering the same ID reactivates and updates it.
