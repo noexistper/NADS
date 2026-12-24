@@ -132,8 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: pending persistent job/collaboration ownership checkpoint.
+- Latest implementation checkpoint: `64c88f9 Scope persistent orchestration history by owner`.
 - Latest full regression: **439 passed, 10 expected skips**; latest targeted job/collaboration/migration/workspace tests: **73 passed**.
+- Latest documentation pointer: pending this documentation checkpoint.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 - Latest documentation pointer: pending this documentation checkpoint.
 

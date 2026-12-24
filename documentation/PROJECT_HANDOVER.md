@@ -16,7 +16,7 @@ Updated: 2026-12-24
 - New workspaces, persistent agent jobs, and collaboration history persist private one-way owner identities derived from the authenticated API credential. Non-admin workspace/job/collaboration APIs filter or reject cross-credential access; admins retain recovery visibility. Job/collaboration identity is not included in normal summaries.
 - Generated projects receive the authenticated creator identity. Legacy workspaces, jobs, and collaboration rows without owner metadata remain available to all credentials for recovery and backward compatibility.
 - Workspace/API/security targeted tests: **36 passed**; focused job/collaboration/migration/workspace suite: **73 passed**; full regression: **439 passed, 10 expected skips**. This is credential-scoped ownership, not human account management, and does not provide transfer, shared membership, legacy migration, or owner-aggregated financial views.
-- Current implementation changes are pending their persistent checkpoint commit.
+- Latest implementation checkpoint: `64c88f9 Scope persistent orchestration history by owner`; latest full regression: **439 passed, 10 expected skips**.
 
 ## Current resource admission checkpoint
 
