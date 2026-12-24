@@ -34,6 +34,7 @@ def test_dashboard_page_is_local_static_content_with_security_headers():
     assert 'id="modelSearch"' in response.text
     assert 'id="benchmarkCompareForm"' in response.text
     assert 'id="customProviderForm"' in response.text
+    assert 'id="agentJobWorkspaceFilter"' in response.text
     assert 'id="modelLifecycle"' in response.text
     assert 'id="queueCollaborationButton"' in response.text
     assert 'id="generateProjectButton"' in response.text
@@ -97,6 +98,8 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "Save model assignments" in script.text
     assert "/test-runs" in script.text
     assert '/api/v1/models/custom' in script.text
+    assert "Retire" in script.text
+    assert 'method: "DELETE"' in script.text
     assert "/lifecycle" in script.text
     assert 'customProviderForm' in script.text
     assert "URL.revokeObjectURL" in script.text

@@ -125,15 +125,24 @@ def test_custom_provider_executes_registered_openai_compatible_endpoint(
 class FakeModelRepository:
     def __init__(self):
         self.models = {}
+        self.active = {}
 
     def get(self, model_id):
         model = self.models.get(model_id)
-        return model.model_dump(mode="json") if model else None
+        return {**model.model_dump(mode="json"), "is_active": self.active.get(model_id, True)} if model else None
 
     def save_many(self, models):
         for model in models:
             self.models[model.model_id] = model
+            self.active[model.model_id] = True
         return {"inserted": len(models), "updated": 0}
+
+    def deactivate(self, model_id, provider=None):
+        model = self.models.get(model_id)
+        if model is None or not self.active.get(model_id, True) or (provider and model.provider != provider):
+            return False
+        self.active[model_id] = False
+        return True
 
 
 def create_models_client():
@@ -210,6 +219,42 @@ def test_custom_model_registration_preserves_open_capability_and_io_labels(monke
     assert model.metadata.output_formats == ["trajectory/v1", "structured-data"]
     assert model.metadata.input_contracts[0].version == "2"
     assert model.metadata.input_contracts[0].supports_artifact_reference is True
+
+
+def test_custom_model_retirement_is_operator_gated_reversible_and_preserves_record(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    repository = FakeModelRepository()
+    registry = ModelRegistry()
+    audit_events = []
+    monkeypatch.setattr(models_api, "model_repository", repository)
+    monkeypatch.setattr(models_api, "model_registry", registry)
+    monkeypatch.setattr(
+        models_api, "model_change_repository",
+        type("AuditStub", (), {"save_many": lambda self, events: audit_events.extend(events)})(),
+    )
+    client = create_models_client()
+    body = {
+        "model_id": "private-model-r31", "name": "Private model R31",
+        "api_endpoint": "http://localhost:9000/v1",
+    }
+    operator = {"Authorization": "Bearer test-nads-key"}
+    registered = client.post("/api/v1/models/custom", headers=operator, json=body)
+    assert registered.status_code == 200
+    model_id = registered.json()["model_id"]
+
+    assert client.delete(f"/api/v1/models/custom/{model_id}").status_code == 401
+    retired = client.delete(f"/api/v1/models/custom/{model_id}", headers=operator)
+    assert retired.status_code == 200
+    assert retired.json() == {"model_id": model_id, "state": "inactive", "record_preserved": True}
+    assert repository.get(model_id)["is_active"] is False
+    assert repository.models[model_id] is not None
+    assert registry.get(model_id) is None
+    assert audit_events[0]["change_type"] == "removed_model"
+
+    reactivated = client.post("/api/v1/models/custom", headers=operator, json=body)
+    assert reactivated.status_code == 200
+    assert repository.get(model_id)["is_active"] is True
+    assert registry.get(model_id) is not None
 
 
 def test_custom_model_registration_rejects_remote_http_and_query_tokens(

@@ -161,6 +161,20 @@ def test_model_update_does_not_duplicate_record(test_database):
 
     assert stored["name"] == "Updated Database Model"
 
+
+def test_model_deactivation_preserves_record_and_excludes_active_inventory(test_database):
+    repository = ModelRepository()
+    model = create_test_model()
+    repository.save_many([model])
+
+    assert repository.deactivate(model.model_id, provider=model.provider) is True
+    stored = repository.get(model.model_id)
+    assert stored is not None
+    assert stored["is_active"] is False
+    assert repository.list_all(provider=model.provider, limit=100) == []
+    assert repository.count(include_inactive=True) == 1
+    assert repository.deactivate(model.model_id, provider=model.provider) is False
+
 def test_model_comparison_data_is_preserved(test_database):
     repository = ModelRepository()
 

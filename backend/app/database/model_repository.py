@@ -125,6 +125,21 @@ class ModelRepository:
 
             return self._safe_serialize(record) if record else None
 
+    def deactivate(self, model_id: str, provider: str | None = None) -> bool:
+        """Retire a model from active inventory while preserving its database record."""
+        self._ensure_database()
+        with SessionLocal() as db:
+            statement = select(StoredModel).where(StoredModel.model_id == model_id)
+            if provider is not None:
+                statement = statement.where(StoredModel.provider == provider)
+            record = db.scalar(statement)
+            if record is None or not record.is_active:
+                return False
+            record.is_active = False
+            record.last_updated_at = datetime.now(timezone.utc)
+            db.commit()
+            return True
+
     def list_all(
         self,
         provider: str | None = None,

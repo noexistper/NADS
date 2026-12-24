@@ -280,6 +280,24 @@ function renderModels() {
       }
     });
     row.append(lifecycleCell);
+    if (model.provider === "custom") {
+      const retireButton = appendText(lifecycleCell, "button", "Retire", "button secondary");
+      retireButton.type = "button";
+      retireButton.disabled = !canOperate;
+      retireButton.title = "Retires this model from active NADS inventory without deleting its record.";
+      retireButton.addEventListener("click", async () => {
+        if (!window.confirm(`Retire ${model.name || model.model_id} from active NADS inventory? Its persisted record and history will be preserved.`)) return;
+        retireButton.disabled = true;
+        try {
+          const result = await api(`/api/v1/models/custom/${encodeURIComponent(model.model_id)}`, { method: "DELETE" });
+          showResult("modelLifecycle", result);
+          await loadModels();
+        } catch (error) {
+          showResult("modelLifecycle", error.message);
+          retireButton.disabled = !canOperate;
+        }
+      });
+    }
     rows.append(row);
   }
 }

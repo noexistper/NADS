@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
+from app.database.model_change_repository import model_change_repository
 from app.database.model_lifecycle_repository import model_lifecycle_repository
 from app.database.model_selection_policy_repository import model_selection_policy_repository
 from app.intelligence.model_registry import model_registry
@@ -203,6 +204,28 @@ async def register_custom_model(request: CustomModelRegistration):
     model_registry.register(model)
 
     return model.model_dump(mode="json")
+
+
+@router.delete("/custom/{model_id:path}", dependencies=[Depends(require_operator)])
+def deactivate_custom_model(model_id: str):
+    model_id = model_id if model_id.startswith("custom:") else f"custom:{model_id}"
+    stored = model_repository.get(model_id)
+    if stored is None or not stored.get("is_active", True):
+        raise HTTPException(status_code=404, detail="Active custom model not found.")
+    if stored.get("provider") != "custom":
+        raise HTTPException(status_code=409, detail="Only custom-provider models can be retired through this route.")
+    if not model_repository.deactivate(model_id, provider="custom"):
+        raise HTTPException(status_code=409, detail="Custom model changed before it could be retired.")
+    model_registry.remove(model_id)
+    model_change_repository.save_many([{
+        "model_id": model_id,
+        "provider": "custom",
+        "change_type": "removed_model",
+        "previous_value": "active",
+        "new_value": "inactive",
+        "description": "Operator retired custom model from active NADS inventory; persisted record and history were preserved.",
+    }])
+    return {"model_id": model_id, "state": "inactive", "record_preserved": True}
 
 
 @router.put("/{model_id:path}/pricing", dependencies=[Depends(require_operator)])

@@ -81,7 +81,7 @@ class CustomProvider(BaseProvider):
         **kwargs: Any,
     ) -> dict[str, Any]:
         record = model_repository.get(self._record_id(model))
-        if not record or record.get("provider") != "custom":
+        if not record or record.get("provider") != "custom" or record.get("is_active") is False:
             raise ValueError(f"Custom model is not registered: {model}")
 
         endpoint = record.get("api_endpoint")
