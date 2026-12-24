@@ -217,6 +217,7 @@ def test_collaboration_decomposes_and_persists_role_specific_subtasks():
         synthesizer_model="model-c",
         record_history=False,
         decompose_task=True,
+        paid_execution_authorized=True,
         budget_scope_id="finance-project-r7",
     ))
 
@@ -238,6 +239,7 @@ def test_collaboration_decomposes_and_persists_role_specific_subtasks():
     assert len(provider_manager.calls) == 4
     assert all(call["record_history"] is False for call in provider_manager.calls)
     assert all(call["budget_scope_id"] == "finance-project-r7" for call in provider_manager.calls)
+    assert all(call["paid_execution_authorized"] is True for call in provider_manager.calls)
     assert repository.get(result["run_id"])["budget_scope_id"] == "finance-project-r7"
     synthesis_call = next(
         call for call in provider_manager.calls
