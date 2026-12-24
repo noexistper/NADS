@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Reversible custom model retirement (2026-12-24)
+
+- Added a soft-retirement operation for custom endpoint models. It removes the model from active NADS inventory and the in-memory registry while preserving the database record and history. Re-registering the same ID reactivates and updates it.
+- Added operator-only `DELETE /api/v1/models/custom/{model_id}`, a confirmed dashboard Retire action, execution rejection for inactive custom records, and a persisted `removed_model` change event.
+- Custom provider/database/dashboard tests: **27 passed**; full regression: **397 passed, 10 expected skips**; frontend syntax passed.
+- Weighted completion moved from **64.38%** to **65.13%** because registry lifecycle/configuration evidence advanced from 50% to 75%. Dynamic provider connection configuration, trusted plugin onboarding, and broad lifecycle controls remain.
+
 ## Heterogeneous persistent workflow acceptance (2026-12-24)
 
 - Extended the end-to-end synthetic acceptance path with previously unseen provider and model identities. The flow verifies recommendation without provider calls, operator queue confirmation, pause, audited participant reassignment, resume, heterogeneous execution, persistence and output/history inspection.
