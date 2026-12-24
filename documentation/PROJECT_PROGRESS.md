@@ -77,7 +77,7 @@ Persistent financial controls and dashboard authorization are verified. The dash
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: `f7e62bd Record financial reservation checkpoint`; dashboard reconciliation is verified locally and pending checkpointing.
+- Latest Git checkpoint: `0e70e56 Add financial reservation dashboard controls` (parent `f7e62bd`).
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
