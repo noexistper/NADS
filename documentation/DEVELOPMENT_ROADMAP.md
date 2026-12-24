@@ -572,6 +572,12 @@ Integration hardening after ownership coverage: typed audio dispatch now checks 
 - Added nullable owner attribution to collaboration history with an additive, idempotent SQLite migration. Creation inherits the authenticated request or worker principal; list/detail API responses are owner-filtered while admin recovery remains available. The migration does not rewrite or claim ownership of existing rows.
 - Focused jobs/collaboration/migration/workspace regression: 73 passed; full regression: 439 passed, 10 expected skips. Overall weighted completion remains 69.50%: credential-scoped policies and ownership are still not human account management, legacy records remain ownerless, and owner-level financial reporting/transfer workflows are absent.
 
+## Host-wide local inference admission (2026-12-24)
+
+- Added a second admission boundary beneath the existing observable process-local semaphore: an OS-level host lock serializes local inference across independent NADS processes while keeping the authorized limit at one.
+- The host lease is nonblocking and polled asynchronously, so event loops remain responsive. Queued stream cancellation is propagated while waiting. OS-held state is released when a process exits, avoiding persistent stale-lease recovery after a crash.
+- A subprocess acceptance verifies concurrent exclusion and post-crash recovery on Windows. Lease/provider targeted suite: 25 passed; full regression: 440 passed, 10 expected skips. This improves admission safety but does not complete adaptive resource scheduling or cross-host coordination. Weighted score remains unchanged at 69.50%.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

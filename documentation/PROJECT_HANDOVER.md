@@ -2,6 +2,13 @@
 
 Updated: 2026-12-24
 
+## Current host-wide local inference admission
+
+- Every local ProviderManager execution family still has an in-process observable queue. A second host-local OS lock now serializes local inference across distinct NADS processes; the lock is released by the operating system after process exit.
+- A subprocess regression holds the lease, verifies another process is denied, kills the holder, and confirms bounded recovery. Lease/provider tests: **25 passed**; full regression: **440 passed, 10 expected skips**.
+- The concurrency policy remains one. This does not implement adaptive concurrency, automatic shared-model unloading, or remote multi-host coordination.
+- Code checkpoint pending.
+
 ## Current typed artifact dispatch checkpoint
 
 - Typed binary inputs use persistent workspace artifact references only. Dispatch checks explicit sharing consent, workspace scope, declared format/media contract, byte limit, reference metadata, and the SHA-256 digest and length of stored bytes before conversion.
