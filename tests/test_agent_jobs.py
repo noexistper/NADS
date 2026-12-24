@@ -414,8 +414,9 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert calls == []
     assert jobs.get_payload(job_id)["budget_user_id"].startswith("credential_")
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
-    assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
-    assert client.get("/api/v1/agents/jobs?unscoped=true", headers=viewer).json()["count"] == 1
+    assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 0
+    assert client.get("/api/v1/agents/jobs?status=queued", headers=admin).json()["count"] == 1
+    assert client.get("/api/v1/agents/jobs?unscoped=true", headers=viewer).json()["count"] == 0
     assert client.get("/api/v1/agents/jobs?workspace_id=workspace-missing", headers=viewer).json()["count"] == 0
     assert client.get(
         "/api/v1/agents/jobs?workspace_id=workspace-missing&unscoped=true", headers=viewer,
@@ -447,11 +448,14 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     reviewer_call = next(call for call in calls if call["provider_name"] == "private-provider-d")
     assert "Dependency handover" in reviewer_call["prompt"]
     assert all(call["record_history"] is False for call in calls)
-    job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
+    assert client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).status_code == 404
+    job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=admin).json()
     assert job["status"] == "completed"
     assert job["run_id"] == job_id
     assert job["result"]["status"] == "completed"
-    run = client.get(f"/api/v1/agents/collaborations/{job_id}", headers=viewer)
+    assert client.get(f"/api/v1/agents/collaborations/{job_id}", headers=viewer).status_code == 404
+    assert client.get("/api/v1/agents/collaborations", headers=viewer).json()["count"] == 0
+    run = client.get(f"/api/v1/agents/collaborations/{job_id}", headers=admin)
     assert run.json()["status"] == "completed"
     assert {item["provider"] for item in run.json()["results"]} == {
         "private-provider-c", "private-provider-d",

@@ -14,7 +14,7 @@ from app.orchestration.agent_selector import (
 from app.orchestration.collaboration_engine import CollaborationEngine
 from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 from app.database.model_selection_policy_repository import model_selection_policy_repository
 from app.schemas.model import ModelRecord
 
@@ -304,20 +304,31 @@ def list_agent_jobs(
     status: JobStatus | None = None,
     workspace_id: str | None = Query(default=None, min_length=1, max_length=128),
     unscoped: bool = False,
+    role: str = Depends(require_api_key),
 ):
     if workspace_id is not None and unscoped:
         raise HTTPException(status_code=422, detail="Choose a workspace filter or the unscoped workflow filter.")
     jobs = agent_job_repository.list_all(
         limit=limit, offset=offset, status=status, workspace_id=workspace_id, unscoped=unscoped,
+        owner_id=get_current_principal_id() if role != "admin" else None,
     )
     return {"count": len(jobs), "jobs": jobs}
 
 
+def _require_job_owner(job_id: str, role: str) -> None:
+    owner_lookup = getattr(agent_job_repository, "owner_id", None)
+    owner_id = owner_lookup(job_id) if callable(owner_lookup) else None
+    if owner_id is not None and role != "admin" and owner_id != get_current_principal_id():
+        # Conceal existence and payload of another credential's job.
+        raise HTTPException(status_code=404, detail="Agent job not found.")
+
+
 @router.get("/jobs/{job_id}")
-def get_agent_job(job_id: str):
+def get_agent_job(job_id: str, role: str = Depends(require_api_key)):
     job = agent_job_repository.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Agent job not found.")
+    _require_job_owner(job_id, role)
     return job
 
 
@@ -326,7 +337,9 @@ async def control_agent_job(
     job_id: str,
     action: Literal["pause", "resume", "cancel"],
     request: AgentJobControlRequest | None = None,
+    role: str = Depends(require_api_key),
 ):
+    _require_job_owner(job_id, role)
     job = agent_job_repository.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Agent job not found.")
@@ -375,11 +388,15 @@ async def control_agent_job(
     if not changed:
         operation = {"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[action]
         raise HTTPException(status_code=409, detail=f"Job cannot be {operation} from its current state.")
-    return get_agent_job(job_id)
+    return get_agent_job(job_id, role=role)
 
 
 @router.put("/jobs/{job_id}/assignments", dependencies=[Depends(require_operator)])
-def reassign_agent_job(job_id: str, request: AgentJobReassignmentRequest):
+def reassign_agent_job(
+    job_id: str, request: AgentJobReassignmentRequest,
+    role: str = Depends(require_api_key),
+):
+    _require_job_owner(job_id, role)
     for assignment in request.agents:
         if provider_manager.get_provider(assignment.provider) is None:
             raise HTTPException(status_code=404, detail=f"Provider not registered: {assignment.provider}")
@@ -399,11 +416,15 @@ def reassign_agent_job(job_id: str, request: AgentJobReassignmentRequest):
             status_code=409,
             detail="Only a paused or interrupted collaboration can be reassigned; roles and participant count must remain unchanged.",
         )
-    return get_agent_job(job_id)
+    return get_agent_job(job_id, role=role)
 
 
 @router.put("/jobs/{job_id}/pipeline-stages", dependencies=[Depends(require_operator)])
-def reassign_pipeline_job_stages(job_id: str, request: AgentPipelineReassignmentRequest):
+def reassign_pipeline_job_stages(
+    job_id: str, request: AgentPipelineReassignmentRequest,
+    role: str = Depends(require_api_key),
+):
+    _require_job_owner(job_id, role)
     job = agent_job_repository.get(job_id)
     payload = agent_job_repository.get_payload(job_id)
     if job is None or payload is None:
@@ -433,7 +454,7 @@ def reassign_pipeline_job_stages(job_id: str, request: AgentPipelineReassignment
             status_code=409,
             detail="Completed stages are immutable; reassign only distinct unfinished stages of a recoverable pipeline.",
         )
-    return get_agent_job(job_id)
+    return get_agent_job(job_id, role=role)
 
 
 @router.get("/collaborations")
@@ -448,18 +469,24 @@ def list_collaborations(
         "cancelled",
         "interrupted",
     ] | None = None,
+    role: str = Depends(require_api_key),
 ):
     runs = collaboration_repository.list_all(
         limit=limit,
         status=status,
         offset=offset,
+        owner_id=get_current_principal_id() if role != "admin" else None,
     )
     return {"count": len(runs), "collaborations": runs}
 
 
 @router.get("/collaborations/{run_id}")
-def get_collaboration(run_id: str):
+def get_collaboration(run_id: str, role: str = Depends(require_api_key)):
     run = collaboration_repository.get(run_id)
     if run is None:
+        raise HTTPException(status_code=404, detail="Collaboration run not found.")
+    owner_lookup = getattr(collaboration_repository, "owner_id", None)
+    owner_id = owner_lookup(run_id) if callable(owner_lookup) else None
+    if owner_id is not None and role != "admin" and owner_id != get_current_principal_id():
         raise HTTPException(status_code=404, detail="Collaboration run not found.")
     return run

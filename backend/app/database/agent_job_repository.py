@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from app.database.connection import SessionLocal
 from app.database.models.agent_job import AgentJob
@@ -137,6 +137,12 @@ class AgentJobRepository:
             job = db.get(AgentJob, job_id)
             return dict(job.payload) if job is not None else None
 
+    def owner_id(self, job_id: str) -> str | None:
+        """Return private credential ownership without including it in job views."""
+        payload = self.get_payload(job_id)
+        owner_id = payload.get("budget_user_id") if payload else None
+        return owner_id if isinstance(owner_id, str) else None
+
     def checkpoint_pipeline_stage(self, job_id: str, lease_id: str, stage: dict) -> bool:
         """Persist a bounded artifact-reference stage result while its job lease is active."""
         if (
@@ -189,6 +195,7 @@ class AgentJobRepository:
     def list_all(
         self, limit: int, offset: int, status: str | None,
         workspace_id: str | None = None, unscoped: bool = False,
+        owner_id: str | None = None,
     ) -> list[dict]:
         query = select(AgentJob)
         if status is not None:
@@ -197,6 +204,9 @@ class AgentJobRepository:
             query = query.where(AgentJob.payload["workspace_id"].as_string() == workspace_id)
         elif unscoped:
             query = query.where(AgentJob.payload["workspace_id"].as_string().is_(None))
+        if owner_id is not None:
+            owner = AgentJob.payload["budget_user_id"].as_string()
+            query = query.where(or_(owner == owner_id, owner.is_(None)))
         query = query.order_by(AgentJob.created_at.desc(), AgentJob.job_id.desc())
         with self.sessions() as db:
             return [

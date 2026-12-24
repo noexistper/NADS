@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.collaboration_run import CollaborationRun
+from app.security.api_key import get_current_principal_id
 
 
 class CollaborationRepository:
@@ -32,6 +33,7 @@ class CollaborationRepository:
             status=run["status"],
             task=run["task"],
             budget_scope_id=run.get("budget_scope_id"),
+            owner_id=run.get("owner_id") or get_current_principal_id(),
             agent_count=run["agent_count"],
             agents=run["agents"],
             results=run.get("results", []),
@@ -72,16 +74,29 @@ class CollaborationRepository:
             )
             return self._serialize(record) if record else None
 
+    def owner_id(self, run_id: str) -> str | None:
+        self._ensure_database()
+        with self._session_factory() as db:
+            record = db.scalar(
+                select(CollaborationRun).where(CollaborationRun.run_id == run_id)
+            )
+            return record.owner_id if record else None
+
     def list_all(
         self,
         limit: int = 50,
         status: str | None = None,
         offset: int = 0,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         self._ensure_database()
         statement = select(CollaborationRun)
         if status is not None:
             statement = statement.where(CollaborationRun.status == status)
+        if owner_id is not None:
+            statement = statement.where(
+                (CollaborationRun.owner_id == owner_id) | (CollaborationRun.owner_id.is_(None))
+            )
         statement = statement.order_by(
             desc(CollaborationRun.started_at)
         ).offset(offset).limit(limit)

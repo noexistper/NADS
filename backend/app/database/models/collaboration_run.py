@@ -14,6 +14,7 @@ class CollaborationRun(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     task: Mapped[str] = mapped_column(Text, nullable=False)
     budget_scope_id: Mapped[str | None] = mapped_column(String(512), nullable=True, index=True)
+    owner_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     agent_count: Mapped[int] = mapped_column(Integer, nullable=False)
     agents: Mapped[list] = mapped_column(JSON, nullable=False)
     results: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

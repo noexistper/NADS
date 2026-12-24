@@ -566,6 +566,12 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 
 Integration hardening after ownership coverage: typed audio dispatch now checks the adapter's declared `audio_transcription` operation before calling it. Unsupported providers fail closed before execution. Combined artifact/workspace/API-security targeted selection: 83 passed; full regression: 439 passed, 10 expected skips. Latest code checkpoint: `9180052`.
 
+## Persistent job and collaboration ownership integration (2026-12-24)
+
+- Reused the already persisted one-way credential identity on agent-job payloads as the private owner field. Non-admin job lists are filtered, and reads, pause/resume/cancel, and reassignment return 404 for jobs owned by another credential. Existing ownerless job rows remain recoverable.
+- Added nullable owner attribution to collaboration history with an additive, idempotent SQLite migration. Creation inherits the authenticated request or worker principal; list/detail API responses are owner-filtered while admin recovery remains available. The migration does not rewrite or claim ownership of existing rows.
+- Focused jobs/collaboration/migration/workspace regression: 73 passed; full regression: 439 passed, 10 expected skips. Overall weighted completion remains 69.50%: credential-scoped policies and ownership are still not human account management, legacy records remain ownerless, and owner-level financial reporting/transfer workflows are absent.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

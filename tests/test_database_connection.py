@@ -109,7 +109,7 @@ def test_model_schema_upgrade_only_adds_missing_nullable_columns():
         engine.dispose()
 
 
-def test_collaboration_project_scope_migration_is_additive_and_idempotent():
+def test_collaboration_project_and_owner_migration_is_additive_and_idempotent():
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -131,12 +131,13 @@ def test_collaboration_project_scope_migration_is_additive_and_idempotent():
         upgrade_collaboration_run_schema(engine)
         with engine.connect() as connection:
             row = connection.exec_driver_sql(
-                "SELECT run_id, budget_scope_id FROM collaboration_runs WHERE run_id = 'run-a'"
+                "SELECT run_id, budget_scope_id, owner_id FROM collaboration_runs WHERE run_id = 'run-a'"
             ).one()
-        assert row == ("run-a", None)
-        assert "budget_scope_id" in {
+        assert row == ("run-a", None, None)
+        columns = {
             column["name"] for column in inspect(engine).get_columns("collaboration_runs")
         }
+        assert {"budget_scope_id", "owner_id"} <= columns
     finally:
         engine.dispose()
 

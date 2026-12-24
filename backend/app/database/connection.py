@@ -89,20 +89,27 @@ def upgrade_execution_history_schema(target_engine):
 
 
 def upgrade_collaboration_run_schema(target_engine):
-    """Add project attribution to existing collaboration history rows."""
+    """Add project and credential-owner attribution without rewriting history."""
     inspector = inspect(target_engine)
     if "collaboration_runs" not in inspector.get_table_names():
         return
     columns = {column["name"] for column in inspector.get_columns("collaboration_runs")}
-    if "budget_scope_id" not in columns:
-        with target_engine.begin() as connection:
+    with target_engine.begin() as connection:
+        if "budget_scope_id" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE collaboration_runs ADD COLUMN budget_scope_id VARCHAR(512)"
             )
-    with target_engine.begin() as connection:
+        if "owner_id" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE collaboration_runs ADD COLUMN owner_id VARCHAR(80)"
+            )
         connection.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS ix_collaboration_runs_budget_scope_id "
             "ON collaboration_runs (budget_scope_id)"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_collaboration_runs_owner_id "
+            "ON collaboration_runs (owner_id)"
         )
 
 
