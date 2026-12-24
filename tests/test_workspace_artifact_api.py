@@ -162,9 +162,11 @@ def test_workspace_artifact_dispatch_forwards_two_explicit_approval_flags(monkey
             }]},
             "data_sharing_authorized": True,
             "paid_execution_authorized": True,
+            "output_format": "text/plain",
         },
     )
 
     assert response.status_code == 200
     assert dispatch.kwargs["data_sharing_authorized"] is True
     assert dispatch.kwargs["paid_execution_authorized"] is True
+    assert dispatch.kwargs["output_format"] == "text/plain"

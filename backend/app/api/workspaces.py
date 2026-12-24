@@ -100,6 +100,7 @@ class WorkspaceArtifactDispatchRequest(BaseModel):
     input: UniversalInputEnvelope
     instructions: str | None = Field(default=None, max_length=20000)
     max_output_tokens: int = Field(default=2048, ge=1, le=8000)
+    output_format: str = Field(default="text/plain", min_length=1, max_length=120)
     data_sharing_authorized: bool = False
     paid_execution_authorized: bool = False
 
@@ -1884,6 +1885,7 @@ async def dispatch_workspace_artifact(
             envelope=request.input,
             instructions=request.instructions,
             max_output_tokens=request.max_output_tokens,
+            output_format=request.output_format,
             data_sharing_authorized=request.data_sharing_authorized,
             paid_execution_authorized=request.paid_execution_authorized,
         )

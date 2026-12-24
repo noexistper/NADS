@@ -31,6 +31,27 @@ def make_model(formats=("text/plain",), *, input_schema=None, output_schema=None
     )
 
 
+def make_json_model(*, artifact_reference=False, output_schema=None):
+    return ModelRecord(
+        model_id="private-provider:synthetic-json-r23",
+        name="Synthetic JSON R23",
+        provider="private-provider",
+        provider_type="custom",
+        status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(
+                format="application/json", media_type="application/json",
+                supports_artifact_reference=artifact_reference,
+            )],
+            output_contracts=[IOFormatContract(
+                format="application/json", media_type="application/json",
+                schema_definition=output_schema,
+            )],
+        ),
+    )
+
+
 class FakeArtifacts:
     def __init__(self):
         self.saved = []
@@ -70,6 +91,15 @@ class FakeProviders:
         return ExecutionResult(
             provider=kwargs["provider_name"], model_id=kwargs["model"],
             response="safe generated output", metadata={"authorization": {"approved": False}},
+        )
+
+
+class JsonFakeProviders(FakeProviders):
+    async def generate(self, **kwargs):
+        self.calls.append(kwargs)
+        return ExecutionResult(
+            provider=kwargs["provider_name"], model_id=kwargs["model"],
+            response='{"accepted":true,"count":2}',
         )
 
 
@@ -218,3 +248,80 @@ def test_artifact_dispatch_rejects_unsupported_schema_before_provider_execution(
             }]),
         ))
     assert providers.calls == []
+
+
+def test_artifact_dispatch_supports_declared_structured_json_input_and_output():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+
+    result = asyncio.run(service.dispatch(
+        workspace_id="workspace-a",
+        model=make_json_model(),
+        envelope=UniversalInputEnvelope(parts=[{
+            "content_kind": "structured_data",
+            "format": "application/json",
+            "media_type": "application/json",
+            "inline_data": {"task": "summarize", "items": [1, 2]},
+        }]),
+        output_format="application/json",
+    ))
+
+    assert '"task":"summarize"' in providers.calls[0]["prompt"]
+    assert artifacts.saved[0][1] == b'{"accepted":true,"count":2}'
+    assert artifacts.saved[0][2:4] == ("application/json", "application/json")
+    output_part = result["output"]["parts"][0]
+    assert output_part["content_kind"] == "structured_data"
+    assert output_part["format"] == "application/json"
+    assert output_part["artifact"]["artifact_id"] == "artifact:output01"
+
+
+def test_artifact_dispatch_requires_consent_for_json_artifact_and_rejects_invalid_output():
+    artifacts = FakeArtifacts()
+    artifacts.content = b'{"message":"artifact input"}'
+    artifacts.get = lambda workspace_id, artifact_id: {
+        "content": artifacts.content,
+        "sha256": hashlib.sha256(artifacts.content).hexdigest(),
+        "byte_length": len(artifacts.content),
+        "media_type": "application/json",
+        "format": "application/json",
+    } if workspace_id == "workspace-a" and artifact_id == "artifact:input01" else None
+    reference = ArtifactReference(
+        artifact_id="artifact:input01",
+        sha256=hashlib.sha256(artifacts.content).hexdigest(),
+        byte_length=len(artifacts.content),
+        media_type="application/json",
+        format="application/json",
+    )
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data",
+        "format": "application/json",
+        "media_type": "application/json",
+        "artifact": reference.model_dump(),
+    }])
+
+    with pytest.raises(ArtifactDataSharingDenied):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a", model=make_json_model(artifact_reference=True),
+            envelope=envelope, output_format="application/json",
+        ))
+    assert providers.calls == []
+
+    invalid = FakeProviders()
+    invalid.response = "unused"
+    async def invalid_generate(**kwargs):
+        invalid.calls.append(kwargs)
+        return ExecutionResult(
+            provider=kwargs["provider_name"], model_id=kwargs["model"], response="not-json",
+        )
+    invalid.generate = invalid_generate
+    with pytest.raises(ArtifactDispatchError, match="not valid JSON"):
+        asyncio.run(ArtifactDispatchService(artifacts, invalid).dispatch(
+            workspace_id="workspace-a", model=make_json_model(artifact_reference=True),
+            envelope=envelope, data_sharing_authorized=True,
+            output_format="application/json",
+        ))
+    assert invalid.calls[0]["prompt"].find("artifact input") >= 0
+    assert artifacts.saved == []
