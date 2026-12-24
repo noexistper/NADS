@@ -126,6 +126,8 @@
               <option value="coding">Coding</option>
               <option value="summarisation">Summarisation</option>
             </select>
+            <label for="benchmarkBudgetScope">Project budget scope (optional)</label>
+            <input id="benchmarkBudgetScope" maxlength="512" placeholder="Must match an operator-configured budget scope">
             <button class="button secondary" type="submit">Run benchmark</button>
             <p class="muted compact-note">Benchmark inference can use provider API quota.</p>
           </form>
@@ -255,6 +257,8 @@
           <form id="taskForm" class="stack-form">
             <label for="taskInput">Task</label>
             <textarea id="taskInput" rows="5" maxlength="10000" required placeholder="Describe what you want NADS to do"></textarea>
+            <label for="taskBudgetScope">Project budget scope (optional)</label>
+            <input id="taskBudgetScope" maxlength="512" placeholder="Must match an operator-configured budget scope">
             <label for="taskCapabilities">Additional required capabilities (comma separated)</label>
             <input id="taskCapabilities" maxlength="2000" placeholder="robotics_navigation, trajectory_forecasting">
             <label for="taskProviderType">Provider type filter</label>

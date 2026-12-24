@@ -21,6 +21,8 @@ def test_dashboard_page_is_local_static_content_with_security_headers():
     assert 'id="applyProposalButton"' in response.text
     assert 'id="workspacePlansButton"' in response.text
     assert 'id="benchmarkForm"' in response.text
+    assert 'id="benchmarkBudgetScope"' in response.text
+    assert 'id="taskBudgetScope"' in response.text
     assert 'id="decomposeTask"' in response.text
     assert 'id="agentRoles"' in response.text
     assert 'id="collaborationOlderButton"' in response.text
@@ -60,6 +62,8 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "/api/v1/workspaces/" in script.text
     assert "/plans/" in script.text
     assert "/api/v1/benchmarks/run" in script.text
+    assert 'payload.budget_scope_id = taskBudgetScope' in script.text
+    assert 'payload.budget_scope_id = benchmarkBudgetScope' in script.text
     assert "/api/v1/benchmarks/?limit=10" in script.text
     assert "/api/v1/discovery/sync" in script.text
     assert "/api/v1/benchmarks/compare?" in script.text

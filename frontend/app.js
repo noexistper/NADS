@@ -1697,6 +1697,8 @@ byId("taskForm").addEventListener("submit", async (event) => {
     record_history: true,
     paid_execution_authorized: consumePaidExecutionAuthorization(),
   };
+  const taskBudgetScope = byId("taskBudgetScope").value.trim();
+  if (taskBudgetScope) payload.budget_scope_id = taskBudgetScope;
   if (providerType) payload.provider_type = providerType;
   const modelId = byId("taskModel").value;
   if (modelId) payload.model_id = modelId;
@@ -1849,6 +1851,8 @@ byId("benchmarkForm").addEventListener("submit", async (event) => {
   };
   const category = byId("benchmarkCategory").value;
   if (category !== "all") payload.categories = [category];
+  const benchmarkBudgetScope = byId("benchmarkBudgetScope").value.trim();
+  if (benchmarkBudgetScope) payload.budget_scope_id = benchmarkBudgetScope;
   try {
     showResult("benchmarkResult", await api("/api/v1/benchmarks/run", {
       method: "POST",
