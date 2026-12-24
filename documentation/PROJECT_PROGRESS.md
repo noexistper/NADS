@@ -84,7 +84,7 @@ Persistent provider/model/project financial scopes are verified on top of the pe
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: `6fa3e13 Record evaluation history checkpoint`; scoped financial implementation and documentation are pending the next local commit.
+- Latest Git checkpoint: `99fbcdd Verify scoped budget dispatch enforcement` (after implementation checkpoint `cbad1b8 Enforce scoped financial budgets`).
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
