@@ -1133,6 +1133,39 @@ async function loadBenchmarks() {
   }
 }
 
+async function loadBenchmarkDefinitions() {
+  const data = await api("/api/v1/benchmarks/definitions");
+  const definitions = data.custom || {};
+  const categories = [
+    ...(data.built_in_categories || []).map((category) => [category, category]),
+    ...Object.entries(definitions).map(([category, definition]) => [
+      category,
+      `${definition.name || category} (${category})`,
+    ]),
+  ];
+  for (const id of ["benchmarkCategory", "benchmarkCompareCategory", "trendCategory"]) {
+    const select = byId(id);
+    const previous = select.value;
+    const includeAll = id !== "trendCategory";
+    select.replaceChildren();
+    if (includeAll) {
+      const all = document.createElement("option");
+      all.value = "all";
+      all.textContent = "All categories";
+      select.append(all);
+    }
+    for (const [category, label] of categories) {
+      const option = document.createElement("option");
+      option.value = category;
+      option.textContent = label;
+      select.append(option);
+    }
+    if ([...select.options].some((option) => option.value === previous)) {
+      select.value = previous;
+    }
+  }
+}
+
 async function loadAlerts(append = false) {
   const pageSize = 10;
   const offset = append ? alertOffset : 0;
@@ -1345,6 +1378,7 @@ async function refreshAll() {
     loadCollaborations(),
     loadAgentJobs(),
     loadResourceSnapshot(),
+    loadBenchmarkDefinitions(),
     loadBenchmarks(),
     loadAlerts(),
     loadChangeHistory(),

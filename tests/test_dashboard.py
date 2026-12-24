@@ -51,7 +51,8 @@ def test_dashboard_page_is_local_static_content_with_security_headers():
     assert 'id="speechProvider"' in response.text
     assert 'id="videoProvider"' in response.text
     assert 'id="registeredModels"' in response.text
-    assert 'value="summarisation"' in response.text
+    assert 'id="benchmarkCategory"' in response.text
+    assert 'value="reasoning"' not in response.text
     assert "content-security-policy" in response.headers
     assert "default-src 'self'" in response.headers["content-security-policy"]
     assert "media-src 'self' blob:" in response.headers["content-security-policy"]
@@ -70,6 +71,8 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "/api/v1/workspaces/" in script.text
     assert "/plans/" in script.text
     assert "/api/v1/benchmarks/run" in script.text
+    assert "/api/v1/benchmarks/definitions" in script.text
+    assert "Object.entries(definitions)" in script.text
     assert 'payload.budget_scope_id = taskBudgetScope' in script.text
     assert 'payload.budget_scope_id = benchmarkBudgetScope' in script.text
     assert "/api/v1/benchmarks/?limit=10" in script.text
