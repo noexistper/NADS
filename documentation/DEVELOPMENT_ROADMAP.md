@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Verified release work at 1701af2
+
+Named operators retain project ownership on credential rotation. Project restrictions and scoped reservations are enforced before dispatch. Paused projects block further calls. The trusted legacy deployment operator retains history audit access. Queued priorities, per-stage telemetry and project filtering are available. Browser acceptance is pending.
+
+Previous **73.500%**, verified **74.500%**, remaining **25.500%**. Implementation `1701af2`. 462 passed, 10 opt-in skips. One regression in legacy operator visibility was fixed before this rerun.
+
+
 ## Verified release work at 97005ec
 
 Provider calls now use adaptive admission, rolling per-provider quotas and runtime policy controls. The host lease and one local inference limit still apply. Dedicated local models can opt into idle unloading. The restart test covers stalled queues, cancellation, reuse, busy reports, host-lock contention and a single unload. External capacity varies with host pressure within the configured process limit. Multi-worker external concurrency and live dashboard validation remain open. The idle timer measures NADS activity and cannot detect all use by other programs.
