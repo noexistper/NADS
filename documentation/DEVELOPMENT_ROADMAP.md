@@ -591,6 +591,12 @@ Integration hardening after ownership coverage: typed audio dispatch now checks 
 - Model allocation, ProviderManager policy enforcement, task execution, and collaboration planning resolve policy using the current authenticated or persisted worker principal. This preserves the same policy through queued agent execution and recovery.
 - Focused selection-policy/allocator/provider/job suite: 77 passed; full regression: 443 passed, 10 expected skips. The selection-policy criterion remains partial because financial external-execution authorization is still platform-wide and the configured API credentials are not human accounts. Overall weighted completion remains 69.50%.
 
+## Heterogeneous image/audio artifact-DAG acceptance (2026-12-24)
+
+- Added deterministic end-to-end adapter acceptance for image artifact → vision-capable model → persisted text artifact → text model, and audio artifact → transcription-capable model → persisted transcript artifact → text model.
+- Both flows use explicit artifact-sharing consent, pass through workspace artifact persistence between stages, and validate adapter/model operation compatibility. No live provider calls or external data were used.
+- Artifact dispatch targeted suite: 25 passed; full regression: 445 passed, 10 expected skips. This closes the tested image/audio-to-text handover path but not general media output or all heterogeneous workflows. Weighted completion remains 69.50%; implementation checkpoint pending.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

@@ -29,8 +29,8 @@ Updated: 2026-12-24
 - Image artifacts are converted to bounded base64 data URLs only for an adapter that declares image-input support and a model with declared/verified vision capability. Audio artifacts are passed as bytes to the provider transcription operation only for a model with declared/verified audio capability. ProviderManager retains paid authorization and workspace budget scope.
 - Targeted artifact/provider regression: **72 passed**. Full regression: **437 passed, 10 expected skips**. No live inference, paid request, download, or deployment occurred.
 - Weighted progress remains **69.50%** (previous **69.50%**); this is meaningful partial multimodal support but does not close multi-stage heterogeneous handover, binary output generation, or the broader weighted workflow acceptance criterion.
-- Binary outputs, speech/video artifact inputs, general format conversion, and multi-stage cross-modal workflow acceptance remain incomplete.
-- Latest implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; full regression **437 passed, 10 expected skips**.
+- Deterministic artifact-DAG acceptance now covers image → vision → persisted text → text model and audio → transcription → persisted text → text model. Binary outputs, speech/video artifact inputs, and broader conversions remain incomplete.
+- Latest artifact dispatch targeted suite: **25 passed**; full regression after this acceptance coverage: **445 passed, 10 expected skips**.
 
 ## Current workspace ownership work
 
