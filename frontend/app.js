@@ -2039,6 +2039,9 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       method: "POST",
       body: JSON.stringify({
         task: byId("collaborationTask").value,
+        ...(byId("collaborationBudgetScope").value.trim()
+          ? { budget_scope_id: byId("collaborationBudgetScope").value.trim() }
+          : {}),
         agent_count: confirmRecommended && pendingRecommendedTeam
           ? pendingRecommendedTeam.length
           : Number(byId("agentCount").value),

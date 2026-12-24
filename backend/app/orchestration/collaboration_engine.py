@@ -23,6 +23,7 @@ class CollaborationEngine:
         decompose_task: bool = False,
         run_id: str | None = None,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
         run_id = run_id or uuid4().hex
         started_at = datetime.now(timezone.utc).isoformat()
@@ -38,6 +39,7 @@ class CollaborationEngine:
             "run_id": run_id,
             "status": "running",
             "task": task,
+            "budget_scope_id": budget_scope_id,
             "agent_count": len(agent_specs),
             "agents": agent_specs,
             "results": [],
@@ -55,6 +57,7 @@ class CollaborationEngine:
                         provider=agent_specs[0]["provider"],
                         model=agent_specs[0]["model"],
                         record_history=record_history,
+                        budget_scope_id=budget_scope_id,
                         **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                     )
                     agent_specs = [
@@ -82,6 +85,7 @@ class CollaborationEngine:
                     agent=agent,
                     max_output_tokens=max_output_tokens,
                     record_history=record_history,
+                    budget_scope_id=budget_scope_id,
                     **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                 )
                 for agent in agent_specs
@@ -96,6 +100,7 @@ class CollaborationEngine:
                     model=synthesizer_model,
                     max_output_tokens=max_output_tokens,
                     record_history=record_history,
+                    budget_scope_id=budget_scope_id,
                     **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                 )
             else:
@@ -136,6 +141,7 @@ class CollaborationEngine:
         provider: str,
         model: str,
         record_history: bool,
+        budget_scope_id: str | None = None,
     ) -> list[str]:
         roles = [agent["role"] for agent in agents]
         execution = await self.provider_manager.generate(
@@ -157,6 +163,7 @@ class CollaborationEngine:
             ),
             max_output_tokens=1024,
             record_history=record_history,
+            **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
         )
         data = self._as_dict(execution)
         if not data.get("success"):
@@ -196,6 +203,7 @@ class CollaborationEngine:
         agent: dict[str, Any],
         max_output_tokens: int,
         record_history: bool,
+        budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
         assigned_task = agent.get("delegated_task", task)
         prompt = (
@@ -217,6 +225,7 @@ class CollaborationEngine:
                 ),
                 max_output_tokens=max_output_tokens,
                 record_history=record_history,
+                **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
             )
             return self._execution_record(agent, execution)
         except Exception as error:
@@ -237,6 +246,7 @@ class CollaborationEngine:
         model: str,
         max_output_tokens: int,
         record_history: bool,
+        budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
         contributions = [
             {
@@ -271,6 +281,7 @@ class CollaborationEngine:
                 ),
                 max_output_tokens=max_output_tokens,
                 record_history=record_history,
+                **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
             )
             return {
                 "provider": provider,

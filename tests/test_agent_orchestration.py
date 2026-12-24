@@ -217,6 +217,7 @@ def test_collaboration_decomposes_and_persists_role_specific_subtasks():
         synthesizer_model="model-c",
         record_history=False,
         decompose_task=True,
+        budget_scope_id="finance-project-r7",
     ))
 
     assert result["status"] == "completed"
@@ -236,6 +237,8 @@ def test_collaboration_decomposes_and_persists_role_specific_subtasks():
     assert "Identify reliability risks." in agent_calls[1]["prompt"]
     assert len(provider_manager.calls) == 4
     assert all(call["record_history"] is False for call in provider_manager.calls)
+    assert all(call["budget_scope_id"] == "finance-project-r7" for call in provider_manager.calls)
+    assert repository.get(result["run_id"])["budget_scope_id"] == "finance-project-r7"
     synthesis_call = next(
         call for call in provider_manager.calls
         if call["prompt"].startswith("Synthesize")
@@ -313,6 +316,7 @@ def test_collaboration_api_is_key_gated_and_checks_registered_providers(monkeypa
     client = create_client()
     payload = {
         "task": "Review the API design.",
+        "budget_scope_id": "api-project-r7",
         "agents": [
             {"role": "architect", "provider": "ollama", "model": "a"},
             {"role": "reviewer", "provider": "openai", "model": "b"},
@@ -334,6 +338,7 @@ def test_collaboration_api_is_key_gated_and_checks_registered_providers(monkeypa
     assert response.status_code == 200
     assert calls[0]["record_history"] is False
     assert calls[0]["decompose_task"] is True
+    assert calls[0]["budget_scope_id"] == "api-project-r7"
     assert len(calls[0]["agents"]) == 2
 
     mismatched_roles = client.post(

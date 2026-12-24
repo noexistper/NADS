@@ -56,6 +56,25 @@ def create_database():
     upgrade_agent_job_schema(engine)
     upgrade_financial_scope_schema(engine)
     upgrade_development_session_schema(engine)
+    upgrade_collaboration_run_schema(engine)
+
+
+def upgrade_collaboration_run_schema(target_engine):
+    """Add project attribution to existing collaboration history rows."""
+    inspector = inspect(target_engine)
+    if "collaboration_runs" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("collaboration_runs")}
+    if "budget_scope_id" not in columns:
+        with target_engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER TABLE collaboration_runs ADD COLUMN budget_scope_id VARCHAR(512)"
+            )
+    with target_engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_collaboration_runs_budget_scope_id "
+            "ON collaboration_runs (budget_scope_id)"
+        )
 
 
 def upgrade_agent_job_schema(target_engine):

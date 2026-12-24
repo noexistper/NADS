@@ -40,6 +40,7 @@ class CollaborationRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
     task: str = Field(min_length=1, max_length=20000)
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
     agents: list[CollaborationAgentRequest] | None = Field(
         default=None,
         min_length=2,
@@ -215,6 +216,7 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
 
     return {
         "task": request.task,
+        "budget_scope_id": request.budget_scope_id,
         "agents": agent_specs,
         "synthesizer_provider": synthesizer_provider,
         "synthesizer_model": synthesizer_model,
