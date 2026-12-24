@@ -1,10 +1,13 @@
 
 import base64
+import asyncio
+import json
 import logging
 import math
 import time
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from app.providers.base import BaseProvider
 from app.finance.cost_accounting import calculate_execution_cost
@@ -47,6 +50,8 @@ class ProviderManager:
         self._availability: dict[str, tuple[float, bool]] = {}
         self._availability_observed_at: dict[str, str] = {}
         self._discovery: dict[str, dict[str, Any]] = {}
+        self._active_streams: dict[str, BaseProvider] = {}
+        self._stream_cancel_events: dict[str, asyncio.Event] = {}
 
     def register(self, provider: BaseProvider) -> None:
         name = provider.provider_name.lower().strip()
@@ -215,6 +220,241 @@ class ProviderManager:
                 "reservation_id": reservation_id,
                 "reservation_status": "settlement_error",
             }
+
+    async def stream_generate(
+        self,
+        provider_name: str,
+        model: str,
+        prompt: str,
+        *,
+        paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
+        record_history: bool = True,
+        **kwargs: Any,
+    ):
+        """Yield normalized start/delta/completed events for a trusted adapter stream."""
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        contract = provider.adapter_contract()
+        if not contract.get("streaming"):
+            raise ValueError(f"Provider does not implement verified streaming: {provider_name}")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="streaming generation",
+        )
+        max_output_tokens = kwargs.get("max_output_tokens", 2048)
+        if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool):
+            max_output_tokens = 2048
+        reservation_id = self._reserve_paid_execution(
+            provider, model, prompt + "\n" + str(kwargs.get("instructions") or ""),
+            max_output_tokens, budget_scope_id=budget_scope_id,
+        )
+        execution_id = uuid4().hex
+        started = time.perf_counter()
+        output = []
+        output_characters = 0
+        event_count = 0
+        final_event = None
+        result = None
+        settled = False
+        history_recorded = False
+        cancel_event = asyncio.Event()
+        self._active_streams[execution_id] = provider
+        self._stream_cancel_events[execution_id] = cancel_event
+        try:
+            yield {"type": "started", "execution_id": execution_id,
+                   "provider": provider.provider_name, "model_id": model}
+            if not await self._probe_availability(provider):
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+            stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
+            while True:
+                next_event = asyncio.create_task(anext(stream))
+                cancelled = asyncio.create_task(cancel_event.wait())
+                done, _ = await asyncio.wait(
+                    {next_event, cancelled}, return_when=asyncio.FIRST_COMPLETED,
+                )
+                if cancelled in done and cancel_event.is_set():
+                    next_event.cancel()
+                    try:
+                        await next_event
+                    except BaseException:
+                        pass
+                    raise asyncio.CancelledError
+                cancelled.cancel()
+                try:
+                    await cancelled
+                except BaseException:
+                    pass
+                try:
+                    event = next_event.result()
+                except StopAsyncIteration:
+                    break
+                event_count += 1
+                if event_count > 100_000:
+                    raise ValueError("Provider stream exceeded the event-count limit.")
+                if not isinstance(event, dict):
+                    raise ValueError("Provider stream emitted a non-object event.")
+                if final_event is not None:
+                    raise ValueError("Provider stream emitted events after its terminal event.")
+                event_type = event.get("type")
+                if event_type == "delta":
+                    text = event.get("text")
+                    if not isinstance(text, str):
+                        raise ValueError("Provider stream delta must contain text.")
+                    if len(text) > 100_000 or output_characters + len(text) > 1_000_000:
+                        raise ValueError("Provider stream exceeded the bounded response size.")
+                    output.append(text)
+                    output_characters += len(text)
+                    yield {"type": "delta", "text": text, "execution_id": execution_id}
+                elif event_type == "completed":
+                    final_event = event
+                else:
+                    raise ValueError("Provider stream emitted an unsupported event type.")
+            if final_event is None:
+                raise ValueError("Provider stream ended without a terminal event.")
+            raw_result = {
+                "model": model,
+                "response": "".join(output),
+                "usage": self._sanitize_provider_report(final_event.get("usage", {})),
+                "finish_reason": final_event.get("finish_reason"),
+                "provider_metadata": self._sanitize_provider_report(
+                    final_event.get("provider_metadata", {})
+                ),
+                "cost_usd": final_event.get("cost_usd"),
+            }
+            result = ExecutionResult(
+                success=True, provider=provider.provider_name, model_id=model,
+                response=raw_result["response"],
+                finish_reason=self._normalize_finish_reason(raw_result),
+                usage=self._normalize_usage(raw_result),
+                execution_time_ms=(time.perf_counter() - started) * 1000,
+                metadata=self._normalize_metadata(raw_result),
+            )
+            self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+            self._settle_paid_execution(reservation_id, result)
+            settled = True
+            if record_history:
+                self._record_execution(result, prompt)
+                history_recorded = True
+            yield {"type": "completed", "execution_id": execution_id,
+                   "result": result.model_dump(mode="json")}
+        except (asyncio.CancelledError, GeneratorExit):
+            if contract.get("cancellation") and not cancel_event.is_set():
+                try:
+                    await provider.cancel_execution(execution_id)
+                except Exception:
+                    logger.exception("Provider-side stream cancellation failed")
+            result = ExecutionResult(
+                success=False, provider=provider.provider_name, model_id=model,
+                response="".join(output), execution_time_ms=(time.perf_counter() - started) * 1000,
+                error="Streaming request was cancelled.",
+            )
+            if not settled:
+                self._apply_cost_metadata(result, provider, model, {}, paid_execution_authorized)
+                self._settle_paid_execution(reservation_id, result)
+                settled = True
+            if record_history and not history_recorded:
+                self._record_execution(result, prompt)
+                history_recorded = True
+            raise
+        except Exception as error:
+            result = ExecutionResult(
+                success=False, provider=provider.provider_name, model_id=model,
+                response="".join(output), execution_time_ms=(time.perf_counter() - started) * 1000,
+                error=f"Provider stream failed ({type(error).__name__}).",
+            )
+            if not settled:
+                self._apply_cost_metadata(result, provider, model, {}, paid_execution_authorized)
+                self._settle_paid_execution(reservation_id, result)
+                settled = True
+            if record_history and not history_recorded:
+                self._record_execution(result, prompt)
+                history_recorded = True
+            yield {"type": "failed", "execution_id": execution_id, "error": result.error}
+        finally:
+            self._active_streams.pop(execution_id, None)
+            self._stream_cancel_events.pop(execution_id, None)
+
+    async def cancel_stream(self, execution_id: str) -> dict[str, Any]:
+        provider = self._active_streams.get(execution_id)
+        if provider is None:
+            return {"execution_id": execution_id, "state": "not_active"}
+        if not provider.adapter_contract().get("cancellation"):
+            return {"execution_id": execution_id, "state": "unsupported"}
+        try:
+            cancelled = await provider.cancel_execution(execution_id)
+        except Exception as error:
+            return {"execution_id": execution_id, "state": "failed",
+                    "error": f"Provider cancellation failed ({type(error).__name__})."}
+        if cancelled:
+            self._stream_cancel_events[execution_id].set()
+        return {"execution_id": execution_id, "state": "cancellation_requested" if cancelled else "not_cancelled"}
+
+    async def provider_report(self, provider_name: str, report_type: str) -> dict[str, Any]:
+        methods = {
+            "resources": ("get_resource_report", "resource_reporting"),
+            "usage": ("get_usage_report", "usage_reporting"),
+            "pricing": ("get_pricing_report", "pricing_reporting"),
+        }
+        if report_type not in methods:
+            raise ValueError("Unsupported provider report type.")
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        method_name, capability = methods[report_type]
+        if not provider.adapter_contract().get(capability):
+            return {"provider": provider.provider_name, "report_type": report_type,
+                    "state": "unsupported", "report": None}
+        try:
+            report = await getattr(provider, method_name)()
+        except Exception:
+            raise ValueError("Provider report could not be collected.") from None
+        if not isinstance(report, dict):
+            raise ValueError("Provider report must be a JSON object.")
+        report = self._sanitize_provider_report(report)
+        try:
+            encoded_report = json.dumps(report, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Provider report is not valid bounded JSON.") from error
+        if len(encoded_report.encode("utf-8")) > 65_536:
+            raise ValueError("Provider report exceeds the 64 KB limit.")
+        return {"provider": provider.provider_name, "report_type": report_type,
+                "state": "reported", "report": report}
+
+    @classmethod
+    def _sanitize_provider_report(cls, value: Any, depth: int = 0) -> Any:
+        if depth > 8:
+            raise ValueError("Provider report nesting exceeds the safe limit.")
+        if value is None or isinstance(value, (bool, int)):
+            return value
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError("Provider report contains a non-finite number.")
+            return value
+        if isinstance(value, str):
+            return value[:8192]
+        if isinstance(value, list):
+            if len(value) > 100:
+                raise ValueError("Provider report contains too many list entries.")
+            return [cls._sanitize_provider_report(item, depth + 1) for item in value]
+        if isinstance(value, dict):
+            if len(value) > 100:
+                raise ValueError("Provider report contains too many object entries.")
+            sanitized = {}
+            for key, item in value.items():
+                if not isinstance(key, str) or len(key) > 128:
+                    raise ValueError("Provider report contains an invalid key.")
+                normalized = key.casefold().replace("-", "_")
+                secret = (
+                    any(marker in normalized for marker in (
+                        "api_key", "private_key", "secret", "password", "credential", "authorization",
+                        "access_token", "refresh_token",
+                    ))
+                    or normalized in {"token", "bearer"}
+                )
+                sanitized[key] = "[redacted]" if secret else cls._sanitize_provider_report(item, depth + 1)
+            return sanitized
+        raise ValueError("Provider report contains a non-JSON value.")
 
     def list_providers(self) -> list[dict[str, Any]]:
         return [

@@ -5,15 +5,15 @@ Updated: 2026-12-24
 ## Overall completion
 
 **Previous checkpoint estimate:** 58% (58.00 weighted points)
-**Current verified estimate:** 58% (58.00 weighted points)
-**Remaining:** 42% (42.00 weighted points)
+**Current verified estimate:** 59.88% (59.875 weighted points)
+**Remaining:** 40.13% (40.125 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; that arithmetic was corrected in the last checkpoint. Financial ceilings now cover lifetime, daily, and monthly windows, but user attribution and project identity for generic workflows remain incomplete.
 
 | Major component | Weight | Criterion scores (four equally weighted) | Component | Weighted points |
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 50%; provenance/duplicate deployment handling 25% | 68.75% | 8.25 |
-| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks; no manager dispatch yet); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; streaming/cancel/resource/rate/usage execution interoperability 0% | 31.25% | 3.13 |
+| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; stream/cancel/resource/usage/pricing dispatch 75% (rate-limit protocol and built-in adapter implementations remain) | 50% | 5.00 |
 | Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable lifecycle/evaluation history with deduplication and paging 75%; model-specific capability/authorization/resource readiness 25% | 62.5% | 5.00 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text/plain dispatch with consent, opaque refs and bounded schema/byte validation 75% | 68.75% | 6.88 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
@@ -24,9 +24,9 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **58.00%** |
+| **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate: **58%**. The prior published total was 56.13%, but summing its component rows yields 58.00%; that arithmetic was corrected in the preceding checkpoint and provider adapter evidence was added. Scoped financial policy remains partial because generic workflows have no project attribution and budgets have no per-user ownership. This estimate is not a claim of production readiness.
+Rounded project estimate: **59.88%**. The prior component-weighted estimate was 58.00%; provider stream/cancel/report dispatch and operator dashboard report controls add verified capability. The estimate still excludes unimplemented rate-limit protocol, trusted plugins, and live adapter feature support. This is not a claim of production readiness.
 
 ## Completed
 
@@ -48,10 +48,11 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 - `BaseProvider` exposes optional streaming, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` warns when an adapter declares a capability without implementing its interface; third-party plugins are not automatically loaded.
+- ProviderManager dispatches normalized streaming start/delta/completed/failed events, enforces the existing external authorization and financial reservation gates, caps stream event and output size, persists a final execution record, and routes operator cancellation to active provider streams. Operator-only provider resource/usage/pricing report routes verify declared adapter support and bound/redact returned data. Provider cards expose report controls. No built-in provider currently implements these optional methods; synthetic adapters verify the dispatch paths.
 
 ## Partially implemented
 
-- Provider/runtime/plugin registration works through existing adapter registries and optional interfaces are defined, but trusted package discovery, external-agent contracts, streaming/cancellation/report dispatch and complete remote resource/rate-limit APIs are missing.
+- Provider/runtime/plugin registration works through existing adapter registries and stream/cancel/resource/usage/pricing dispatch exists for adapters that implement the interface. Trusted package discovery, external-agent contracts, rate-limit reporting, and built-in stream/report implementations remain.
 - Model lifecycle transitions and evidence-based model-evaluation snapshots persist with deduplication and paged retrieval. Provider evaluation history, measured evaluation provenance and per-user selection/privacy policy history remain incomplete.
 - Selection and financial policies are global operator-managed settings because current authentication identifies role, not individual users. Per-user and per-project preference scopes, privacy/data-sharing policies and revocation history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters and a bounded JSON-schema string subset. General JSON Schema, binary/multimodal formats, conversion and model-to-model handover are not implemented.
@@ -71,19 +72,19 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 
 ## Current milestone
 
-Recurring daily/monthly budgets are the current milestone after adapter capability contract checks. New windows inherit the saved ceiling and keep historical balances. Per-user scopes and project attribution outside workspace-bound work remain pending.
+Provider stream/cancel/report dispatch is the current milestone after recurring financial budgets. Synthetic adapters and API checks verify normalized event flow, cancellation, reports, authorization, redaction, and dashboard controls. Built-in adapters, rate-limit reporting, and trusted plugin onboarding remain.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Financial scoped-budget suite: **14 passed**, including recurring window rollover, arbitrary-ID key migration, and preservation of reservation links; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **357 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- Provider dispatch/API/security targeted tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `5fb2119 Make periodic budget keys collision safe`; periodic rows and reservation links migrate without losing prior-window balances.
+- Latest implementation checkpoint: provider stream/cancel/report dispatch changes and tests are in the current milestone; last committed checkpoint is `5fb2119 Make periodic budget keys collision safe`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
@@ -91,7 +92,7 @@ Recurring daily/monthly budgets are the current milestone after adapter capabili
 ## Known limitations and blockers
 
 - Artifact format negotiation beyond text/plain, full schema validation, conversions and cross-agent handover are pending.
-- Central per-request authorization is enforced and auditable. Per-model pricing and cost accounting plus global/provider/model/workspace reservations and reconciliation are implemented. Budgets are lifetime-only; project scope requires workspace context, and generic workflow/project association is unavailable. Per-user selection/privacy policy remains incomplete. No paid calls were made.
+- Central per-request authorization is enforced and auditable. Per-model pricing and cost accounting plus global/provider/model/workspace lifetime, daily, and monthly reservations and reconciliation are implemented. Project scope requires workspace context, generic workflow/project association is unavailable, and budgets are not attributed to individual users. No paid calls were made.
 - Lifecycle transition history, model-evaluation snapshots and global model-selection/financial policy histories are persistent. Per-user policy identities, measured/custom evaluation evidence provenance and privacy/data-sharing policy timelines are not yet implemented.
 - Generic content schemas do not yet support full JSON Schema validation or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
@@ -99,4 +100,4 @@ Recurring daily/monthly budgets are the current milestone after adapter capabili
 
 ## Production readiness
 
-**Not production-ready.** Significant work remains in per-user workspace artifact ACLs, per-project/provider budgets, trusted plugin boundaries, durable model-selection/privacy policy, multimodal dispatch, general workflow recovery, and end-to-end security acceptance.
+**Not production-ready.** Significant work remains in per-user workspace artifact ACLs and budgets, trusted plugin boundaries, durable model-selection/privacy policy, multimodal dispatch, general workflow recovery, rate-limit governance, live provider feature verification, and end-to-end security acceptance.

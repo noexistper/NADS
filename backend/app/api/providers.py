@@ -1,8 +1,10 @@
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.providers import provider_manager
-from app.security.api_key import require_api_key
+from app.security.api_key import require_api_key, require_operator
 
 
 router = APIRouter(
@@ -69,3 +71,13 @@ async def discover_individual_provider(provider_name: str):
     return await provider_manager.discover_from_provider(
         provider_name
     )
+
+
+@router.get("/{provider_name}/reports/{report_type}", dependencies=[Depends(require_operator)])
+async def provider_report(provider_name: str, report_type: Literal["resources", "usage", "pricing"]):
+    try:
+        return await provider_manager.provider_report(provider_name, report_type)
+    except ValueError as error:
+        if "not registered" in str(error):
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        raise HTTPException(status_code=502, detail="Provider report could not be collected.") from None

@@ -1,0 +1,84 @@
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app.api.execution_history as executions_api
+import app.api.providers as providers_api
+from app.providers.base import BaseProvider
+from app.providers.provider_manager import ProviderManager
+
+
+class DispatchAdapter(BaseProvider):
+    provider_name = "synthetic-dispatch"
+    execution_scope = "external"
+    supports_streaming = True
+    supports_cancellation = True
+    supports_usage_reporting = True
+    supports_pricing_reporting = True
+
+    async def is_available(self):
+        return True
+
+    async def discover_models(self):
+        return []
+
+    async def generate(self, model, prompt, **kwargs):
+        return {"response": "not streamed"}
+
+    async def stream_generate(self, model, prompt, **kwargs):
+        yield {"type": "delta", "text": "streamed "}
+        yield {"type": "delta", "text": "response"}
+        yield {
+            "type": "completed",
+            "usage": {"input_tokens": 2, "output_tokens": 2},
+            "finish_reason": "stop",
+        }
+
+    async def cancel_execution(self, execution_id):
+        return True
+
+    async def get_usage_report(self):
+        return {"input_tokens": 3, "output_tokens": 4, "api_key": "secret-value"}
+
+    async def get_pricing_report(self):
+        return {"currency": "USD", "source": "synthetic"}
+
+
+def test_stream_and_provider_report_routes_are_operator_protected_and_normalized(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "dispatch-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "dispatch-reader-key")
+    manager = ProviderManager()
+    manager.register(DispatchAdapter())
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+    monkeypatch.setattr(executions_api, "provider_manager", manager)
+    monkeypatch.setattr(providers_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(executions_api.router)
+    app.include_router(providers_api.router)
+    client = TestClient(app)
+
+    reader = {"Authorization": "Bearer dispatch-reader-key"}
+    operator = {"Authorization": "Bearer dispatch-admin-key"}
+    stream_request = {
+        "provider": "synthetic-dispatch", "model": "unknown-private-r9",
+        "prompt": "Say one short phrase.", "record_history": False,
+    }
+    assert client.post("/api/v1/executions/stream", headers=reader,
+                       json=stream_request).status_code == 403
+    assert client.post("/api/v1/executions/stream", headers=operator,
+                       json=stream_request).status_code == 403
+    stream_request["paid_execution_authorized"] = True
+    response = client.post("/api/v1/executions/stream", headers=operator, json=stream_request)
+    assert response.status_code == 200
+    assert '"type":"delta","text":"streamed "' in response.text
+    assert '"type":"completed"' in response.text
+    assert '"response":"streamed response"' in response.text
+
+    assert client.get("/api/v1/providers/synthetic-dispatch/reports/usage",
+                      headers=reader).status_code == 403
+    report = client.get("/api/v1/providers/synthetic-dispatch/reports/usage",
+                        headers=operator)
+    assert report.status_code == 200
+    assert report.json()["report"]["api_key"] == "[redacted]"
+    pricing = client.get("/api/v1/providers/synthetic-dispatch/reports/pricing",
+                         headers=operator)
+    assert pricing.json()["report"]["source"] == "synthetic"

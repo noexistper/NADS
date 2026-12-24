@@ -156,6 +156,9 @@ function setOperatorAccess(allowed) {
   for (const button of byId("financialReservations").querySelectorAll("button[type='submit']")) {
     button.disabled = !canOperate;
   }
+  for (const button of byId("providerStatus").querySelectorAll("button[data-provider-report]")) {
+    button.disabled = !canOperate;
+  }
   for (const formId of [
     "taskForm",
     "collaborationForm",
@@ -283,6 +286,35 @@ async function loadProviders() {
     appendText(card, "small", `Authentication: ${provider.authentication_status || "unknown"}`);
     appendText(card, "small", `Readiness: ${provider.execution_readiness || "not assessed"}`);
     appendText(card, "small", `Discovery: ${provider.discovery?.state || "not run"}`);
+    const reports = document.createElement("div");
+    reports.className = "button-row";
+    const reportOutput = document.createElement("pre");
+    reportOutput.className = "result-box compact-note";
+    reportOutput.setAttribute("aria-live", "polite");
+    for (const reportType of ["resources", "usage", "pricing"]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button secondary";
+      button.textContent = `${reportType} report`;
+      button.dataset.providerReport = reportType;
+      button.dataset.providerName = provider.provider;
+      button.disabled = !canOperate;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const report = await api(
+            `/api/v1/providers/${encodeURIComponent(provider.provider)}/reports/${reportType}`,
+          );
+          reportOutput.textContent = JSON.stringify(report, null, 2);
+        } catch (error) {
+          reportOutput.textContent = error.message;
+        } finally {
+          button.disabled = !canOperate;
+        }
+      });
+      reports.append(button);
+    }
+    card.append(reports, reportOutput);
     container.append(card);
   }
 }

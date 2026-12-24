@@ -186,6 +186,169 @@ def test_adapter_contract_does_not_report_unimplemented_feature_claims():
     ]
 
 
+def test_provider_manager_dispatches_normalized_stream_and_financial_result(monkeypatch):
+    class StreamingAdapter(BaseProvider):
+        provider_name = "private-stream-protocol"
+        supports_streaming = True
+        supports_cancellation = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"type": "delta", "text": "hello "}
+            yield {"type": "delta", "text": "world"}
+            yield {
+                "type": "completed",
+                "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6},
+                "finish_reason": "stop",
+                "provider_metadata": {"request_id": "private-run-1", "api_key": "secret-stream-key"},
+                "cost_usd": 0.002,
+            }
+
+        async def cancel_execution(self, execution_id):
+            return True
+
+    manager = ProviderManager()
+    manager.register(StreamingAdapter())
+    history = []
+    monkeypatch.setattr(manager, "_record_execution", lambda result, prompt: history.append(result))
+
+    async def consume():
+        return [event async for event in manager.stream_generate(
+            "private-stream-protocol", "unknown-model-r42", "hello", paid_execution_authorized=True,
+        )]
+
+    events = asyncio.run(consume())
+    assert [event["type"] for event in events] == ["started", "delta", "delta", "completed"]
+    result = events[-1]["result"]
+    assert result["response"] == "hello world"
+    assert result["usage"] == {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+    assert result["finish_reason"] == "stop"
+    assert result["metadata"]["cost"]["basis"] == "provider_reported"
+    assert "secret-stream-key" not in str(result["metadata"])
+    assert len(history) == 1 and history[0].response == "hello world"
+
+
+def test_stream_cancel_dispatches_to_active_adapter_and_cleans_up(monkeypatch):
+    class StreamingAdapter(BaseProvider):
+        provider_name = "private-cancellable"
+        supports_streaming = True
+        supports_cancellation = True
+
+        def __init__(self):
+            self.cancelled = []
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"type": "delta", "text": "partial"}
+            await asyncio.Event().wait()
+
+        async def cancel_execution(self, execution_id):
+            self.cancelled.append(execution_id)
+            return True
+
+    manager = ProviderManager()
+    adapter = StreamingAdapter()
+    manager.register(adapter)
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+
+    async def cancel_active():
+        iterator = manager.stream_generate(
+            "private-cancellable", "model-x", "prompt", paid_execution_authorized=True,
+        )
+        started = await anext(iterator)
+        delta = await anext(iterator)
+        cancelled = await manager.cancel_stream(started["execution_id"])
+        await iterator.aclose()
+        inactive = await manager.cancel_stream(started["execution_id"])
+        return started, delta, cancelled, inactive
+
+    started, delta, cancelled, inactive = asyncio.run(cancel_active())
+    assert delta["text"] == "partial"
+    assert cancelled["state"] == "cancellation_requested"
+    assert adapter.cancelled == [started["execution_id"]]
+    assert inactive == {
+        "execution_id": started["execution_id"], "state": "not_active",
+    }
+
+
+def test_provider_reports_are_capability_gated_and_redacted():
+    class ReportingAdapter(BaseProvider):
+        provider_name = "private-reporting"
+        supports_usage_reporting = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def get_usage_report(self):
+            return {"total_tokens": 12, "api_key": "must-not-escape", "nested": {"password": "hidden"}}
+
+    manager = ProviderManager()
+    manager.register(ReportingAdapter())
+    report = asyncio.run(manager.provider_report("private-reporting", "usage"))
+    unsupported = asyncio.run(manager.provider_report("private-reporting", "pricing"))
+    assert report["report"] == {
+        "total_tokens": 12, "api_key": "[redacted]", "nested": {"password": "[redacted]"},
+    }
+    assert unsupported["state"] == "unsupported"
+
+
+def test_stream_metadata_and_errors_do_not_echo_provider_secrets(monkeypatch):
+    class FailingStream(BaseProvider):
+        provider_name = "private-failing-stream"
+        execution_scope = "local"
+        supports_streaming = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"type": "delta", "text": "partial"}
+            raise RuntimeError("api_key=secret-value")
+
+    manager = ProviderManager()
+    manager.register(FailingStream())
+    history = []
+    monkeypatch.setattr(manager, "_record_execution", lambda result, prompt: history.append(result))
+
+    async def consume():
+        return [event async for event in manager.stream_generate(
+            "private-failing-stream", "unknown-model", "mock prompt",
+        )]
+
+    events = asyncio.run(consume())
+    assert events[-1]["type"] == "failed"
+    assert "secret-value" not in events[-1]["error"]
+    assert "secret-value" not in history[-1].error
+
+
 def test_external_provider_is_blocked_without_explicit_authorization():
     manager = ProviderManager()
     provider = MockProvider("private-gateway", {"response": "must not run"})

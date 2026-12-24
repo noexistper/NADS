@@ -1,8 +1,10 @@
 import base64
 import binascii
+import json
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
@@ -242,6 +244,45 @@ async def generate_execution(request: ExecutionRequest):
             status_code=404,
             detail=str(error),
         ) from error
+
+
+@router.post("/stream", dependencies=[Depends(require_operator)])
+async def stream_execution(request: ExecutionRequest):
+    provider = provider_manager.get_provider(request.provider)
+    if provider is None:
+        raise HTTPException(status_code=404, detail=f"Provider not registered: {request.provider}")
+    if not provider.adapter_contract().get("streaming"):
+        raise HTTPException(status_code=422, detail="Provider does not implement verified streaming.")
+    try:
+        provider_manager.authorize_execution(request.provider, request.paid_execution_authorized)
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+
+    async def event_stream():
+        try:
+            async for event in provider_manager.stream_generate(
+                request.provider,
+                request.model,
+                request.prompt,
+                instructions=request.instructions,
+                max_output_tokens=request.max_output_tokens or 2048,
+                record_history=request.record_history,
+                paid_execution_authorized=request.paid_execution_authorized,
+                options=request.options,
+            ):
+                yield f"data: {json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        except ProviderExecutionNotAuthorized as error:
+            yield f"data: {json.dumps({'type': 'failed', 'error': str(error)})}\n\n"
+
+    return StreamingResponse(
+        event_stream(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/stream/{execution_id}/cancel", dependencies=[Depends(require_operator)])
+async def cancel_stream_execution(execution_id: str):
+    return await provider_manager.cancel_stream(execution_id)
 
 
 @router.post(
