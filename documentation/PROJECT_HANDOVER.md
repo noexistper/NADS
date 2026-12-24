@@ -2,6 +2,12 @@
 
 Updated: 2026-12-24
 
+## Latest live integration verification
+
+- Existing local Docker images were addressed by immutable digests and used with `--pull=never`; digest values were passed only to the test process. Restricted egress, hardened isolated Python execution, and offline JavaScript, TypeScript, and Rust runtime tests: **5 passed**.
+- Full regression after integration checks: **445 passed, 10 expected skips**. The opt-in skips remain in the regular suite because no persistent `NADS_WORKSPACE_DOCKER` setting is configured; the smoke run set it transiently. No dependency download, model call, paid provider request, or deployment occurred.
+- Weighted completion remains **69.50%** (previous **69.50%**); evidence does not close the remaining weighted release criteria. Implementation checkpoint: `b3bd1b4 Verify heterogeneous media artifact pipelines`.
+
 ## Current credential-scoped model-selection policy
 
 - Selection policies support a credential-specific override with fallback to the existing global policy. API updates by non-admin operators are scoped to their credential; administrators continue to manage the global default.

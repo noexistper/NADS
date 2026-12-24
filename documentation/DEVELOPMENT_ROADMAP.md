@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Latest release integration evidence (2026-12-24)
+
+- Five live restricted Docker checks passed using already-installed digest-pinned images and `--pull=never`: dependency-egress destination enforcement, hardened isolated Python execution, and offline JavaScript, TypeScript, and Rust runtime tests. No packages were acquired.
+- Full regression: **445 passed, 10 expected skips**. Skip conditions remain opt-in; Docker executable/image settings were passed only to the smoke-test process and were not persisted.
+- Weighted completion remains **69.50%** (previous **69.50%**). This adds live evidence but does not satisfy a complete weighted criterion by itself. The unfinished criteria in the weighted progress table remain the work plan; next closure work is complete capability evaluation and trusted extension acceptance, followed by safe resource lifecycle, heterogeneous general-purpose workflows, user/project financial policies, dashboard controls, and integrated release acceptance.
+- No paid provider calls, model inference, downloads, or deployment were performed.
+
 ## Central local inference admission and residency reuse (2026-12-24)
 
 - ProviderManager now serializes every local model execution family behind one process-level single-flight gate. This closes direct API overlap that previously bypassed the workspace scheduler's one-job guard. Waiting calls are visible in resource snapshots; stream cancellation can stop a queued waiter.
