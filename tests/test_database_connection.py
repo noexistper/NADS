@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect
@@ -22,6 +25,56 @@ def test_database_path_is_anchored_to_backend_directory(monkeypatch, tmp_path):
 
     assert DATABASE_PATH == expected_path
     assert configured_path == expected_path
+
+
+def test_database_and_workspace_roots_can_be_isolated_by_environment(tmp_path):
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    database_path = tmp_path / "isolated" / "nads.db"
+    workspace_root = tmp_path / "isolated-workspaces"
+    script = """
+import asyncio
+from pathlib import Path
+from fastapi.testclient import TestClient
+from app.database.connection import DATABASE_PATH
+from app import main
+from app.workspaces.service import WorkspaceService
+
+assert DATABASE_PATH == Path(__import__('os').environ['NADS_DATABASE_PATH']).resolve()
+
+async def no_discovery():
+    return None
+
+main.discovery_scheduler.start = no_discovery
+main.discovery_scheduler.stop = no_discovery
+with TestClient(main.app) as client:
+    assert client.get('/health').status_code == 200
+    assert client.get('/dashboard').status_code == 200
+assert main.workspace_service.root == Path(__import__('os').environ['NADS_WORKSPACE_ROOT']).resolve()
+workspace = WorkspaceService().create('isolated startup check')
+assert (main.workspace_service.root / workspace['workspace_id']).is_dir()
+"""
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "NADS_DATABASE_PATH": str(database_path),
+            "NADS_WORKSPACE_ROOT": str(workspace_root),
+            "PYTHON_DOTENV_DISABLED": "1",
+        }
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert database_path.is_file()
+    assert list(workspace_root.iterdir())
 
 
 def test_model_schema_upgrade_only_adds_missing_nullable_columns():

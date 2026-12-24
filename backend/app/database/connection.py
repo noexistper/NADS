@@ -1,11 +1,18 @@
 
 from pathlib import Path
 import json
+import os
 
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-DATABASE_PATH = Path(__file__).resolve().parents[2] / "nads.db"
+_DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "nads.db"
+_CONFIGURED_DATABASE_PATH = os.getenv("NADS_DATABASE_PATH", "").strip()
+DATABASE_PATH = (
+    Path(_CONFIGURED_DATABASE_PATH).expanduser().resolve()
+    if _CONFIGURED_DATABASE_PATH
+    else _DEFAULT_DATABASE_PATH
+)
 DATABASE_URL = f"sqlite:///{DATABASE_PATH.as_posix()}"
 
 class Base(DeclarativeBase):
@@ -51,6 +58,7 @@ def create_database():
     from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
     from app.database.models.model_evaluation_event import ModelEvaluationEvent
 
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     upgrade_model_record_schema(engine)
     upgrade_agent_job_schema(engine)

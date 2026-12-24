@@ -34,8 +34,10 @@ class WorkspaceService:
     """Create and inspect isolated local project workspace directories."""
 
     def __init__(self, root: Path | str | None = None):
+        configured_root = os.getenv("NADS_WORKSPACE_ROOT", "").strip()
         self.root = Path(root) if root is not None else (
-            Path(__file__).resolve().parents[2] / "workspaces"
+            Path(configured_root).expanduser()
+            if configured_root else Path(__file__).resolve().parents[2] / "workspaces"
         )
         self.root = self.root.resolve()
         self._lock = RLock()
