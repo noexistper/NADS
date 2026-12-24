@@ -4,6 +4,8 @@ Updated: 2026-12-24
 
 ## Verified checkpoint
 
+The latest source work extends financial policy with additive persistent provider/model/project ceilings. Reservations are linked to all configured matching scopes and update them atomically with the global ceiling. Workspace-bound planning, artifact dispatch, file generation, repair, and lifecycle execution pass the workspace identifier into this gate. Unknown costs remain held across all scopes until operator reconciliation. Scoped budgets are configurable in the operator-only API and dashboard. They are lifetime ceilings; project identity is unavailable to generic non-workspace workflows, and per-user/daily/monthly scopes remain open work.
+
 - Branch: `main`
 - Latest committed source checkpoint: `88e7ef2` (persistent model evaluation evidence history), parent `de35286` (artifact validation and source tracking). Model-selection implementation is `25a13c5`; cost summaries are `2eb566f`; artifact dispatch is `22b7766`; pricing accounting is `a33db1b`; lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
 - Latest full regression: **349 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**; targeted artifact dispatch/I/O/storage regression: **13 passed**; selection-policy/allocator/orchestration/financial/execution regression: **52 passed**; `node --check frontend/app.js` passed.

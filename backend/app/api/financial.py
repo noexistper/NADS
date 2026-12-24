@@ -34,6 +34,14 @@ class FinancialReservationReconciliationRequest(BaseModel):
     basis: Literal["provider_reported", "pricing_estimate", "known_local_api_fee"]
 
 
+class FinancialScopedBudgetRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    scope_type: Literal["provider", "model", "project"]
+    scope_id: str = Field(min_length=1, max_length=512)
+    max_spend_usd: float = Field(gt=0, le=1_000_000)
+
+
 @router.get("/policy")
 def get_financial_policy():
     return financial_policy_repository.get_policy()
@@ -64,6 +72,27 @@ def get_financial_policy_history(limit: int = Query(default=100, ge=1, le=500)):
 def get_financial_reservations(limit: int = Query(default=100, ge=1, le=500)):
     reservations = financial_policy_repository.list_reservations(limit)
     return {"count": len(reservations), "reservations": reservations}
+
+
+@router.get("/budgets")
+def get_financial_budgets():
+    return {"budgets": financial_policy_repository.list_budgets()}
+
+
+@router.put("/budgets", dependencies=[Depends(require_operator)])
+def configure_financial_budget(
+    request: FinancialScopedBudgetRequest,
+    actor_role: str = Depends(require_operator),
+):
+    try:
+        return financial_policy_repository.configure_budget(
+            scope_type=request.scope_type,
+            scope_id=request.scope_id,
+            max_spend_usd=request.max_spend_usd,
+            actor_role=actor_role,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post(

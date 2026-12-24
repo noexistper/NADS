@@ -982,6 +982,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
                 ),
                 max_output_tokens=planner_output_limit,
                 record_history=False,
+                budget_scope_id=workspace_id,
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
                 **provider_options,
             )
@@ -1734,6 +1735,7 @@ async def create_architecture_plan(
             ),
             max_output_tokens=request.max_output_tokens,
             record_history=True,
+            budget_scope_id=workspace_id,
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
@@ -2071,6 +2073,7 @@ async def generate_workspace_file_proposal(
             ),
             max_output_tokens=request.max_output_tokens,
             record_history=True,
+            budget_scope_id=workspace_id,
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:

@@ -171,6 +171,7 @@ class ArtifactDispatchService:
             instructions=instructions,
             max_output_tokens=max_output_tokens,
             paid_execution_authorized=paid_execution_authorized,
+            budget_scope_id=workspace_id,
         )
         if not execution.success:
             raise ArtifactDispatchError("Provider execution did not produce a successful result.")

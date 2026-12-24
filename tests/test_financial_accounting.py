@@ -150,6 +150,70 @@ def test_financial_policy_persists_history_and_enforces_reservations():
         engine.dispose()
 
 
+def test_provider_model_and_project_budgets_reserve_settle_and_reconcile(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'scoped-finance.sqlite'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    policy.update_policy(enabled=True, max_spend_usd=5.0, actor_role="operator")
+    policy.configure_budget(scope_type="provider", scope_id="Custom-Gateway", max_spend_usd=2.0,
+                            actor_role="operator")
+    policy.configure_budget(scope_type="model", scope_id="private:model-r3", max_spend_usd=1.0,
+                            actor_role="operator")
+    policy.configure_budget(scope_type="project", scope_id="project-a", max_spend_usd=0.8,
+                            actor_role="operator")
+    reservation = policy.reserve(provider="custom-gateway", model_id="private:model-r3",
+                                 project_id="project-a", amount_usd=0.7)
+    with pytest.raises(FinancialPolicyError, match="project spending budget"):
+        policy.reserve(provider="custom-gateway", model_id="private:model-r3",
+                       project_id="project-a", amount_usd=0.2)
+    policy.settle(reservation, None, "unknown")
+    budgets = {f"{row['scope_type']}:{row['scope_id']}": row for row in policy.list_budgets()}
+    assert budgets["provider:custom-gateway"]["reserved_usd"] == pytest.approx(0.7)
+    assert budgets["model:private:model-r3"]["reserved_usd"] == pytest.approx(0.7)
+    assert budgets["project:project-a"]["reserved_usd"] == pytest.approx(0.7)
+    policy.reconcile(reservation, 0.6, "provider_reported", "operator")
+    budgets = {f"{row['scope_type']}:{row['scope_id']}": row for row in policy.list_budgets()}
+    assert budgets["provider:custom-gateway"]["spent_usd"] == pytest.approx(0.6)
+    assert budgets["model:private:model-r3"]["reserved_usd"] == 0
+    assert budgets["project:project-a"]["remaining_usd"] == pytest.approx(0.2)
+    engine.dispose()
+
+
+def test_scoped_budget_api_is_operator_only_and_audited(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "finance-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "finance-reader")
+
+    class FakePolicy:
+        def __init__(self):
+            self.saved = []
+
+        def list_budgets(self):
+            return [{"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2.0}]
+
+        def configure_budget(self, **kwargs):
+            self.saved.append(kwargs)
+            return kwargs
+
+    repository = FakePolicy()
+    monkeypatch.setattr(financial_api, "financial_policy_repository", repository)
+    app = FastAPI()
+    app.include_router(financial_api.router)
+    client = TestClient(app)
+    assert client.get("/api/v1/financial/budgets", headers={
+        "Authorization": "Bearer finance-reader",
+    }).status_code == 200
+    denied = client.put("/api/v1/financial/budgets", headers={
+        "Authorization": "Bearer finance-reader",
+    }, json={"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2})
+    assert denied.status_code == 403
+    saved = client.put("/api/v1/financial/budgets", headers={
+        "Authorization": "Bearer finance-admin",
+    }, json={"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2})
+    assert saved.status_code == 200
+    assert repository.saved[0]["actor_role"] == "admin"
+
+
 def test_provider_manager_requires_both_explicit_approval_and_persistent_budget(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)

@@ -43,7 +43,10 @@ def create_database():
     from app.database.models.resource_snapshot import ResourceSnapshot
     from app.database.models.stored_artifact import StoredArtifact
     from app.database.models.model_lifecycle_event import ModelLifecycleEvent
-    from app.database.models.financial_policy import FinancialPolicy, FinancialPolicyEvent, FinancialReservation
+    from app.database.models.financial_policy import (
+        FinancialPolicy, FinancialPolicyEvent, FinancialReservation,
+        FinancialScopedBudget, FinancialReservationScope,
+    )
     from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
     from app.database.models.model_evaluation_event import ModelEvaluationEvent
 

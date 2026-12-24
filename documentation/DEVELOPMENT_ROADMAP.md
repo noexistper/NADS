@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Verified financial scope milestone (2026-12-24)
+
+- Added additive SQLite records for persistent provider, model, and project spending ceilings plus reservation-to-scope links. Existing databases keep their rows; startup creates the new tables through the existing additive `create_all` path.
+- Scoped budgets share the existing `BEGIN IMMEDIATE` financial transaction. Each external execution reserves against the global ceiling and every configured matching provider/model scope. Workspace-bound planning, artifact dispatch, file proposals, repair, and persistent lifecycle model calls also reserve against their workspace/project scope.
+- Reported/estimated costs settle all matching scopes; unknown costs keep each scoped reservation held. Operator reconciliation settles all associated scopes and records an over-budget state if the actual amount exceeded any ceiling. Scoped budget configuration and history are operator-gated; dashboard shows and configures these ceilings.
+- Targeted financial/workspace/artifact/task-executor tests: **59 passed**. Full regression before the final scoped overrun-status check: **351 passed, 10 expected skips**. `node --check frontend/app.js` passed. No live, paid, or external provider call was made.
+- Limits: budgets are lifetime ceilings, not daily/monthly windows. Project attribution is available in workspace-bound execution; generic non-workspace workflows have no project identity and therefore rely on global/provider/model limits. Per-user budget ownership is not available because API auth currently exposes roles only.
+
 ## Project objective
 
 NADS is a general-purpose Intelligent AI Model Management and Orchestration Platform. Its primary purpose is to discover, connect, evaluate, recommend, select, manage, coordinate, and monitor models and external agents across local runtimes, cloud APIs, gateways, remote inference servers, and custom endpoints. Software development workspaces are one supported demonstration workflow; platform correctness does not depend on a particular model or coding acceptance project.

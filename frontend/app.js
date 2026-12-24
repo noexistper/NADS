@@ -169,6 +169,7 @@ function setOperatorAccess(allowed) {
     "speechGenerationForm",
     "videoGenerationForm",
     "financialPolicyForm",
+    "scopedBudgetForm",
     "modelSelectionPolicyForm",
   ]) {
     for (const button of byId(formId).querySelectorAll('button[type="submit"]')) {
@@ -1034,10 +1035,11 @@ async function loadExecutionCostSummary() {
 }
 
 async function loadFinancialPolicy() {
-  const [policy, history, reservations] = await Promise.all([
+  const [policy, history, reservations, scopedBudgets] = await Promise.all([
     api("/api/v1/financial/policy"),
     api("/api/v1/financial/policy/history?limit=20"),
     api("/api/v1/financial/reservations?limit=100"),
+    api("/api/v1/financial/budgets"),
   ]);
   byId("externalExecutionEnabled").checked = Boolean(policy.external_execution_enabled);
   byId("maxExternalSpend").value = String(policy.max_spend_usd ?? 0);
@@ -1050,6 +1052,15 @@ async function loadFinancialPolicy() {
     `Budget exceeded: ${policy.budget_exceeded ? "yes" : "no"}`,
     `Overrun recorded: ${policy.overrun_usd ?? 0}`,
   ].join("\n");
+  const budgetContainer = byId("scopedBudgets");
+  budgetContainer.replaceChildren();
+  for (const budget of scopedBudgets.budgets || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${budget.scope_type}: ${budget.scope_id}`);
+    appendText(item, "p", `Ceiling $${budget.max_spend_usd}; spent $${budget.spent_usd}; reserved $${budget.reserved_usd}; remaining $${budget.remaining_usd}.`);
+    budgetContainer.append(item);
+  }
   const container = byId("financialPolicyHistory");
   container.replaceChildren();
   for (const event of history.events || []) {
@@ -1497,6 +1508,24 @@ byId("financialPolicyForm").addEventListener("submit", async (event) => {
     });
     await loadFinancialPolicy();
     setConnectionStatus("External-provider policy and spending ceiling saved.", "success");
+  } catch (error) {
+    setConnectionStatus(error.message, "error");
+  }
+});
+byId("scopedBudgetForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  try {
+    await api("/api/v1/financial/budgets", {
+      method: "PUT",
+      body: JSON.stringify({
+        scope_type: byId("budgetScopeType").value,
+        scope_id: byId("budgetScopeId").value.trim(),
+        max_spend_usd: Number(byId("budgetScopeMaximum").value),
+      }),
+    });
+    await loadFinancialPolicy();
+    setConnectionStatus("Scoped spending budget saved and enforced for subsequent matching executions.", "success");
   } catch (error) {
     setConnectionStatus(error.message, "error");
   }

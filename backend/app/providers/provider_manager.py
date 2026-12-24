@@ -165,7 +165,7 @@ class ProviderManager:
 
     def _reserve_paid_execution(
         self, provider, model: str, input_text: str, max_output_tokens: int,
-        *, estimate_supported: bool = True,
+        *, estimate_supported: bool = True, budget_scope_id: str | None = None,
     ) -> str | None:
         if getattr(provider, "execution_scope", "external") == "local":
             return None
@@ -190,6 +190,7 @@ class ProviderManager:
                 provider=provider.provider_name,
                 model_id=model,
                 amount_usd=reservation_amount,
+                project_id=budget_scope_id,
             )
         except FinancialPolicyError as error:
             self._deny_paid_policy(provider, model, "provider execution", str(error))
@@ -623,6 +624,7 @@ class ProviderManager:
         *,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
         **kwargs: Any
     ) -> ExecutionResult:
 
@@ -641,6 +643,7 @@ class ProviderManager:
         reservation_id = self._reserve_paid_execution(
             provider, model, prompt_for_estimate, max_output_tokens,
             estimate_supported=not bool(kwargs.get("image_data_urls")),
+            budget_scope_id=budget_scope_id,
         )
 
         start_time = time.perf_counter()
@@ -720,6 +723,7 @@ class ProviderManager:
         *,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> EmbeddingResult:
         if (
             not isinstance(inputs, list)
@@ -738,7 +742,7 @@ class ProviderManager:
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
         reservation_id = self._reserve_paid_execution(
-            provider, model, " ".join(inputs), 0,
+            provider, model, " ".join(inputs), 0, budget_scope_id=budget_scope_id,
         )
 
         start_time = time.perf_counter()
@@ -818,6 +822,7 @@ class ProviderManager:
         language: str | None = None,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> ExecutionResult:
         supported_mime_types = {
             "audio/flac",
@@ -842,7 +847,7 @@ class ProviderManager:
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
         reservation_id = self._reserve_paid_execution(
-            provider, model, "", 0, estimate_supported=False,
+            provider, model, "", 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
 
         start_time = time.perf_counter()
@@ -912,6 +917,7 @@ class ProviderManager:
         *,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> SpeechGenerationResult:
         supported_formats = {"aac", "flac", "mp3", "opus", "pcm", "wav"}
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 10_000:
@@ -931,7 +937,7 @@ class ProviderManager:
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
         reservation_id = self._reserve_paid_execution(
-            provider, model, text, 0, estimate_supported=False,
+            provider, model, text, 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
 
         start_time = time.perf_counter()
@@ -1017,6 +1023,7 @@ class ProviderManager:
         seed: int | None = None,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> VideoGenerationResult:
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 10_000:
             raise ValueError("Video prompt must contain 1 to 10,000 characters.")
@@ -1063,7 +1070,7 @@ class ProviderManager:
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
         reservation_id = self._reserve_paid_execution(
-            provider, model, prompt, 0, estimate_supported=False,
+            provider, model, prompt, 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
 
         start_time = time.perf_counter()

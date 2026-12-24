@@ -111,6 +111,7 @@ async def propose_tested_repair(
             max_output_tokens=output_tokens,
             record_history=False,
             paid_execution_authorized=paid_execution_authorized,
+            budget_scope_id=workspace_id,
             **provider_options,
         )
         report["usage"]["calls"] += 1

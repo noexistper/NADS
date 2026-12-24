@@ -485,6 +485,21 @@
             <input id="maxExternalSpend" type="number" min="0" max="1000000" step="0.01" value="0" required>
             <button class="button secondary" type="submit">Save external policy</button>
           </form>
+            <form id="scopedBudgetForm" class="stack-form">
+              <h3 class="subheading">Scoped spending budget</h3>
+              <label for="budgetScopeType">Scope type</label>
+              <select id="budgetScopeType">
+                <option value="provider">Provider</option>
+                <option value="model">Model</option>
+                <option value="project">Project / workspace</option>
+              </select>
+              <label for="budgetScopeId">Provider, model, or project identifier</label>
+              <input id="budgetScopeId" maxlength="512" required>
+              <label for="budgetScopeMaximum">USD ceiling</label>
+              <input id="budgetScopeMaximum" type="number" min="0.000001" max="1000000" step="0.01" required>
+              <button class="button secondary" type="submit" disabled>Save scoped budget</button>
+            </form>
+            <div id="scopedBudgets" class="item-list"></div>
           <pre id="financialPolicyStatus" class="result-box" aria-live="polite">Financial policy not loaded.</pre>
           <div id="financialPolicyHistory" class="item-list"></div>
           <h3 class="subheading">External execution reservations</h3>

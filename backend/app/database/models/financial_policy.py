@@ -44,3 +44,25 @@ class FinancialReservation(Base):
     cost_basis: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FinancialScopedBudget(Base):
+    """Persistent provider, model, or project budget enforced with reservations."""
+
+    __tablename__ = "financial_scoped_budgets"
+
+    scope_key: Mapped[str] = mapped_column(String(600), primary_key=True)
+    scope_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    scope_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    max_spend_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    spent_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    reserved_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class FinancialReservationScope(Base):
+    __tablename__ = "financial_reservation_scopes"
+
+    reservation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(600), primary_key=True)
+    amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
