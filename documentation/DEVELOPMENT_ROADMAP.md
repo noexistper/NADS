@@ -1,5 +1,18 @@
 # NADS Development Roadmap and Progress
 
+## Typed sequential model handover (2026-12-24)
+
+- Added operator-gated `POST /api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline` for 2–8 ordered model stages. Each stage uses the existing artifact dispatch and central provider manager; outputs are persisted as opaque workspace artifact references.
+- Downstream models must declare artifact-reference support for the exact prior output format and media type. Adapter ambiguity and known contract mismatches are rejected before the first provider call. Explicit data-sharing consent is mandatory; every stage retains paid-provider authorization, resource/rate admission, and budget enforcement. No implicit conversion occurs.
+- Targeted artifact pipeline/API suite: **17 passed**. Full regression: **387 passed, 10 expected skips**. JavaScript syntax check and `git diff --check` passed. No live inference, paid API call, download, or deployment occurred.
+- Weighted completion: **62.63%** (previous **62.00%**). The general dependency/artifact workflow criterion advanced from 25% to 50%. This pipeline is not durable or restart-resumable; partial stage recovery, multimodal adapters, broader graph execution and UI composition remain.
+
+## Deterministic general-purpose platform acceptance (2026-12-24)
+
+- A deterministic route-level workflow verifies recommendation without provider execution, explicit team confirmation, persistent job queueing, operator pause, assignment replacement, resume, synthetic multi-agent execution, durable collaboration results and inspection. Read-only controls are denied.
+- This is platform orchestration evidence, not an inference-quality claim and not live cloud, multimodal or final security acceptance.
+- Targeted acceptance/job/orchestration tests: **19 passed**. Full regression: **384 passed, 10 expected skips**. Test checkpoint: `03f4010`. Weighted completion: **62.00%** (previous **61.75%**).
+
 ## Explicit provider registry replacement (2026-12-24)
 
 - Registration is idempotent for the same provider object and rejects a different adapter with the same case-normalized provider ID unless trusted code explicitly passes `replace=True`.
