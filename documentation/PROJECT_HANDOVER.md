@@ -1,5 +1,12 @@
 # NADS Project Handover
 
+## Verified release work at 97005ec
+
+Provider calls now use adaptive admission, rolling per-provider quotas and runtime policy controls. The host lease and one local inference limit still apply. Dedicated local models can opt into idle unloading. The restart test covers stalled queues, cancellation, reuse, busy reports, host-lock contention and a single unload. External capacity varies with host pressure within the configured process limit. Multi-worker external concurrency and live dashboard validation remain open. The idle timer measures NADS activity and cannot detect all use by other programs.
+
+Previous **71.500%**, verified **73.500%**, remaining **26.500%**. Implementation `97005ec`. Isolated regression passed 458 with 10 opt-in skips. Runtime, trusted-extension and provider checks passed 40. No paid calls or live unload.
+
+
 ## Verified release work at 90d8751
 
 Workspace benchmarks and model pipelines now share checked media dispatch. An operator can define, select and run image, transcription, speech and video cases, bind a private fixture and inspect persistent measurements. Benchmarks record host memory before and after, time, reported tokens and cost where available. Binary scores verify signatures, byte limits and optional reference digests. They do not measure perceptual quality. Tests exercised all four paths with synthetic adapters, denied cross-owner and unapproved external execution, and resumed a speech handover through a new repository instance with a fresh lease. Dashboard acceptance remains open.
