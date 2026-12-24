@@ -1,10 +1,16 @@
 # NADS Development Roadmap and Progress
 
+## Provider-reported request admission (2026-12-24)
+
+- ProviderManager checks verified rate-limit reporters before text, streaming, embedding, transcription, speech, and video execution. A report must provide a non-negative integer `remaining_requests`; zero or unknown capacity denies dispatch before model execution. Optional report failures also fail closed for that adapter.
+- Adapters without a verified rate-limit report retain existing behavior; this is not an operator-configured quota or a provider-independent throttle. No built-in adapter currently supplies request capacity, so enforcement is active only for adapters that implement the optional report.
+- Targeted provider tests: **42 passed**. Full regression: **374 passed, 10 expected skips**. No provider calls, paid requests, downloads, or deployments were made.
+
 ## Local model residency reporting (2026-12-24)
 
 - Added Ollama `/api/ps` resource reporting through the provider adapter contract. The bounded response contains resident model identity, total size, VRAM size, context length and expiry when the local runtime supplies those fields; unrelated provider details are omitted.
 - Mocked provider suite: **40 passed**. Full regression: **372 passed, 10 expected skips**. Live local report succeeded and showed zero resident models; no inference was started. No paid call or download was made.
-- This is reported runtime evidence, not host-wide GPU monitoring or automatic model unloading. Provider admission/rate-limit enforcement and residency scheduling remain open.
+- This is reported runtime evidence, not host-wide GPU monitoring or automatic model unloading. Provider quota policies and residency scheduling remain open.
 
 ## Local provider streaming and manager cancellation (2026-12-24)
 
