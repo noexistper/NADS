@@ -4,11 +4,13 @@ Updated: 2026-12-24
 
 ## Verified checkpoint
 
+The current adapter milestone added optional provider interface contracts and prevents unimplemented capability flags from being reported as supported. Full dispatch remains pending.
+
 The latest source work extends financial policy with additive persistent provider/model/project ceilings. Reservations are linked to all configured matching scopes and update them atomically with the global ceiling. Workspace-bound planning, artifact dispatch, file generation, repair, and lifecycle execution pass the workspace identifier into this gate. Unknown costs remain held across all scopes until operator reconciliation. Scoped budgets are configurable in the operator-only API and dashboard. They are lifetime ceilings; project identity is unavailable to generic non-workspace workflows, and per-user/daily/monthly scopes remain open work. A `ProviderManager` integration regression confirms an exhausted model scope prevents adapter dispatch. Latest full regression: **352 passed, 10 expected skips**.
 
 - Branch: `main`
 - Latest committed checkpoint: `99fbcdd Verify scoped budget dispatch enforcement` (implementation checkpoint `cbad1b8 Enforce scoped financial budgets`); prior model evaluation checkpoint: `6fa3e13`.
-- Latest full regression: **352 passed, 10 expected skips**. Scoped financial/workspace/artifact/task-executor targeted tests: **59 passed**; focused financial/dispatch subset: **10 passed**; `node --check frontend/app.js` passed.
+- Latest full regression: **353 passed, 10 expected skips**. Provider-manager/adapter/custom-provider targeted suite: **36 passed**. Scoped financial/workspace/artifact/task-executor suite: **59 passed**; focused financial/dispatch subset: **10 passed**. Live restricted Docker runtime tests: **9 passed**; Ollama `0.40.25` and Docker Engine `29.10.2` health checks responded. `node --check frontend/app.js` passed.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries separate reported, estimated, local API-fee and unknown records. A persistent global external-execution toggle and USD ceiling now gate provider dispatch with reservations, settlement, unknown-cost holds, operator reconciliation, and policy history; targeted financial/API/provider tests passed 92. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.

@@ -1,5 +1,6 @@
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from typing import Any
 
 
@@ -42,6 +43,22 @@ class BaseProvider(ABC):
     def adapter_contract(self) -> dict[str, Any]:
         """Describe adapter interfaces without asserting model support."""
         operations = set(self.adapter_operations)
+        feature_methods = {
+            "streaming": ("stream_generate", self.supports_streaming),
+            "cancellation": ("cancel_execution", self.supports_cancellation),
+            "resource_reporting": ("get_resource_report", self.supports_resource_reporting),
+            "usage_reporting": ("get_usage_report", self.supports_usage_reporting),
+            "pricing_reporting": ("get_pricing_report", self.supports_pricing_reporting),
+        }
+        warnings = []
+        feature_support = {}
+        for feature, (method_name, claimed) in feature_methods.items():
+            implemented = getattr(type(self), method_name, None) is not getattr(BaseProvider, method_name, None)
+            feature_support[feature] = bool(claimed and implemented)
+            if claimed and not implemented:
+                warnings.append(f"{feature} was declared but {method_name} is not implemented")
+            if claimed and implemented:
+                operations.add(method_name)
         for operation, method_name in (
             ("generation", "generate"),
             ("embeddings", "embed"),
@@ -57,12 +74,31 @@ class BaseProvider(ABC):
             "contract_version": "1",
             "protocol": self.provider_protocol,
             "operations": sorted(operations),
-            "streaming": bool(self.supports_streaming),
-            "cancellation": bool(self.supports_cancellation),
-            "resource_reporting": bool(self.supports_resource_reporting),
-            "usage_reporting": bool(self.supports_usage_reporting),
-            "pricing_reporting": bool(self.supports_pricing_reporting),
+            **feature_support,
+            "contract_warnings": warnings,
         }
+
+    def stream_generate(
+        self, model: str, prompt: str, **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield provider-specific stream events when implemented by an adapter."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not support streaming.")
+
+    async def cancel_execution(self, execution_id: str) -> bool:
+        """Request provider-side cancellation; false means no cancellation occurred."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not support cancellation.")
+
+    async def get_resource_report(self) -> dict[str, Any]:
+        """Return provider-reported resource state without exposing credentials."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not report resources.")
+
+    async def get_usage_report(self) -> dict[str, Any]:
+        """Return provider-reported usage state where the protocol exposes it."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not report aggregate usage.")
+
+    async def get_pricing_report(self) -> dict[str, Any]:
+        """Return provider-reported pricing metadata where the protocol exposes it."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not report pricing.")
 
     @abstractmethod
     async def discover_models(self) -> list[dict[str, Any]]:

@@ -138,15 +138,52 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
         async def embed(self, model, inputs, **kwargs):
             return {"embeddings": [[1.0]]}
 
+        async def cancel_execution(self, execution_id):
+            return True
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"delta": "synthetic"}
+
     adapter = SyntheticAdapter()
     contract = adapter.adapter_contract()
 
     assert contract["protocol"] == "lab-wire-v3"
-    assert contract["operations"] == ["embeddings", "generation", "trajectory_forecasting"]
+    assert contract["operations"] == [
+        "cancel_execution", "embeddings", "generation", "stream_generate", "trajectory_forecasting",
+    ]
     assert contract["streaming"] is True
     assert contract["cancellation"] is True
+    assert contract["contract_warnings"] == []
     assert "api_key" not in contract
     assert "token" not in contract
+
+
+def test_adapter_contract_does_not_report_unimplemented_feature_claims():
+    class IncompleteAdapter(BaseProvider):
+        provider_name = "unknown-private-runtime"
+        provider_protocol = "future-wire-v7"
+        supports_streaming = True
+        supports_cancellation = True
+        supports_resource_reporting = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "mock"}
+
+    contract = IncompleteAdapter().adapter_contract()
+    assert contract["streaming"] is False
+    assert contract["cancellation"] is False
+    assert contract["resource_reporting"] is False
+    assert contract["contract_warnings"] == [
+        "streaming was declared but stream_generate is not implemented",
+        "cancellation was declared but cancel_execution is not implemented",
+        "resource_reporting was declared but get_resource_report is not implemented",
+    ]
 
 
 def test_external_provider_is_blocked_without_explicit_authorization():

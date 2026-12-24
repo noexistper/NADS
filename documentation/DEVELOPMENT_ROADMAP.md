@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Adapter capability contract milestone (2026-12-24)
+
+- Added generic optional base interfaces for provider streaming, cancellation, resource, aggregate usage, and pricing reports. Adapter capability status is true only when both declared and overridden; unimplemented declarations appear as contract warnings rather than false support claims.
+- Unknown provider identities and protocol labels remain open; the contract does not add a fixed provider/model catalog. Existing request/response methods are unchanged.
+- Provider-manager/adapter/custom-provider targeted suite: **36 passed**. Latest full regression: **353 passed, 10 expected skips**. No live provider inference or paid call was made.
+- The contracts are discoverable but streaming/cancellation and report execution are not wired into ProviderManager/API/dashboard. Trusted explicit plugin packaging/loading and external-agent interoperability remain pending.
+
 ## Verified financial scope milestone (2026-12-24)
 
 - Added additive SQLite records for persistent provider, model, and project spending ceilings plus reservation-to-scope links. Existing databases keep their rows; startup creates the new tables through the existing additive `create_all` path.

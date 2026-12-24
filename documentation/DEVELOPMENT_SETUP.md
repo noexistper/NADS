@@ -1,5 +1,9 @@
 # NADS Development Setup
 
+## Provider adapter extension contract
+
+Trusted adapters can extend `BaseProvider` and register through `ProviderManager.register`. The base contract includes discovery, connectivity, generation, optional embeddings and media operations, plus optional stream, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` reports optional features only if the adapter both declares and implements the corresponding method; a claim without an override is reported in `contract_warnings`. This prevents the registry/dashboard from treating a declaration as verified execution support. NADS does not auto-import or execute third-party plugins. Streaming/cancellation dispatch and provider report APIs are not implemented yet.
+
 ## Financial scope budgets
 
 Operators can configure persistent provider, model, and project/workspace USD ceilings in the Financial Centre or with `PUT /api/v1/financial/budgets` (`scope_type`, `scope_id`, `max_spend_usd`). `GET /api/v1/financial/budgets` lists current ceilings and reserved/spent/remaining values. Each external call continues to require explicit one-request authorization and the global enabled policy; scoped budgets are additional limits, never substitutes for those gates.

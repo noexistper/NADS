@@ -4,16 +4,16 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 56% (56.13 weighted points)
-**Current verified estimate:** 56% (55.51 weighted points)
-**Remaining:** 44% (44.49 weighted points)
+**Previous checkpoint estimate:** 56% (56.13 published weighted points; arithmetic correction below)
+**Current verified estimate:** 58% (58.00 weighted points)
+**Remaining:** 42% (42.00 weighted points)
 
-The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`.
+The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; this checkpoint corrects that arithmetic. The provider contract criterion rises from 50% to 75%; the financial criterion is 75% because budgets remain lifetime-only and project scope is absent from generic workflows.
 
 | Major component | Weight | Criterion scores (four equally weighted) | Component | Weighted points |
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 50%; provenance/duplicate deployment handling 25% | 68.75% | 8.25 |
-| Provider, runtime and plugin connectivity | 10 | common adapter contract 50%; discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; streaming/cancel/resource/rate/usage interoperability 0% | 25% | 2.50 |
+| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks; no manager dispatch yet); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; streaming/cancel/resource/rate/usage execution interoperability 0% | 31.25% | 3.13 |
 | Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable lifecycle/evaluation history with deduplication and paging 75%; model-specific capability/authorization/resource readiness 25% | 62.5% | 5.00 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text/plain dispatch with consent, opaque refs and bounded schema/byte validation 75% | 68.75% | 6.88 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
@@ -24,9 +24,9 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **55.51%** |
+| **Total** | **100** |  |  | **58.00%** |
 
-Rounded project estimate: **56%**. This checkpoint's weighted score is lower than the prior estimate because the financial criterion now explicitly includes per-project/provider scope and is scored against that broader requirement; the implementation added scoped enforcement, but not daily/monthly windows or universal project attribution. The criterion scores are a consistent estimate against the master directive, not a claim of production readiness.
+Rounded project estimate: **58%**. The prior published total was 56.13%, but summing its component rows yields 58.00%; this checkpoint corrects that arithmetic and adds limited adapter-contract evidence. Scoped financial policy remains partial because budgets have no daily/monthly windows and generic workflows have no project attribution. This estimate is not a claim of production readiness.
 
 ## Completed
 
@@ -47,10 +47,11 @@ Rounded project estimate: **56%**. This checkpoint's weighted score is lower tha
 - The text/plain artifact adapter validates supported JSON-schema string constraints (`type`, `const`, `enum`, `minLength`, `maxLength`), input/output contract byte limits and media types. Artifact references require model-declared support; unsupported schema keywords fail closed before provider execution.
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
+- `BaseProvider` exposes optional streaming, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` warns when an adapter declares a capability without implementing its interface; third-party plugins are not automatically loaded.
 
 ## Partially implemented
 
-- Provider/runtime/plugin registration works through existing adapter registries, but trusted package discovery, external-agent contracts, streaming/cancellation dispatch and complete remote resource/rate-limit reports are missing.
+- Provider/runtime/plugin registration works through existing adapter registries and optional interfaces are defined, but trusted package discovery, external-agent contracts, streaming/cancellation/report dispatch and complete remote resource/rate-limit APIs are missing.
 - Model lifecycle transitions and evidence-based model-evaluation snapshots persist with deduplication and paged retrieval. Provider evaluation history, measured evaluation provenance and per-user selection/privacy policy history remain incomplete.
 - Selection and financial policies are global operator-managed settings because current authentication identifies role, not individual users. Per-user and per-project preference scopes, privacy/data-sharing policies and revocation history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters and a bounded JSON-schema string subset. General JSON Schema, binary/multimodal formats, conversion and model-to-model handover are not implemented.
@@ -70,21 +71,19 @@ Rounded project estimate: **56%**. This checkpoint's weighted score is lower tha
 
 ## Current milestone
 
-Persistent provider/model/project financial scopes are verified on top of the persistent model-evaluation history, model-selection, and bounded artifact-contract milestones. The central reservation path enforces all matching scopes and workspace model execution carries workspace identity. Daily/monthly limits and non-workspace project attribution remain.
+Optional adapter contracts are the current milestone after provider/model/project financial scopes. NADS verifies declared streaming/cancel/report support against implemented methods. Runtime dispatch for these interfaces and trusted plugin onboarding remain pending.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Latest full regression: **349 passed, 10 expected skips**.
-- Scoped financial/workspace/artifact/task-executor targeted tests: **59 passed**; a focused `ProviderManager` denial test verifies an exhausted model scope blocks adapter dispatch before a provider call. Latest full regression: **352 passed, 10 expected skips**. Frontend JavaScript syntax check passed.
-- Live integration in this milestone: none run. `node --check frontend/app.js` passed. No paid provider requests or downloads were made.
-- Local Docker/Ollama live verification: not repeated for this checkpoint.
+- Scoped financial/workspace/artifact/task-executor targeted tests: **59 passed**; the focused `ProviderManager` denial test verifies an exhausted model scope blocks dispatch before provider execution. Provider-manager/adapter/custom-provider tests: **36 passed**. Latest full regression: **353 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: `99fbcdd Verify scoped budget dispatch enforcement` (after implementation checkpoint `cbad1b8 Enforce scoped financial budgets`).
+- Latest Git checkpoint: adapter-contract code/docs are pending the current milestone checkpoint; financial checkpoints are `cbad1b8` and `99fbcdd`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
