@@ -76,7 +76,7 @@ Persistent financial controls and dashboard authorization are verified. The dash
 
 ## Latest Git checkpoint
 
-- Current committed checkpoint before this milestone: `29246af Enforce persistent provider spending authorization`; cross-connection reservation serialization is verified locally and pending checkpointing.
+- Latest Git checkpoint: `db560ff Serialize concurrent financial reservations` (parent `29246af Enforce persistent provider spending authorization`).
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

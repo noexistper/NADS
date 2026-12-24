@@ -61,6 +61,8 @@ External calls now require both per-request authorization and an operator-enable
 
 The dashboard now has a separate one-request operator authorization checkbox. Its value is added only to a request that executes, is consumed when that request is composed, and is cleared when operator access is removed. Recommendation-only requests never carry it. SQLite financial mutations now use `BEGIN IMMEDIATE` so separate connections serialize budget checks and reservations. A concurrent test with two repository instances confirms that only one 0.70 USD reservation succeeds against a 1.00 USD ceiling. Targeted finance tests: **7 passed**; full regression: **338 passed, 10 expected skips**; `node --check frontend/app.js` passed. Per-project/provider ceilings and dashboard reconciliation controls remain.
 
+Verified Git checkpoint: `db560ff Serialize concurrent financial reservations`.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.
