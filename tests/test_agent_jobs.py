@@ -21,7 +21,9 @@ from app.database.models.development_session import DevelopmentSession
 from app.orchestration.agent_job_worker import AgentJobWorker
 from app.orchestration.collaboration_engine import CollaborationEngine
 from app.schemas.execution import ExecutionResult
+from app.schemas.content import ArtifactReference, IOFormatContract
 from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
+from app.workspaces.artifact_dispatch import ArtifactDispatchService
 from app.workspaces.service import WorkspaceService
 from app.security.api_key import principal_scope
 
@@ -146,6 +148,41 @@ def test_artifact_dag_checkpoints_allow_independent_ready_stages_and_block_join_
     assert [stage["index"] for stage in payload["completed_stages"]] == [0, 1, 2, 3]
     summary = repo.get(job["job_id"])
     assert summary["pipeline_stages"][3]["depends_on"] == [1, 2]
+
+
+def test_failed_artifact_dag_allows_audited_unfinished_reassignment_and_bounded_resume(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({
+        "job_type": "artifact_pipeline",
+        "stages": [
+            {"provider": "p", "model_id": "m0", "depends_on": []},
+            {"provider": "p", "model_id": "m1", "depends_on": [0]},
+            {"provider": "p", "model_id": "m2", "depends_on": [0]},
+            {"provider": "p", "model_id": "m3", "depends_on": [1, 2]},
+        ],
+    })
+    claim = repo.claim_next(600)
+    first = {
+        "index": 0, "provider": "p", "model_id": "m0", "success": True,
+        "output": {"parts": [{"content_kind": "structured_data", "format": "application/json",
+            "media_type": "application/json", "artifact": {"artifact_id": "artifact:zero",
+                "sha256": "b" * 64, "byte_length": 1, "media_type": "application/json",
+                "format": "application/json"}}]},
+    }
+    assert repo.checkpoint_pipeline_stage(job["job_id"], claim[1]["_lease_id"], first)
+    repo.finish(job["job_id"], "failed", "synthetic branch failure", lease_id=claim[1]["_lease_id"])
+    assert not repo.reassign_pipeline_stages(job["job_id"], [{
+        "stage_index": 0, "provider": "p2", "model_id": "replacement-root",
+    }])
+    assert repo.reassign_pipeline_stages(job["job_id"], [{
+        "stage_index": 1, "provider": "p2", "model_id": "replacement-branch",
+    }])
+    assert repo.resume(job["job_id"], paid_execution_authorized=False)
+    payload = repo.get_payload(job["job_id"])
+    assert payload["stages"][1]["model_id"] == "replacement-branch"
+    assert payload["completed_stages"] == [first]
+    assert payload["resume_count"] == 1
+    assert payload["paid_execution_authorized"] is False
 
 
 def test_pipeline_reassignment_is_audited_and_completed_stages_are_immutable(sessions):
@@ -422,6 +459,121 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert all(item["success"] and item["response"] == "Mock result." for item in run.json()["results"])
     assert run.json()["synthesis"]["response"] == "Mock result."
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=admin).status_code == 409
+
+
+def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_delivery(sessions, monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-dag-admin")
+    workspace_id = "f" * 32
+    jobs = AgentJobRepository(sessions)
+    raw = b'{"objective":"branch and join"}'
+
+    class Artifacts:
+        def __init__(self):
+            self.items = {}
+            self.sequence = 0
+
+        def create(self, requested_workspace, content, media_type, format_name, provenance):
+            import hashlib
+            self.sequence += 1
+            reference = ArtifactReference(
+                artifact_id=f"artifact:dag-{self.sequence}",
+                sha256=hashlib.sha256(content).hexdigest(), byte_length=len(content),
+                media_type=media_type, format=format_name,
+            )
+            self.items[reference.artifact_id] = {
+                "content": content, "sha256": reference.sha256,
+                "byte_length": reference.byte_length, "media_type": media_type,
+                "format": format_name,
+            }
+            return reference
+
+        def get(self, requested_workspace, artifact_id):
+            return self.items.get(artifact_id) if requested_workspace == workspace_id else None
+
+    artifacts = Artifacts()
+    input_ref = artifacts.create(workspace_id, raw, "application/json", "application/json", {})
+    model = ModelRecord(
+        model_id="synthetic:join-model-r31", name="Synthetic Join Model R31",
+        provider="synthetic-local", provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(), metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(
+                format="application/json", media_type="application/json",
+                supports_artifact_reference=True,
+            )],
+            output_contracts=[IOFormatContract(format="application/json", media_type="application/json")],
+        ),
+    )
+
+    class Workspaces:
+        def get(self, requested):
+            assert requested == workspace_id
+            return {"workspace_id": requested}
+
+    class Models:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class LocalProviders:
+        def __init__(self):
+            self.calls = []
+
+        def authorize_execution(self, provider, paid_execution_authorized):
+            assert provider == "synthetic-local"
+            assert paid_execution_authorized is False
+
+        def get_provider(self, provider):
+            return object() if provider == "synthetic-local" else None
+
+        async def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            return ExecutionResult(
+                provider=kwargs["provider_name"], model_id=kwargs["model"],
+                response='{"delivered":true}',
+            )
+
+    providers = LocalProviders()
+    monkeypatch.setattr(workspaces_api, "workspace_service", Workspaces())
+    monkeypatch.setattr(workspaces_api, "model_repository", Models())
+    monkeypatch.setattr(workspaces_api, "artifact_repository", artifacts)
+    monkeypatch.setattr(workspaces_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(workspaces_api, "provider_manager", providers)
+    monkeypatch.setattr(workspaces_api, "artifact_dispatch_service", ArtifactDispatchService(artifacts, providers))
+
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    client = TestClient(app)
+    queued = client.post(
+        f"/api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline/jobs",
+        headers={"Authorization": "Bearer artifact-dag-admin"},
+        json={
+            "input": {"parts": [{
+                "content_kind": "structured_data", "format": "application/json",
+                "artifact": input_ref.model_dump(mode="json"),
+            }]},
+            "stages": [
+                {"model_id": model.model_id, "output_format": "application/json", "depends_on": []},
+                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [0]},
+                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [0]},
+                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [1, 2]},
+            ],
+            "data_sharing_authorized": True,
+        },
+    )
+    assert queued.status_code == 202
+    job_id = queued.json()["job_id"]
+    worker = AgentJobWorker(
+        jobs, engine=None, artifact_pipeline_handler=workspaces_api.run_queued_artifact_pipeline,
+    )
+    assert asyncio.run(worker.run_next()) is True
+
+    job = jobs.get(job_id)
+    assert job["status"] == "completed"
+    assert job["completed_stages"] == 4
+    assert [stage["state"] for stage in job["pipeline_stages"]] == ["completed"] * 4
+    assert [stage["depends_on"] for stage in job["pipeline_stages"]] == [[], [0], [0], [1, 2]]
+    assert len(providers.calls) == 4
+    assert providers.calls[-1]["prompt"].count("structured_data input (application/json):") == 2
+    assert job["result"]["output"]["parts"][0]["artifact"]["format"] == "application/json"
 
 
 def test_running_agent_job_can_be_paused_and_resumed_without_losing_payload(sessions):

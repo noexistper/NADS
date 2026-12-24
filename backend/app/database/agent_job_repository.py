@@ -104,6 +104,7 @@ class AgentJobRepository:
             "reassignment_history": list(job.payload.get("reassignment_history", []))[-20:],
             "completed_stages": len(job.payload.get("completed_stages", [])),
             "stage_count": len(job.payload.get("stages", [])),
+            "resume_count": job.payload.get("resume_count", 0),
             "pipeline_stages": AgentJobRepository._pipeline_stages(job)
             if job.payload.get("job_type") == "artifact_pipeline" else [],
             "pipeline_reassignment_history": list(
@@ -297,7 +298,10 @@ class AgentJobRepository:
         """Requeue a paused job or an interrupted collaboration with its payload."""
         with self.sessions.begin() as db:
             job = db.get(AgentJob, job_id)
-            if job is None or job.status not in {"paused", "interrupted"}:
+            if job is None or (
+                job.status not in {"paused", "interrupted"}
+                and not (job.status == "failed" and job.payload.get("job_type") == "artifact_pipeline")
+            ):
                 return False
             if job.status == "interrupted" and job.payload.get("job_type") not in {
                 None, "collaboration", "artifact_pipeline",
@@ -381,7 +385,7 @@ class AgentJobRepository:
             return True
 
     def reassign_pipeline_stages(self, job_id: str, assignments: list[dict]) -> bool:
-        """Replace only incomplete stages of a paused pipeline and retain a bounded audit trail."""
+        """Replace only incomplete stages of a recoverable pipeline and retain an audit trail."""
         if not isinstance(assignments, list) or not assignments or len(assignments) > 8:
             return False
         indexes = [item.get("stage_index") for item in assignments if isinstance(item, dict)]
@@ -394,13 +398,19 @@ class AgentJobRepository:
         with self.sessions.begin() as db:
             job = db.get(AgentJob, job_id)
             if (
-                job is None or job.status not in {"paused", "interrupted"}
+                job is None or job.status not in {"paused", "interrupted", "failed"}
                 or job.payload.get("job_type") != "artifact_pipeline"
+                or isinstance(job.payload.get("resume_count", 0), bool)
+                or not isinstance(job.payload.get("resume_count", 0), int)
+                or job.payload.get("resume_count", 0) >= 2
             ):
                 return False
             payload = dict(job.payload)
             stages = [dict(stage) for stage in payload.get("stages", [])]
             completed = list(payload.get("completed_stages", []))
+            completed_indexes = {
+                item.get("index") for item in completed if isinstance(item, dict)
+            }
             old = []
             changed = []
             for assignment in assignments:
@@ -410,7 +420,7 @@ class AgentJobRepository:
                 if (
                     not isinstance(model_id, str) or not model_id.strip()
                     or not isinstance(provider, str) or not provider.strip()
-                    or index < len(completed) or index >= len(stages)
+                    or index in completed_indexes or index >= len(stages)
                 ):
                     return False
                 stage = stages[index]

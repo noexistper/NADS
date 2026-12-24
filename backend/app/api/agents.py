@@ -351,8 +351,15 @@ async def control_agent_job(
                 providers.add(str(payload[key]))
         providers.update(
             str(stage.get("provider"))
-            for stage in payload.get("stages", [])
+            for stage_index, stage in enumerate(payload.get("stages", []))
             if isinstance(stage, dict) and stage.get("provider")
+            and (
+                payload.get("job_type") != "artifact_pipeline"
+                or stage_index not in {
+                    item.get("index") for item in payload.get("completed_stages", [])
+                    if isinstance(item, dict)
+                }
+            )
         )
         request_data = request or AgentJobControlRequest()
         try:
@@ -401,8 +408,8 @@ def reassign_pipeline_job_stages(job_id: str, request: AgentPipelineReassignment
     payload = agent_job_repository.get_payload(job_id)
     if job is None or payload is None:
         raise HTTPException(status_code=404, detail="Agent job not found.")
-    if job.get("job_type") != "artifact_pipeline" or job.get("status") not in {"paused", "interrupted"}:
-        raise HTTPException(status_code=409, detail="Only a paused or interrupted model pipeline can be reassigned.")
+    if job.get("job_type") != "artifact_pipeline" or job.get("status") not in {"paused", "interrupted", "failed"}:
+        raise HTTPException(status_code=409, detail="Only a paused, interrupted or failed model pipeline can be reassigned.")
     assignments = []
     for stage in request.stages:
         if stage.stage_index >= len(payload.get("stages", [])):
@@ -424,7 +431,7 @@ def reassign_pipeline_job_stages(job_id: str, request: AgentPipelineReassignment
     if not agent_job_repository.reassign_pipeline_stages(job_id, assignments):
         raise HTTPException(
             status_code=409,
-            detail="Completed stages are immutable; reassign only distinct unfinished stages of a paused pipeline.",
+            detail="Completed stages are immutable; reassign only distinct unfinished stages of a recoverable pipeline.",
         )
     return get_agent_job(job_id)
 

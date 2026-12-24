@@ -264,7 +264,11 @@ def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_in
             return model.model_dump(mode="json") if model_id == model.model_id else None
 
     class FakeJobRepository:
+        def __init__(self):
+            self.calls = 0
+
         def enqueue(self, payload):
+            self.calls += 1
             self.payload = payload
             return {"job_id": "pipeline-job", "status": "queued"}
 
@@ -290,6 +294,15 @@ def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_in
     assert denied.status_code == 403
     consent_required = client.post(path, headers=headers, json={**body, "data_sharing_authorized": False})
     assert consent_required.status_code == 403
+    invalid_graph = {
+        **body,
+        "stages": [
+            {"model_id": model.model_id, "depends_on": [1]},
+            {"model_id": model.model_id, "depends_on": [0]},
+        ],
+    }
+    assert client.post(path, headers=headers, json=invalid_graph).status_code == 422
+    assert jobs.calls == 0
     accepted = client.post(path, headers=headers, json=body)
 
     assert accepted.status_code == 202
@@ -298,3 +311,4 @@ def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_in
     assert jobs.payload["stages"][0]["provider"] == "private"
     assert [stage["depends_on"] for stage in jobs.payload["stages"]] == [[], [0]]
     assert jobs.payload["stage_dependencies"] == [[], [0]]
+    assert jobs.calls == 1

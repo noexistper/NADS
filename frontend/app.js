@@ -2118,7 +2118,8 @@ async function loadAgentJobs() {
         resultButton.addEventListener("click", () => showResult("workspaceTestResult", job.result));
       }
       if (
-        canOperate && ["paused", "interrupted"].includes(job.status) &&
+        canOperate && ["paused", "interrupted", "failed"].includes(job.status) &&
+        (job.resume_count || 0) < 2 &&
         (job.pipeline_stages || []).some((stage) => stage.state !== "completed")
       ) {
         const editor = document.createElement("div");
@@ -2180,6 +2181,8 @@ async function loadAgentJobs() {
       ? ["pause", "cancel"]
       : job.status === "paused" || (
         job.status === "interrupted" && ["collaboration", "artifact_pipeline"].includes(job.job_type)
+      ) || (
+        job.status === "failed" && job.job_type === "artifact_pipeline" && (job.resume_count || 0) < 2
       )
         ? ["resume"] : [];
     if (canOperate) {
