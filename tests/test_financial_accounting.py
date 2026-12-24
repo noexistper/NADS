@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool
 from app.database.connection import Base, upgrade_financial_scope_schema
 from app.database.execution_history_repository import ExecutionHistoryRepository
 from app.database.financial_policy_repository import FinancialPolicyError, FinancialPolicyRepository
+from app.database.models.financial_policy import FinancialReservationScope, FinancialScopedBudget
 import app.api.financial as financial_api
 
 
@@ -196,6 +197,9 @@ def test_periodic_budget_keys_advance_by_utc_day_and_month():
            FinancialPolicyRepository._scope_key("provider", "gateway", "monthly", next_day)
     assert FinancialPolicyRepository._scope_key("provider", "gateway", "lifetime", first) == \
            FinancialPolicyRepository._scope_key("provider", "gateway", "lifetime", next_day)
+    legacy_lifetime = FinancialPolicyRepository._scope_key("model", "a:daily:2026-01-01", "lifetime")
+    periodic = FinancialPolicyRepository._scope_key("model", "a", "daily", first)
+    assert legacy_lifetime != periodic
 
 
 def test_periodic_budget_ceiling_recurs_and_retains_prior_window_usage(tmp_path):
@@ -245,6 +249,33 @@ def test_financial_scope_period_schema_upgrade_preserves_existing_rows(tmp_path)
             "FROM financial_scoped_budgets"
         ).one()
     assert tuple(row) == ("provider:legacy", 0.5, 0.25, "lifetime", "all")
+    engine.dispose()
+
+
+def test_periodic_key_migration_preserves_reservation_scope_links():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    old_key = "provider:gateway:daily:2026-12-24"
+    with engine.begin() as connection:
+        connection.execute(FinancialScopedBudget.__table__.insert().values(
+            scope_key=old_key, scope_type="provider", scope_id="gateway", max_spend_usd=2.0,
+            spent_usd=0.1, reserved_usd=0.3, period="daily", window_key="2026-12-24",
+        ))
+        connection.execute(FinancialReservationScope.__table__.insert().values(
+            reservation_id="reservation-a", scope_key=old_key, amount_usd=0.3,
+        ))
+    upgrade_financial_scope_schema(engine)
+    expected = FinancialPolicyRepository._scope_key(
+        "provider", "gateway", "daily", datetime(2026, 12, 24, tzinfo=timezone.utc),
+    )
+    with engine.connect() as connection:
+        budget_key = connection.execute(FinancialScopedBudget.__table__.select()).scalar_one()
+        link_key = connection.execute(FinancialReservationScope.__table__.select()).scalar_one_or_none()
+    assert budget_key == expected
+    assert link_key == "reservation-a"
+    with engine.connect() as connection:
+        row = connection.execute(FinancialReservationScope.__table__.select()).one()
+    assert row.scope_key == expected
     engine.dispose()
 
 

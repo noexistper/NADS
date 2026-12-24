@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from contextlib import contextmanager
+import json
 import math
 from threading import RLock
 from uuid import uuid4
@@ -123,7 +124,11 @@ class FinancialPolicyRepository:
             return f"{scope_type}:{scope_id}"
         now = now or datetime.now(timezone.utc)
         window = now.strftime("%Y-%m-%d" if period == "daily" else "%Y-%m")
-        return f"{scope_type}:{scope_id}:{period}:{window}"
+        return json.dumps(
+            ["window", scope_type, scope_id, period, window],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
 
     @staticmethod
     def _scope_snapshot(row: FinancialScopedBudget) -> dict:

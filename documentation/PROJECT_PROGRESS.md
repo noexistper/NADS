@@ -78,12 +78,12 @@ Recurring daily/monthly budgets are the current milestone after adapter capabili
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Financial scoped-budget suite: **13 passed**, including recurring window rollover and additive migration preservation; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **356 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- Financial scoped-budget suite: **14 passed**, including recurring window rollover, arbitrary-ID key migration, and preservation of reservation links; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **357 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `c4f4edf Carry scoped budgets across period windows`; this verifies that saved daily/monthly ceilings carry forward across UTC windows.
+- Latest implementation checkpoint: the current migration/key hardening follows `c4f4edf Carry scoped budgets across period windows`; it preserves prior usage and reservation links.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

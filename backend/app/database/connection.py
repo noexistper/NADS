@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import json
 
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -72,6 +73,7 @@ def upgrade_financial_scope_schema(target_engine):
     inspector = inspect(target_engine)
     if "financial_scoped_budgets" not in inspector.get_table_names():
         return
+    has_reservation_scopes = "financial_reservation_scopes" in inspector.get_table_names()
     columns = {column["name"] for column in inspector.get_columns("financial_scoped_budgets")}
     with target_engine.begin() as connection:
         if "period" not in columns:
@@ -81,6 +83,27 @@ def upgrade_financial_scope_schema(target_engine):
         if "window_key" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE financial_scoped_budgets ADD COLUMN window_key VARCHAR(10) NOT NULL DEFAULT 'all'"
+            )
+        rows = connection.exec_driver_sql(
+            "SELECT scope_key, scope_type, scope_id, period, window_key "
+            "FROM financial_scoped_budgets WHERE period IN ('daily', 'monthly')"
+        ).all()
+        for scope_key, scope_type, scope_id, period, window_key in rows:
+            canonical_key = json.dumps(
+                ["window", scope_type, scope_id, period, window_key],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            if scope_key == canonical_key:
+                continue
+            if has_reservation_scopes:
+                connection.exec_driver_sql(
+                    "UPDATE financial_reservation_scopes SET scope_key = ? WHERE scope_key = ?",
+                    (canonical_key, scope_key),
+                )
+            connection.exec_driver_sql(
+                "UPDATE financial_scoped_budgets SET scope_key = ? WHERE scope_key = ?",
+                (canonical_key, scope_key),
             )
 
 
