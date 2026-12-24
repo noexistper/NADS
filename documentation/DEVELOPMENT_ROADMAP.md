@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Explicit provider registry replacement (2026-12-24)
+
+- Registration is idempotent for the same provider object and rejects a different adapter with the same case-normalized provider ID unless trusted code explicitly passes `replace=True`.
+- This prevents silent adapter takeover while preserving intentional replacement. It is not dynamic plugin loading and does not claim plugin sandboxing.
+- Targeted provider/adapter/custom-endpoint suite: **47 passed**. Full regression: **384 passed, 10 expected skips**. Implementation checkpoint: `06a5be1`. Weighted completion remains **61.75%** (previous **61.75%**).
+
 ## Audited collaboration reassignment and dashboard control (2026-12-24)
 
 - Operators can replace provider/model assignments for paused/interrupted collaborations, with fixed role slots and count. Optional synthesizer reassignment is accepted only as a complete provider/model pair. A bounded persistent history records actor ID, timestamp and prior/new assignments.
