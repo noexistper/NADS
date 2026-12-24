@@ -283,8 +283,8 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
             return {
                 "status": "selected",
                 "agents": [
-                    {"role": roles[0], "provider": "ollama", "model": "recommended-a"},
-                    {"role": roles[1], "provider": "ollama", "model": "recommended-b"},
+                    {"role": roles[0], "provider": "private-provider-a", "model": "unseen-model-a"},
+                    {"role": roles[1], "provider": "private-provider-b", "model": "unseen-model-b"},
                 ],
                 "rejected_models": [],
             }
@@ -345,12 +345,12 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
         f"/api/v1/agents/jobs/{job_id}/assignments",
         headers=admin,
         json={"agents": [
-            {"role": "designer", "provider": "ollama", "model": "replacement-a"},
-            {"role": "reviewer", "provider": "ollama", "model": "replacement-b"},
+            {"role": "designer", "provider": "private-provider-c", "model": "custom-trained-r7"},
+            {"role": "reviewer", "provider": "private-provider-d", "model": "custom-trained-r8"},
         ]},
     )
     assert reassigned.status_code == 200
-    assert [agent["model"] for agent in reassigned.json()["agents"]] == ["replacement-a", "replacement-b"]
+    assert [agent["model"] for agent in reassigned.json()["agents"]] == ["custom-trained-r7", "custom-trained-r8"]
     assert len(reassigned.json()["reassignment_history"]) == 1
     assert client.post(f"/api/v1/agents/jobs/{job_id}/resume", headers=admin).json()["status"] == "queued"
 
@@ -359,7 +359,10 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert asyncio.run(worker.run_next()) is True
     assert asyncio.run(worker.run_next()) is False
     assert len(calls) == 3
-    assert {call["model"] for call in calls} == {"replacement-a", "replacement-b", "recommended-a"}
+    assert {call["model"] for call in calls} == {"custom-trained-r7", "custom-trained-r8", "unseen-model-a"}
+    assert {call["provider_name"] for call in calls} == {
+        "private-provider-a", "private-provider-c", "private-provider-d",
+    }
     assert all(call["record_history"] is False for call in calls)
     job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
     assert job["status"] == "completed"
@@ -367,6 +370,11 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert job["result"]["status"] == "completed"
     run = client.get(f"/api/v1/agents/collaborations/{job_id}", headers=viewer)
     assert run.json()["status"] == "completed"
+    assert {item["provider"] for item in run.json()["results"]} == {
+        "private-provider-c", "private-provider-d",
+    }
+    assert all(item["success"] and item["response"] == "Mock result." for item in run.json()["results"])
+    assert run.json()["synthesis"]["response"] == "Mock result."
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=admin).status_code == 409
 
 
