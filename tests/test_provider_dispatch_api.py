@@ -93,3 +93,38 @@ def test_stream_and_provider_report_routes_are_operator_protected_and_normalized
                         headers=operator)
     assert limits.status_code == 200
     assert limits.json()["report"]["remaining_requests"] == 11
+
+
+def test_provider_rate_admission_uses_http_429_and_does_not_dispatch(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "dispatch-admin-key")
+    manager = ProviderManager()
+    adapter = DispatchAdapter()
+    calls = []
+
+    async def exhausted_report():
+        return {"remaining_requests": 0}
+
+    async def forbidden_generate(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("provider generation must not be reached")
+
+    adapter.get_rate_limit_report = exhausted_report
+    adapter.generate = forbidden_generate
+    manager.register(adapter)
+    monkeypatch.setattr(executions_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(executions_api.router)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/executions/generate",
+        headers={"Authorization": "Bearer dispatch-admin-key"},
+        json={
+            "provider": "synthetic-dispatch", "model": "unknown-private-r9",
+            "prompt": "test", "paid_execution_authorized": True,
+            "record_history": False,
+        },
+    )
+    assert response.status_code == 429
+    assert "exhausted" in response.json()["detail"].lower()
+    assert calls == []

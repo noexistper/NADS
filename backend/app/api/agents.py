@@ -233,7 +233,7 @@ async def run_collaboration(request: CollaborationRequest):
     try:
         return await collaboration_engine.run(**prepared)
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
 
 
 @router.post("/jobs", status_code=202, dependencies=[Depends(require_operator)])
@@ -245,7 +245,7 @@ def queue_collaboration(request: CollaborationRequest):
                 participant["provider"], prepared["paid_execution_authorized"]
             )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     return agent_job_repository.enqueue(prepared)
 
 
@@ -305,7 +305,7 @@ async def control_agent_job(
                     provider_name, request_data.paid_execution_authorized,
                 )
         except ProviderExecutionNotAuthorized as error:
-            raise HTTPException(status_code=403, detail=str(error)) from error
+            raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
         changed = agent_job_repository.resume(
             job_id, paid_execution_authorized=request_data.paid_execution_authorized,
         )

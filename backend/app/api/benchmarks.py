@@ -43,7 +43,7 @@ async def run_benchmark(request: BenchmarkRunRequest):
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 

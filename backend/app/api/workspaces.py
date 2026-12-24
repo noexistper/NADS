@@ -400,7 +400,7 @@ async def repair_workspace(workspace_id: str, request: WorkspaceRepairRequest):
     try:
         return await _run_workspace_repair(workspace_id, request)
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
 
 
 def _validate_repair_paths(request: WorkspaceRepairRequest) -> list[str]:
@@ -1022,7 +1022,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             plan = candidate
             break
         except ProviderExecutionNotAuthorized as error:
-            raise HTTPException(status_code=403, detail=str(error)) from error
+            raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
         except (ValueError, TypeError) as error:
             last_error = str(error)
             if attempt == 1 and candidate is not None:
@@ -1655,7 +1655,7 @@ async def generate_project(request: ProjectGenerationRequest):
             **provider_options,
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     if not result.success or len(result.response) > 100000:
         raise HTTPException(status_code=502, detail="The provider could not generate a bounded project draft.")
     try:
@@ -1742,7 +1742,7 @@ async def create_architecture_plan(
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -1890,9 +1890,9 @@ async def dispatch_workspace_artifact(
             paid_execution_authorized=request.paid_execution_authorized,
         )
     except ArtifactDataSharingDenied as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ArtifactDispatchError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -2081,7 +2081,7 @@ async def generate_workspace_file_proposal(
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 

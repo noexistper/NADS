@@ -238,7 +238,7 @@ async def generate_execution(request: ExecutionRequest):
             **provider_options,
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(
             status_code=404,
@@ -256,7 +256,7 @@ async def stream_execution(request: ExecutionRequest):
     try:
         provider_manager.authorize_execution(request.provider, request.paid_execution_authorized)
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
 
     async def event_stream():
         try:
@@ -305,7 +305,7 @@ async def generate_embeddings(request: EmbeddingRequest):
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -346,7 +346,7 @@ async def analyze_image(request: ImageAnalysisRequest):
             }
         return result
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -386,7 +386,7 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
             }
         return result
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -413,7 +413,7 @@ async def generate_speech(request: SpeechGenerationRequest):
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -443,7 +443,7 @@ async def generate_video(request: VideoGenerationRequest):
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
-        raise HTTPException(status_code=403, detail=str(error)) from error
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

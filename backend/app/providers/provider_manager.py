@@ -35,11 +35,11 @@ logger = logging.getLogger(__name__)
 
 
 class ProviderExecutionNotAuthorized(PermissionError):
-    pass
+    http_status_code = 403
 
 
 class ProviderRateLimitExceeded(ProviderExecutionNotAuthorized):
-    pass
+    http_status_code = 429
 
 
 class ProviderManager:
