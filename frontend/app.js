@@ -249,6 +249,22 @@ async function loadModels() {
   const data = await api("/api/v1/models/?limit=1000");
   modelInventory = data.models || [];
   populateHuggingFaceModels();
+  const taskModel = byId("taskModel");
+  const selectedTaskModel = taskModel.value;
+  taskModel.replaceChildren();
+  const automatic = document.createElement("option");
+  automatic.value = "";
+  automatic.textContent = "Automatic recommendation";
+  taskModel.append(automatic);
+  for (const model of modelInventory) {
+    const option = document.createElement("option");
+    option.value = model.model_id;
+    option.textContent = `${model.provider} · ${model.name || model.model_id} (${model.status})`;
+    taskModel.append(option);
+  }
+  if (selectedTaskModel && modelInventory.some((model) => model.model_id === selectedTaskModel)) {
+    taskModel.value = selectedTaskModel;
+  }
   for (const selectorId of [
     "benchmarkModel",
     "proposalModel",
@@ -1351,6 +1367,8 @@ byId("taskForm").addEventListener("submit", async (event) => {
     record_history: true,
   };
   if (providerType) payload.provider_type = providerType;
+  const modelId = byId("taskModel").value;
+  if (modelId) payload.model_id = modelId;
   try {
     showResult("taskResult", await api("/api/v1/intelligence/execute", {
       method: "POST",

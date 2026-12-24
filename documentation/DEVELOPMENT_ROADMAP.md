@@ -123,6 +123,7 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Established local Git history without resetting or removing prior files: `9421927 Establish NADS source baseline`. Root ignore rules exclude environment files, databases, workspaces, local image mappings, virtual environments, and generated artifacts. The initial tracked source set contained no matching secret or local-data paths.
 - Reframed the project objective, architecture direction, capability assessment, and roadmap around general-purpose model management/orchestration. Existing language acceptance outcomes remain preserved as demonstration evidence, not platform acceptance.
 - Added explicit model pinning to the existing allocator and `/api/v1/intelligence/understand` and `/execute` request path. The pinned model remains subject to existing availability, confirmed-capability, context, and resource checks; automatic recommendation remains the default.
+- Added an automatic-or-pinned model selector to the dashboard's text-task form, populated from the current model inventory.
 - Targeted allocator/task execution regression: 10 passed.
 - Full regression: 299 passed, 10 expected skips (296-test prior checkpoint preserved; three new assertions/tests cover manual selection behavior). No live inference or paid provider calls were made for this milestone.
 - Outstanding platform gaps remain as listed above; no claim is made that the broader vision is complete.

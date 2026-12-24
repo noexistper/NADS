@@ -233,6 +233,10 @@
               <option value="huggingface">Hugging Face</option>
               <option value="custom">Custom</option>
             </select>
+            <label for="taskModel">Model selection</label>
+            <select id="taskModel">
+              <option value="">Automatic recommendation</option>
+            </select>
             <button class="button primary" type="submit">Analyze and run</button>
           </form>
           <pre id="taskResult" class="result-box" aria-live="polite">No task run yet.</pre>
