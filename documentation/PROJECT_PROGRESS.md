@@ -132,7 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-Current uncommitted implementation candidate: typed multimodal artifact input dispatch and regression coverage (pending commit and documentation pointer update).
+- Latest implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`.
+- Latest full regression: **437 passed, 10 expected skips**; latest targeted artifact/provider tests: **72 passed**.
+- Latest documentation pointer: pending this documentation checkpoint.
 
 ## Known limitations and blockers
 

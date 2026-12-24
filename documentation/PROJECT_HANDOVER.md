@@ -9,6 +9,7 @@ Updated: 2026-12-24
 - Targeted artifact/provider regression: **72 passed**. Full regression: **437 passed, 10 expected skips**. No live inference, paid request, download, or deployment occurred.
 - Weighted progress remains **69.50%** (previous **69.50%**); this is meaningful partial multimodal support but does not close multi-stage heterogeneous handover, binary output generation, or the broader weighted workflow acceptance criterion.
 - Binary outputs, speech/video artifact inputs, general format conversion, and multi-stage cross-modal workflow acceptance remain incomplete.
+- Latest implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; full regression **437 passed, 10 expected skips**.
 
 ## Current resource admission checkpoint
 
