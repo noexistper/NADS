@@ -75,6 +75,7 @@ def test_execution_api_forwards_generation_and_history_options(monkeypatch):
             "prompt": "Say hello",
             "options": {"temperature": 0.1},
             "record_history": False,
+            "budget_scope_id": "project-demo-42",
         },
     )
 
@@ -87,6 +88,7 @@ def test_execution_api_forwards_generation_and_history_options(monkeypatch):
             "prompt": "Say hello",
             "record_history": False,
             "options": {"temperature": 0.1},
+            "budget_scope_id": "project-demo-42",
         }
     ]
 
@@ -118,6 +120,7 @@ def test_embedding_api_forwards_bounded_inputs_and_history_control(monkeypatch):
             "model": "example/embed-model",
             "inputs": ["A small test sentence."],
             "record_history": False,
+            "budget_scope_id": "project-demo-42",
         },
     )
 
@@ -128,6 +131,7 @@ def test_embedding_api_forwards_bounded_inputs_and_history_control(monkeypatch):
         "model": "example/embed-model",
         "inputs": ["A small test sentence."],
         "record_history": False,
+        "budget_scope_id": "project-demo-42",
     }]
 
 

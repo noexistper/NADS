@@ -18,6 +18,7 @@ class ExecutionRequest(BaseModel):
     options: dict[str, Any] | None = None
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class ExecutionResult(BaseModel):

@@ -48,6 +48,7 @@ class EmbeddingRequest(BaseModel):
     inputs: list[EmbeddingInput] = Field(min_length=1, max_length=20)
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class ImageAnalysisRequest(BaseModel):
@@ -63,6 +64,7 @@ class ImageAnalysisRequest(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=1, le=4096)
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
     @field_validator("image_base64")
     @classmethod
@@ -110,6 +112,7 @@ class AudioTranscriptionRequest(BaseModel):
     language: str | None = Field(default=None, pattern=r"^[a-z]{2}$")
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
     @field_validator("audio_base64")
     @classmethod
@@ -159,6 +162,7 @@ class SpeechGenerationRequest(BaseModel):
     response_format: Literal["aac", "flac", "mp3", "opus", "pcm", "wav"] = "mp3"
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 VideoNegativePrompt = Annotated[str, Field(min_length=1, max_length=1000)]
@@ -180,6 +184,7 @@ class VideoGenerationRequest(BaseModel):
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def resolve_media_model(
@@ -234,6 +239,7 @@ async def generate_execution(request: ExecutionRequest):
             model=request.model,
             prompt=request.prompt,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             **provider_options,
         )
@@ -269,6 +275,7 @@ async def stream_execution(request: ExecutionRequest):
                 record_history=request.record_history,
                 paid_execution_authorized=request.paid_execution_authorized,
                 options=request.options,
+                **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             ):
                 yield f"data: {json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
         except ProviderExecutionNotAuthorized as error:
@@ -302,6 +309,7 @@ async def generate_embeddings(request: EmbeddingRequest):
             model=request.model,
             inputs=request.inputs,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
@@ -336,6 +344,7 @@ async def analyze_image(request: ImageAnalysisRequest):
             max_output_tokens=request.max_output_tokens,
             image_data_urls=[data_url],
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
         if allocation is not None:
@@ -376,6 +385,7 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
             mime_type=request.mime_type,
             language=request.language,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
         if allocation is not None:
@@ -410,6 +420,7 @@ async def generate_speech(request: SpeechGenerationRequest):
             voice=request.voice,
             response_format=request.response_format,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
@@ -440,6 +451,7 @@ async def generate_video(request: VideoGenerationRequest):
             guidance_scale=request.guidance_scale,
             seed=request.seed,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
