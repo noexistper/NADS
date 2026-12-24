@@ -356,6 +356,18 @@
           <div id="agentJobs" class="item-list"></div>
             <h3 class="subheading">Local resource monitor</h3>
             <p class="muted compact-note">Read-only host, Ollama, Docker, worker and workspace workload snapshot.</p>
+            <form id="runtimePolicyForm" class="stack-form">
+              <label>Runtime <select id="runtimeProvider" required></select></label>
+              <label>Concurrent requests <input type="number" id="runtimeConcurrency" min="1" max="8" value="1" required></label>
+              <label>Requests per minute (0 uses provider limits only) <input type="number" id="runtimeRpm" min="0" max="10000" value="0" required></label>
+              <label>Resource wait in seconds <input type="number" id="runtimeWait" min="1" max="300" value="30" required></label>
+              <label>Idle timeout in seconds (0 disables unloading) <input type="number" id="runtimeIdle" min="0" max="86400" value="0" required></label>
+              <label>Models dedicated to NADS <select id="runtimeDedicated" multiple></select></label>
+              <p class="muted">Only select models that no other application uses. After at least 60 seconds idle, NADS checks residency and outstanding jobs before releasing memory.</p>
+              <button class="button secondary" type="submit">Save runtime limits</button>
+            </form>
+            <p id="runtimeStatus" role="status"></p>
+            <div id="runtimeActivity" class="item-list"></div>
             <pre id="resourceSnapshot" class="result-box" aria-live="polite">Connect as an operator to view local resource data.</pre>
         </article>
       </section>

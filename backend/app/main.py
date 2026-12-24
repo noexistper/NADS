@@ -29,7 +29,8 @@ from app.api import agents as agents_api
 from app.api.agents import collaboration_engine, router as agents_router
 from app.api.dashboard import register_dashboard
 from app.api.access import router as access_router
-from app.api.resources import router as resources_router
+from app.api.resources import router as resources_router, runtime_control, resource_monitor
+from app.database.model_change_repository import model_change_repository
 from app.api.financial import router as financial_router
 from app.database.collaboration_repository import collaboration_repository
 from app.database.agent_job_repository import agent_job_repository
@@ -80,6 +81,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.exception("Could not recover unfinished collaboration runs.")
 
+    provider_manager.runtime_control = runtime_control
     await discovery_scheduler.start()
     development_scheduler = DevelopmentTaskScheduler(
         development_session_repository,
@@ -105,15 +107,20 @@ async def lifespan(app: FastAPI):
     workspaces_api.agent_job_worker = worker
     agents_api.agent_job_worker = worker
     worker_task = asyncio.create_task(worker.run_forever())
+    maintenance = asyncio.create_task(runtime_control.maintain(resource_monitor, model_change_repository))
     try:
         yield
     finally:
         logging.info("Shutting down NADS.")
+        maintenance.cancel()
         worker_task.cancel()
         try:
             with suppress(asyncio.CancelledError):
                 await worker_task
         finally:
+            with suppress(asyncio.CancelledError):
+                await maintenance
+            provider_manager.runtime_control = None
             await discovery_scheduler.stop()
 
 app = FastAPI(

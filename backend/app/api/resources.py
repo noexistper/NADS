@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from app.security.api_key import get_current_principal_id
+from app.services.runtime_control import RuntimeControl, RuntimeLimits
 
 from app.database.agent_job_repository import agent_job_repository
 from app.database.development_session_repository import development_session_repository
@@ -28,3 +30,19 @@ def get_resource_snapshot():
 def get_resource_history(limit: int = 100):
     """Return recent persisted resource and token usage samples."""
     return {"items": resource_history_repository.list_recent(max(1, min(limit, 500)))}
+
+
+runtime_control = RuntimeControl(provider_manager, agent_job_repository)
+
+
+@router.get("/runtime")
+def runtime_status():
+    return runtime_control.status()
+
+
+@router.put("/runtime/{provider_name}")
+def configure_runtime(provider_name: str, settings: RuntimeLimits):
+    try:
+        return runtime_control.configure(provider_name.strip().casefold(), settings, get_current_principal_id())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error

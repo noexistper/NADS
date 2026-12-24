@@ -185,7 +185,7 @@ function setOperatorAccess(allowed) {
     "audioTranscriptionForm",
     "speechGenerationForm",
     "videoGenerationForm",
-    "financialPolicyForm",
+    "financialPolicyForm", "runtimePolicyForm",
     "scopedBudgetForm",
     "modelSelectionPolicyForm",
   ]) {
@@ -307,6 +307,8 @@ async function loadProviders() {
   const providerNames = byId("providerNames");
   providerNames.replaceChildren();
   localResourceReportTargets = [];
+  runtimeProviders = data.providers || [];
+  byId("runtimeProvider").replaceChildren(...runtimeProviders.map(item => new Option(item.provider, item.provider)));
   for (const provider of data.providers || []) {
     const providerOption = document.createElement("option");
     providerOption.value = provider.provider || "";
@@ -1504,6 +1506,7 @@ async function refreshAll() {
     loadExecutionCostSummary(),
     loadFinancialPolicy(),
   ]);
+  renderRuntimePolicy();
   const failed = checks.filter((item) => item.status === "rejected");
   if (failed.length) {
     setConnectionStatus(`Connected as ${accessRole}; ${failed.length} dashboard section(s) could not refresh.`, "error");
@@ -2485,6 +2488,48 @@ byId("agentJobWorkspaceFilter").addEventListener("change", () => {
   loadAgentJobs().catch((error) => { byId("agentJobStatus").textContent = error.message; });
 });
 
+let runtimeProviders = [];
+let runtimePolicies = {};
+function renderRuntimePolicy() {
+  const name = byId("runtimeProvider").value;
+  const provider = runtimeProviders.find(item => item.provider === name);
+  const settings = runtimePolicies[name] || {};
+  const local = provider?.execution_scope === "local";
+  const idle = local && provider.adapter_contract?.model_unloading && provider.adapter_contract?.resource_reporting;
+  byId("runtimeConcurrency").disabled = local;
+  byId("runtimeConcurrency").value = local ? 1 : settings.concurrency || 1;
+  byId("runtimeRpm").value = settings.requests_per_minute || 0;
+  byId("runtimeWait").value = settings.wait_seconds || 30;
+  byId("runtimeIdle").value = settings.idle_seconds || 0;
+  byId("runtimeIdle").disabled = !idle;
+  byId("runtimeDedicated").disabled = !idle;
+  byId("runtimeDedicated").replaceChildren(...modelInventory.filter(model => model.provider === name)
+    .map(model => new Option(model.model_id, model.model_id, false, settings.dedicated_models?.includes(model.model_id))));
+}
+
+byId("runtimeProvider").addEventListener("change", renderRuntimePolicy);
+byId("runtimePolicyForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const name = byId("runtimeProvider").value;
+  const body = {
+    concurrency: Number(byId("runtimeConcurrency").value),
+    requests_per_minute: Number(byId("runtimeRpm").value),
+    wait_seconds: Number(byId("runtimeWait").value),
+    idle_seconds: Number(byId("runtimeIdle").value),
+    dedicated_models: Array.from(byId("runtimeDedicated").selectedOptions, item => item.value),
+  };
+  if (!body.idle_seconds) body.dedicated_models = [];
+  if (body.idle_seconds && !window.confirm("Allow automatic unloading of these dedicated models? " + body.dedicated_models.join(", "))) return;
+  try {
+    runtimePolicies[name] = await api("/api/v1/resources/runtime/" + encodeURIComponent(name), {
+      method: "PUT", body: JSON.stringify(body),
+    });
+    renderRuntimePolicy();
+    showResult("runtimeStatus", "Saved limits for " + name);
+  } catch (error) { showResult("runtimeStatus", error.message); }
+});
+
 async function loadResourceSnapshot() {
   const container = byId("resourceSnapshot");
   if (!canOperate) {
@@ -2492,11 +2537,22 @@ async function loadResourceSnapshot() {
     return;
   }
   const session = dashboardSession;
-  const [data, history] = await Promise.all([
-    api("/api/v1/resources"),
+  const [data, history, runtime] = await Promise.all([
+    api("/api/v1/resources"), api("/api/v1/resources/runtime"),
     api("/api/v1/resources/history?limit=12"),
   ]);
-  if (session === dashboardSession) showResult("resourceSnapshot", { ...data, history: history.items });
+  if (session !== dashboardSession) return;
+  runtimePolicies = runtime.policies || {};
+  const activity = byId("runtimeActivity");
+  activity.replaceChildren();
+  const live = data.model_calls || [];
+  for (const row of live) appendText(activity, "strong", [row.provider, row.model_id, row.state, row.queued_calls + " waiting"].join(" / "));
+  for (const row of runtime.activity || []) {
+    if (!live.some(item => item.provider === row.provider && item.model_id === row.model)) {
+      appendText(activity, "small", [row.provider, row.model, row.state, row.observed_at].join(" / "));
+    }
+  }
+  showResult("resourceSnapshot", { ...data, assessments: runtime.assessments, history: history.items });
 }
 
 let pollingAgentJobs = false;

@@ -17,7 +17,7 @@ class LocalModelResourcePolicy:
         self.sampler = sampler or self.sample
 
     @staticmethod
-    def sample() -> dict:
+    def sample(include_residents=True) -> dict:
         memory = psutil.virtual_memory()
         try:
             cpu = psutil.cpu_percent(interval=0.1)
@@ -37,6 +37,9 @@ class LocalModelResourcePolicy:
                         gpus.append({"free_mb": int(values[0]), "total_mb": int(values[1])})
         except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
+        if not include_residents:
+            return {"ram_available_mb": int(memory.available / MIB), "cpu_percent": float(cpu),
+                    "gpus": gpus, "loaded_models": []}
         base = os.getenv("NADS_OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
         loaded = []
         try:
@@ -76,9 +79,10 @@ class LocalModelResourcePolicy:
         context_mb = max(128, min(2048, int(context_tokens / 8)))
         gpus = state.get("gpus") or []
         host_model_mb = weight_mb if not gpus else min(2048, max(256, int(weight_mb * 0.2)))
-        model_id = model.model_id.removeprefix("ollama:").casefold()
+        prefix = f"{model.provider}:".casefold()
+        model_id = model.model_id.casefold().removeprefix(prefix)
         loaded = next((item for item in state.get("loaded_models", [])
-                       if str(item.get("name", "")).removeprefix("ollama:").casefold() in {
+                       if str(item.get("name") or item.get("model", "")).casefold().removeprefix(prefix) in {
                            model_id, model.name.casefold(),
                        }), None)
         if loaded is not None:

@@ -69,6 +69,7 @@ class ProviderManager:
         # Keep all local inference single-flight until a higher limit is
         # explicitly authorized and verified for the active hardware profile.
         self._local_inference_gate = asyncio.Semaphore(1)
+        self.runtime_control = None
         self._extension_bindings: dict[str, tuple[str, str]] = {}
 
     @staticmethod
@@ -115,64 +116,51 @@ class ProviderManager:
                 })
             return states
 
-    async def _begin_provider_call(self, provider, provider_name: str, model: str, cancel_event=None):
+    async def _begin_provider_call(self, provider, provider_name: str, model: str, cancel_event=None,
+                                   context_tokens=2048):
         local = getattr(provider, "execution_scope", "external") == "local"
         key = self._model_call_key(provider_name, model)
         acquired = False
         host_lease = None
-        if local:
-            with self._model_call_lock:
-                self._queued_model_calls[key] = self._queued_model_calls.get(key, 0) + 1
-            try:
+        with self._model_call_lock:
+            self._queued_model_calls[key] = self._queued_model_calls.get(key, 0) + 1
+        try:
+            if local:
                 if cancel_event is None:
                     await self._local_inference_gate.acquire()
                 else:
-                    acquire_task = asyncio.create_task(self._local_inference_gate.acquire())
-                    cancel_task = asyncio.create_task(cancel_event.wait())
-                    done, _ = await asyncio.wait(
-                        {acquire_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if cancel_task in done and cancel_event.is_set():
-                        if acquire_task.done() and not acquire_task.cancelled():
-                            if acquire_task.result():
-                                self._local_inference_gate.release()
-                        else:
-                            acquire_task.cancel()
-                            try:
-                                await acquire_task
-                            except BaseException:
-                                pass
+                    while not cancel_event.is_set():
+                        try:
+                            await asyncio.wait_for(self._local_inference_gate.acquire(), 0.1)
+                            break
+                        except asyncio.TimeoutError:
+                            continue
+                    else:
                         raise asyncio.CancelledError
-                    cancel_task.cancel()
-                    try:
-                        await cancel_task
-                    except BaseException:
-                        pass
-                    acquired = bool(acquire_task.result())
                 acquired = True
                 host_lease = await self._acquire_host_inference_lease(cancel_event)
-            except BaseException:
-                if host_lease is not None:
-                    host_lease.release()
-                if acquired:
-                    self._local_inference_gate.release()
-                raise
-            finally:
-                with self._model_call_lock:
-                    queued = self._queued_model_calls.get(key, 0)
-                    if queued <= 1:
-                        self._queued_model_calls.pop(key, None)
-                    else:
-                        self._queued_model_calls[key] = queued - 1
-        try:
+            if self.runtime_control:
+                await self.runtime_control.wait(provider, model, cancel_event, context_tokens)
+            if cancel_event and cancel_event.is_set():
+                raise asyncio.CancelledError
+            if self.get_provider(provider_name) is not provider:
+                raise RuntimeError("Provider registration changed while waiting for resources.")
+            self._verify_extension(provider)
             self._begin_model_call(provider_name, model)
-        except Exception:
+            return key, acquired, host_lease
+        except BaseException:
             if host_lease is not None:
                 host_lease.release()
             if acquired:
                 self._local_inference_gate.release()
             raise
-        return key, acquired, host_lease
+        finally:
+            with self._model_call_lock:
+                queued = self._queued_model_calls[key] - 1
+                if queued:
+                    self._queued_model_calls[key] = queued
+                else:
+                    del self._queued_model_calls[key]
 
     @staticmethod
     async def _acquire_host_inference_lease(cancel_event=None):
@@ -201,6 +189,12 @@ class ProviderManager:
     def _end_provider_call(self, admission) -> None:
         key, acquired, host_lease = admission
         self._end_model_call(key)
+        if acquired and self.runtime_control:
+            try:
+                self.runtime_control.note_finished(key)
+            except Exception:
+                logger.warning("Runtime activity could not be recorded. Disabling idle unload in this process.")
+                self.runtime_control.unload_disabled = True
         try:
             if host_lease is not None:
                 host_lease.release()
@@ -243,10 +237,13 @@ class ProviderManager:
             raise ValueError("Trusted extension kind is not executable as a provider.")
         try:
             source_path = Path(package_source_path).resolve(strict=True)
+            import inspect
+            if Path(inspect.getfile(type(provider))).resolve(strict=True) != source_path:
+                raise ValueError("Provider source path does not match the loaded implementation.")
             if not source_path.is_file() or source_path.stat().st_size > 16_777_216:
                 raise ValueError
             package_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, TypeError, ValueError, RuntimeError):
             raise ValueError("Loaded extension source could not be verified.") from None
         if manifest.get("package_sha256") != package_digest:
             raise ValueError("Loaded extension package digest does not match the trusted manifest.")
@@ -285,9 +282,7 @@ class ProviderManager:
     def get_provider(self, provider_name: str) -> BaseProvider | None:
         return self._providers.get(provider_name.lower().strip())
 
-    def _require_execution_authorization(
-        self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
-    ) -> None:
+    def _verify_extension(self, provider):
         extension_binding = self._extension_bindings.get(provider.provider_name.casefold())
         if extension_binding is not None:
             extension_id, package_digest = extension_binding
@@ -303,6 +298,11 @@ class ProviderManager:
                 raise ProviderExecutionNotAuthorized(
                     "Trusted extension approval is missing or revoked; provider execution is denied."
                 )
+
+    def _require_execution_authorization(
+        self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
+    ) -> None:
+        self._verify_extension(provider)
         try:
             selection_denial = model_selection_policy_repository.permission_reason(
                 provider_name=getattr(provider, "provider_name", "unknown"),
@@ -526,6 +526,7 @@ class ProviderManager:
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
             model_call_admission = await self._begin_provider_call(
                 provider, provider_name, model, cancel_event,
+                context_tokens=max(1, len(prompt) // 4 + max_output_tokens),
             )
             stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
             while True:
@@ -675,6 +676,7 @@ class ProviderManager:
         provider = self.get_provider(provider_name)
         if provider is None:
             raise ValueError(f"Provider not registered: {provider_name}")
+        self._verify_extension(provider)
         method_name, capability = methods[report_type]
         if not provider.adapter_contract().get(capability):
             return {"provider": provider.provider_name, "report_type": report_type,
@@ -695,24 +697,39 @@ class ProviderManager:
         return {"provider": provider.provider_name, "report_type": report_type,
                 "state": "reported", "report": report}
 
-    async def unload_model(self, provider_name: str, model: str) -> dict[str, Any]:
+    async def unload_model(self, provider_name: str, model: str, *, idle_only=False) -> dict[str, Any]:
         provider = self.get_provider(provider_name)
         if provider is None:
             raise ValueError(f"Provider not registered: {provider_name}")
+        self._verify_extension(provider)
         if not provider.adapter_contract().get("model_unloading"):
             raise ValueError("Provider does not support model unloading.")
         if not isinstance(model, str) or not model.strip() or len(model) > 512:
             raise ValueError("A bounded model identity is required for unloading.")
         key = self._model_call_key(provider_name, model)
         with self._model_call_lock:
-            if self._active_model_calls.get(key, 0):
+            if self._active_model_calls.get(key, 0) or self._queued_model_calls.get(key, 0):
                 raise ValueError("Cannot unload a model while NADS has an active execution for it.")
             if key in self._models_unloading:
                 raise ValueError("A model unload is already in progress.")
             self._models_unloading.add(key)
+        lease = None
         try:
-            result = await provider.unload_model(model.strip())
+            if provider.execution_scope == "local":
+                lease = LocalInferenceLease.try_acquire()
+                if not lease:
+                    raise ValueError("Cannot unload during another active execution.")
+            if idle_only:
+                controller = self.runtime_control
+                if (not controller or controller.unload_disabled or controller.jobs.active_payloads()
+                        or not controller.idle(key, model) or self._queued_model_calls):
+                    return {"provider": provider_name, "result": {"state": "skipped"}}
+            result = await asyncio.wait_for(provider.unload_model(model.strip()), 20)
+            if self.runtime_control and isinstance(result, dict) and result.get("state") in {"unloaded", "not_resident"}:
+                self.runtime_control.note_finished(key, result["state"])
         finally:
+            if lease:
+                lease.release()
             with self._model_call_lock:
                 self._models_unloading.discard(key)
         if not isinstance(result, dict):
@@ -1224,7 +1241,9 @@ class ProviderManager:
                     f"Provider unavailable: {provider_name}"
                 )
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, context_tokens=max(1, len(prompt) // 4 + max_output_tokens),
+            )
             try:
                 raw_result = await provider.generate(model=model, prompt=prompt, **kwargs)
             finally:

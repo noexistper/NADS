@@ -206,10 +206,13 @@ class ArtifactDispatchService:
             raise ValueError("Artifact adapter extension is not explicitly trusted and active.")
         try:
             source_path = Path(package_source_path).resolve(strict=True)
+            import inspect
+            if Path(inspect.getfile(type(adapter))).resolve(strict=True) != source_path:
+                raise ValueError
             if not source_path.is_file() or source_path.stat().st_size > 16_777_216:
                 raise ValueError
             digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, TypeError, ValueError, RuntimeError):
             raise ValueError("Artifact adapter source could not be verified.") from None
         metadata = manifest.get("metadata") or {}
         if digest != manifest.get("package_sha256"):
