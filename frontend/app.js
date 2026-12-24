@@ -105,6 +105,15 @@ async function encodeFileBase64(file, maxBytes, allowedTypes) {
   return { mimeType, data: btoa(binary) };
 }
 
+function encodeTextBase64(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 32_768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  }
+  return btoa(binary);
+}
+
 function clearMediaResult(elementId, message = "") {
   const url = mediaObjectUrls.get(elementId);
   if (url) URL.revokeObjectURL(url);
@@ -169,6 +178,7 @@ function setOperatorAccess(allowed) {
     "customProviderForm",
     "benchmarkForm",
     "workspaceForm",
+    "artifactPipelineForm",
     "workspaceTestForm",
     "proposalForm",
     "imageAnalysisForm",
@@ -186,6 +196,7 @@ function setOperatorAccess(allowed) {
   byId("discoveryButton").disabled = !allowed;
   byId("requestDependencyEnvironmentButton").disabled = !allowed;
   byId("approveDependencyEnvironmentButton").disabled = !allowed;
+  byId("workspaceArtifactRefreshButton").disabled = !allowed;
   byId("applyProposalButton").disabled = !allowed || !pendingProposal;
 }
 
@@ -375,6 +386,8 @@ async function loadModels() {
     "benchmarkModel",
     "proposalModel",
     "projectModel",
+    "artifactPipelineModelOne",
+    "artifactPipelineModelTwo",
     "workspaceRepairModel",
     "compareModelA",
     "compareModelB",
@@ -456,9 +469,66 @@ async function loadWorkspaces() {
   if (selectedWorkspace) workspaceSelect.value = selectedWorkspace;
   if (workspaceSelect.value) {
     await Promise.all([
-      loadWorkspaceCheckpoints(), loadWorkspaceSessions(), loadWorkspaceDependencyEnvironments(), loadWorkspaceGit(),
+      loadWorkspaceCheckpoints(), loadWorkspaceSessions(), loadWorkspaceDependencyEnvironments(),
+      loadWorkspaceGit(), loadWorkspaceArtifacts(),
     ]);
   }
+}
+
+async function loadWorkspaceArtifacts() {
+  const container = byId("workspaceArtifacts");
+  const workspaceId = byId("proposalWorkspace").value;
+  container.replaceChildren();
+  if (!canOperate) {
+    appendText(container, "p", "Connect as an operator to inspect or download workspace artifacts.", "muted");
+    return;
+  }
+  if (!workspaceId) {
+    appendText(container, "p", "Select a workspace to inspect its artifacts.", "muted");
+    return;
+  }
+  const data = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`);
+  for (const artifact of data.artifacts || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", artifact.format || artifact.artifact_id);
+    appendText(item, "small", `${artifact.media_type} · ${artifact.byte_length} bytes · ${artifact.created_at}`);
+    appendText(item, "small", `SHA-256 ${artifact.sha256}`);
+    const download = appendText(item, "button", "Download artifact", "button secondary");
+    download.type = "button";
+    download.addEventListener("click", async () => {
+      download.disabled = true;
+      let objectUrl = null;
+      try {
+        const response = await fetch(
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/${encodeURIComponent(artifact.artifact_id)}`,
+          {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            cache: "no-store",
+            credentials: "omit",
+          },
+        );
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.detail || `Artifact download failed (${response.status}).`);
+        }
+        objectUrl = URL.createObjectURL(await response.blob());
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = `${artifact.artifact_id.replace(/[^a-z0-9_-]/gi, "_")}.artifact`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } catch (error) {
+        byId("artifactPipelineStatus").textContent = error.message;
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        download.disabled = !canOperate;
+      }
+    });
+    container.append(item);
+  }
+  if (!(data.artifacts || []).length) appendText(container, "p", "No stored artifacts yet.", "muted");
 }
 
 async function reviewWorkspaceProposal(workspaceId, proposalId) {
@@ -1350,9 +1420,14 @@ byId("exportWorkspaceButton").addEventListener("click", async (event) => {
 byId("proposalWorkspace").addEventListener("change", () => {
   Promise.all([
     loadWorkspaceProposals(), loadWorkspaceCheckpoints(), loadWorkspaceSessions(), loadWorkspaceGit(),
-    loadWorkspaceDependencyEnvironments(),
+    loadWorkspaceDependencyEnvironments(), loadWorkspaceArtifacts(),
   ]).catch((error) => {
     showResult("workspaceTestResult", error.message);
+  });
+});
+byId("workspaceArtifactRefreshButton").addEventListener("click", () => {
+  loadWorkspaceArtifacts().catch((error) => {
+    byId("artifactPipelineStatus").textContent = error.message;
   });
 });
 byId("requestDependencyEnvironmentButton").addEventListener("click", async () => {
@@ -1936,10 +2011,30 @@ async function loadAgentJobs() {
   for (const job of data.jobs) {
     const item = document.createElement("article");
     item.className = "list-item";
-    const jobType = job.job_type === "workspace_repair" ? "workspace repair" : "collaboration";
+    const jobType = {
+      artifact_pipeline: "model pipeline",
+      collaboration: "collaboration",
+      workspace_development_task: "development task",
+      workspace_repair: "workspace repair",
+    }[job.job_type] || "agent job";
     appendText(item, "strong", `${jobType}: ${job.status} / ${job.task_excerpt}`);
     appendText(item, "small", job.created_at);
     if (job.error) appendText(item, "p", job.error);
+    if (job.job_type === "artifact_pipeline") {
+      appendText(item, "small", `Pipeline progress: ${job.completed_stages || 0}/${job.stage_count || 0} stages`);
+      for (const stage of job.pipeline_stages || []) {
+        appendText(
+          item,
+          "small",
+          `Stage ${stage.index + 1}: ${stage.provider || "provider"} / ${stage.model_id || "model"} — ${stage.state}`,
+        );
+      }
+      if (job.result) {
+        const resultButton = appendText(item, "button", "View pipeline outputs", "button secondary");
+        resultButton.type = "button";
+        resultButton.addEventListener("click", () => showResult("workspaceTestResult", job.result));
+      }
+    }
     if (job.job_type === "workspace_repair" && job.result) {
       const result = appendText(item, "button", "View repair result", "button secondary");
       result.type = "button";
@@ -1947,7 +2042,9 @@ async function loadAgentJobs() {
     }
     const jobActions = job.status === "queued" || job.status === "running"
       ? ["pause", "cancel"]
-      : job.status === "paused" || (job.status === "interrupted" && job.job_type === "collaboration")
+      : job.status === "paused" || (
+        job.status === "interrupted" && ["collaboration", "artifact_pipeline"].includes(job.job_type)
+      )
         ? ["resume"] : [];
     if (canOperate) {
       for (const action of jobActions) {
@@ -2047,7 +2144,7 @@ async function loadAgentJobs() {
       const history = job.reassignment_history || [];
       if (history.length) appendText(item, "small", `${history.length} audited reassignment change(s).`);
     }
-    if (job.run_id && job.job_type !== "workspace_repair") {
+    if (job.run_id && job.job_type === "collaboration") {
       const view = appendText(item, "button", "View collaboration", "button secondary");
       view.type = "button";
       view.addEventListener("click", async () => {
@@ -2209,6 +2306,76 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
     if (session === dashboardSession) {
       for (const button of buttons) button.disabled = !canOperate;
     }
+  }
+});
+
+byId("artifactPipelineForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const session = dashboardSession;
+  const workspaceId = byId("proposalWorkspace").value;
+  const input = byId("artifactPipelineInput").value.trim();
+  const first = byId("artifactPipelineModelOne").selectedOptions[0];
+  const second = byId("artifactPipelineModelTwo").selectedOptions[0];
+  const status = byId("artifactPipelineStatus");
+  const button = event.submitter;
+  if (!workspaceId || !input || !first?.value || !second?.value || !byId("artifactPipelineDataConsent").checked) {
+    status.textContent = "Select a workspace and two models, enter input, and approve model-to-model sharing.";
+    return;
+  }
+  const paidExecutionAuthorized = window.confirm(
+    "Authorize external provider execution and possible charges for every stage in this pipeline? Cancel leaves external execution unauthorized.",
+  );
+  button.disabled = true;
+  status.textContent = "Saving the input artifact and queueing the pipeline...";
+  try {
+    const uploaded = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`, {
+      method: "POST",
+      body: JSON.stringify({
+        content_base64: encodeTextBase64(input),
+        media_type: "text/plain",
+        format: "text/plain",
+        provenance: { source: "dashboard-model-pipeline" },
+      }),
+    });
+    const queued = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/dispatch-pipeline/jobs`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          input: { parts: [{
+            content_kind: "text",
+            format: "text/plain",
+            media_type: "text/plain",
+            artifact: uploaded.artifact,
+          }] },
+          stages: [
+            {
+              model_id: first.value,
+              instructions: byId("artifactPipelineInstructionsOne").value.trim() || null,
+              output_format: "text/plain",
+              output_content_kind: "text",
+            },
+            {
+              model_id: second.value,
+              instructions: byId("artifactPipelineInstructionsTwo").value.trim() || null,
+              output_format: "text/plain",
+              output_content_kind: "text",
+            },
+          ],
+          data_sharing_authorized: true,
+          paid_execution_authorized: paidExecutionAuthorized,
+        }),
+      },
+    );
+    if (session !== dashboardSession) return;
+    byId("artifactPipelineForm").reset();
+    status.textContent = `Pipeline ${queued.job_id} queued with two model stages.`;
+    await loadAgentJobs();
+  } catch (error) {
+    if (session === dashboardSession) status.textContent = error.message;
+  } finally {
+    if (session === dashboardSession) button.disabled = !canOperate;
   }
 });
 

@@ -79,6 +79,8 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
     assert repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, first)
     assert repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, first)
     assert not repo.checkpoint_pipeline_stage(job["job_id"], old_lease_id, {**first, "index": 1})
+    assert repo.get(job["job_id"])["pipeline_stages"][0]["state"] == "completed"
+    assert repo.get(job["job_id"])["pipeline_stages"][1]["state"] == "running"
     repo.finish(job["job_id"], "interrupted", "simulated restart")
 
     assert repo.resume(job["job_id"], paid_execution_authorized=False)

@@ -38,6 +38,9 @@ def test_dashboard_page_is_local_static_content_with_security_headers():
     assert 'id="queueCollaborationButton"' in response.text
     assert 'id="generateProjectButton"' in response.text
     assert 'id="workspaceTestForm"' in response.text
+    assert 'id="artifactPipelineForm"' in response.text
+    assert 'id="artifactPipelineDataConsent"' in response.text
+    assert 'id="workspaceArtifacts"' in response.text
     assert 'id="imageAnalysisForm"' in response.text
     assert 'id="audioTranscriptionForm"' in response.text
     assert 'id="speechGenerationForm"' in response.text
@@ -82,6 +85,10 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "/api/v1/executions/speech-generation" in script.text
     assert "/api/v1/executions/video-generation" in script.text
     assert "/api/v1/agents/jobs" in script.text
+    assert "/artifacts/dispatch-pipeline/jobs" in script.text
+    assert "Pipeline progress:" in script.text
+    assert "View pipeline outputs" in script.text
+    assert "loadWorkspaceArtifacts" in script.text
     assert "/assignments" in script.text
     assert "Save model assignments" in script.text
     assert "/test-runs" in script.text

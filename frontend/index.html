@@ -350,6 +350,26 @@
             </div>
           </form>
           <div id="workspaceList" class="item-list"></div>
+          <h3 class="subheading">Persistent multi-model pipeline</h3>
+          <p class="muted compact-note">Queue two ordered model stages in the selected workspace. The input is stored as a workspace artifact; review data sharing and external-provider authorization before queueing.</p>
+          <form id="artifactPipelineForm" class="stack-form">
+            <label for="artifactPipelineInput">Pipeline input</label>
+            <textarea id="artifactPipelineInput" rows="3" maxlength="100000" required placeholder="Describe the objective or provide context for stage one."></textarea>
+            <label for="artifactPipelineModelOne">Stage 1 model</label>
+            <select id="artifactPipelineModelOne" required></select>
+            <label for="artifactPipelineInstructionsOne">Stage 1 instructions</label>
+            <input id="artifactPipelineInstructionsOne" maxlength="2000" placeholder="Analyze and produce a concise result">
+            <label for="artifactPipelineModelTwo">Stage 2 model</label>
+            <select id="artifactPipelineModelTwo" required></select>
+            <label for="artifactPipelineInstructionsTwo">Stage 2 instructions</label>
+            <input id="artifactPipelineInstructionsTwo" maxlength="2000" placeholder="Review and improve the previous result">
+            <label class="inline-check"><input id="artifactPipelineDataConsent" type="checkbox" required> Allow the stored input and each stage output to be shared with the selected downstream model</label>
+            <button class="button secondary" type="submit">Queue persistent pipeline</button>
+          </form>
+          <p id="artifactPipelineStatus" class="status-line" role="status"></p>
+          <h3 class="subheading">Workspace artifacts</h3>
+          <button id="workspaceArtifactRefreshButton" class="button secondary" type="button">Refresh artifacts</button>
+          <div id="workspaceArtifacts" class="item-list"></div>
           <div class="divider"></div>
           <p class="eyebrow">REVIEW GATE</p>
           <h3>Generate a file change proposal</h3>

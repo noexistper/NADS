@@ -17,6 +17,44 @@ class AgentJobRepository:
         self.sessions = session_factory
 
     @staticmethod
+    def _pipeline_stages(job: AgentJob) -> list[dict]:
+        planned = job.payload.get("stages", [])
+        completed = {
+            item.get("index"): item
+            for item in job.payload.get("completed_stages", [])
+            if isinstance(item, dict)
+        }
+        summary = []
+        for index, stage in enumerate(planned if isinstance(planned, list) else []):
+            result = completed.get(index)
+            if result:
+                state = "completed"
+                output = result.get("output")
+            elif job.status == "running" and index == len(completed):
+                state = "running"
+                output = None
+            elif job.status in {"paused", "interrupted"}:
+                state = "paused"
+                output = None
+            elif job.status == "failed" and index == len(completed):
+                state = "failed"
+                output = None
+            elif job.status == "completed":
+                state = "completed"
+                output = None
+            else:
+                state = "queued" if job.status == "queued" else "pending"
+                output = None
+            summary.append({
+                "index": index,
+                "provider": stage.get("provider") if isinstance(stage, dict) else None,
+                "model_id": stage.get("model_id") if isinstance(stage, dict) else None,
+                "state": state,
+                "output": output,
+            })
+        return summary
+
+    @staticmethod
     def _summary(job: AgentJob) -> dict:
         return {
             "job_id": job.job_id,
@@ -25,6 +63,7 @@ class AgentJobRepository:
                 job.payload.get("task")
                 or job.payload.get("session_task", {}).get("title")
                 or job.payload.get("task_type")
+                or ("Model pipeline" if job.payload.get("job_type") == "artifact_pipeline" else None)
                 or "Development task"
             )[:200],
             "status": job.status,
@@ -44,6 +83,8 @@ class AgentJobRepository:
             "reassignment_history": list(job.payload.get("reassignment_history", []))[-20:],
             "completed_stages": len(job.payload.get("completed_stages", [])),
             "stage_count": len(job.payload.get("stages", [])),
+            "pipeline_stages": AgentJobRepository._pipeline_stages(job)
+            if job.payload.get("job_type") == "artifact_pipeline" else [],
         }
 
     def enqueue(self, payload: dict) -> dict:
