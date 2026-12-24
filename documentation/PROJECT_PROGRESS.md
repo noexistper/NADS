@@ -86,7 +86,7 @@ Provider-reported request admission, local Ollama streaming/resident-resource re
 ## Latest Git checkpoint
 
 - Latest verified implementation checkpoint: `a9995b4 Propagate paid authorization through collaboration stages`; full regression is 375 passed, 10 expected skips. Previous checkpoint `4cae5f6 Attribute collaboration calls to project budgets` remains preserved.
-- Latest documentation checkpoint: pending commit for collaboration authorization propagation; previous checkpoint `c2a8712 Document collaboration project budget scopes`.
+- Latest documentation checkpoint: `60d713d Document collaboration approval propagation`; previous checkpoint `c2a8712 Document collaboration project budget scopes`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
