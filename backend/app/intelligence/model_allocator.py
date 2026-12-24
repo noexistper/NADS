@@ -3,6 +3,7 @@ from typing import Any
 
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
+from app.providers import provider_manager
 
 
 class ModelAllocator:
@@ -20,6 +21,7 @@ class ModelAllocator:
         preferred_model_id: str | None = None,
         include_candidates: bool = False,
         resource_policy=None,
+        require_execution_adapter: bool = False,
     ) -> dict[str, Any]:
 
         models = model_registry.list_all()
@@ -51,10 +53,19 @@ class ModelAllocator:
                 })
                 continue
 
+            adapter_registered = provider_manager.get_provider(model.provider) is not None
+            if require_execution_adapter and not adapter_registered:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Model is discovered, but its provider has no execution adapter registered.",
+                    "provider": model.provider,
+                })
+                continue
+
             # Optional provider filter.
             if (
                 provider_type
-                and model.provider_type.value != provider_type
+                and model.provider_type != provider_type
             ):
                 rejected.append({
                     "model_id": model.model_id,
@@ -74,7 +85,8 @@ class ModelAllocator:
                     missing.append(capability)
                     continue
 
-                if confirmed[capability] is not True:
+                evidence = model.capability_evidence.get(capability)
+                if confirmed[capability] is not True or evidence == "inferred":
                     # Inferred tags describe a possibility, not a
                     # provider-declared or runtime-verified capability.
                     missing.append(capability)
@@ -118,7 +130,8 @@ class ModelAllocator:
                 "model_id": model.model_id,
                 "model_name": model.name,
                 "provider": model.provider,
-                "provider_type": model.provider_type.value,
+                "provider_type": model.provider_type,
+                "adapter_registered": adapter_registered,
                 "context_length": context_length,
                 "evaluation": evaluation,
                 "resource": resource,

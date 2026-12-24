@@ -55,6 +55,7 @@ class AgentSelector:
         provider_type: str | None = None,
         min_context_length: int | None = None,
         roles: list[str] | None = None,
+        required_capabilities: list[str] | None = None,
     ) -> dict[str, Any]:
         selected_roles = roles if roles is not None else list(AGENT_ROLES[:count])
         if not 2 <= count <= len(AGENT_ROLES) or len(selected_roles) != count:
@@ -78,8 +79,16 @@ class AgentSelector:
                 "agents": [],
             }
 
+        all_required = list(analysis["required_capabilities"])
+        for capability in required_capabilities or []:
+            normalized = capability.strip().lower()
+            if not normalized or len(normalized) > 80:
+                raise ValueError("Capability names must contain 1 to 80 characters.")
+            if normalized not in all_required:
+                all_required.append(normalized)
+
         allocation = self.allocator.allocate(
-            required_capabilities=analysis["required_capabilities"],
+            required_capabilities=all_required,
             provider_type=provider_type,
             min_context_length=min_context_length,
             include_candidates=True,

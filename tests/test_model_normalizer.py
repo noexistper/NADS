@@ -86,6 +86,53 @@ def test_provider_metadata_is_preserved():
     assert model.provider_metadata["custom_field"] == "preserved"
 
 
+def test_unknown_model_identity_provider_type_and_capability_are_preserved():
+    model = model_normalizer.normalize(
+        {
+            "id": "privately-trained-model-r17",
+            "name": "Navigation Foundation R17",
+            "capabilities": {
+                "robotics_navigation": True,
+                "environment_prediction": True,
+            },
+            "tasks": ["trajectory_forecasting"],
+            "input_formats": ["text", "spatial_tensor/v2"],
+            "output_formats": ["text", "trajectory/v1"],
+        },
+        provider="lab-gateway",
+        provider_type="remote-lab-runtime",
+    )
+
+    assert model.model_id == "lab-gateway:privately-trained-model-r17"
+    assert model.provider_type == "remote-lab-runtime"
+    assert model.capabilities.model_dump()["robotics_navigation"] is True
+    assert model.capability_evidence["robotics_navigation"] == "declared"
+    assert model.capabilities.model_dump()["environment_prediction"] is True
+    assert model.capabilities.model_dump()["trajectory_forecasting"] is True
+    assert model.metadata.input_formats == ["text", "spatial_tensor/v2"]
+    assert model.metadata.output_formats == ["text", "trajectory/v1"]
+
+
+def test_normalizer_accepts_plugin_registered_capability_alias_and_task():
+    from app.intelligence.model_normalizer import UniversalModelNormalizer
+
+    normalizer = UniversalModelNormalizer()
+    normalizer.register_capability("geospatial_reasoning", "map-planning")
+    normalizer.register_task_mapping("terrain-route-forecast", "geospatial_reasoning")
+    model = normalizer.normalize(
+        {
+            "id": "unreleased-map-model",
+            "capabilities": {"map-planning": True},
+            "tasks": ["terrain-route-forecast"],
+        },
+        provider="future-gateway",
+        provider_type="private-inference-network",
+    )
+
+    assert model.capabilities.model_dump()["geospatial_reasoning"] is True
+    assert model.capability_evidence["geospatial_reasoning"] == "declared"
+
+
 def test_local_status_is_preserved():
     model = model_normalizer.normalize(
         {

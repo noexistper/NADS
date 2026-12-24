@@ -101,6 +101,33 @@ def test_task_execution_forwards_user_selected_model_to_allocator(monkeypatch):
     assert allocation_calls[0]["preferred_model_id"] == "local:chosen"
 
 
+def test_task_execution_forwards_open_vocabulary_capability_requirements(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "task-test-key")
+    allocation_calls = []
+    monkeypatch.setattr(
+        intelligence_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or {
+            "status": "no_suitable_model",
+            "selected_model": None,
+            "candidate_count": 0,
+        },
+    )
+
+    response = create_client().post(
+        "/api/v1/intelligence/execute",
+        headers={"Authorization": "Bearer task-test-key"},
+        json={
+            "task": "Coordinate the research robot.",
+            "required_capabilities": ["robotics_navigation"],
+        },
+    )
+
+    assert response.status_code == 422
+    assert "robotics_navigation" in allocation_calls[0]["required_capabilities"]
+    assert allocation_calls[0]["require_execution_adapter"] is True
+
+
 def test_task_execution_rejects_unsupported_modalities_without_provider_call(
     monkeypatch,
 ):

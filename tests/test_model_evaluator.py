@@ -53,3 +53,26 @@ def test_evaluator_reports_verified_capability_metadata_and_pricing():
     assert result["readiness"]["runtime_available"] is True
     assert result["cost_assessment"]["pricing_available"] is True
     assert result["cost_assessment"]["input_cost"] == 0.25
+
+
+def test_evaluator_accepts_registered_open_vocabulary_capability():
+    evaluator = ModelEvaluator()
+    evaluator.register_capability("robotics_navigation", {"rover-control"})
+    evaluator.register_task_requirements(
+        "mobile_robot_route_planning", ["robotics_navigation"]
+    )
+    model = ModelRecord(
+        model_id="lab:private-route-model-r17",
+        name="Private Route Model R17",
+        provider="lab",
+        provider_type="research-runtime",
+        status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(robotics_navigation=True),
+        capability_evidence={"robotics_navigation": "verified"},
+        tags=["rover-control"],
+    )
+
+    result = evaluator.evaluate(model)
+
+    assert result["capability_evidence"]["robotics_navigation"]["status"] == "verified"
+    assert result["task_suitability"]["mobile_robot_route_planning"]["level"] == "verified"

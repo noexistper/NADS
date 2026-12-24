@@ -49,6 +49,7 @@ class CollaborationRequest(BaseModel):
         max_length=4,
     )
     agent_provider_type: str | None = Field(default=None, max_length=50)
+    required_capabilities: list[str] = Field(default_factory=list, max_length=40)
     min_context_length: int | None = Field(default=None, ge=1)
     synthesizer_provider: str | None = Field(default=None, max_length=100)
     synthesizer_model: str | None = Field(default=None, max_length=512)
@@ -105,6 +106,7 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
             provider_type=request.agent_provider_type,
             min_context_length=request.min_context_length,
             roles=request.agent_roles,
+            required_capabilities=request.required_capabilities,
         )
         if selection["status"] != "selected":
             raise HTTPException(

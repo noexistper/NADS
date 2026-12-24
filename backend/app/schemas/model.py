@@ -22,6 +22,10 @@ class ModelStatus(str, Enum):
 
 
 class ModelCapabilities(BaseModel):
+    model_config = {"extra": "allow"}
+
+    __pydantic_extra__: dict[str, bool] = Field(init=False)
+
     reasoning: bool = False
     coding: bool = False
     vision: bool = False
@@ -47,7 +51,9 @@ class ModelRecord(BaseModel):
     model_id: str
     name: str
     provider: str
-    provider_type: ProviderType
+    # Provider types are an open label. ProviderType retains convenient
+    # built-in constants, while custom runtimes can use their own values.
+    provider_type: str = Field(min_length=1, max_length=100)
 
     status: ModelStatus = ModelStatus.DISCOVERED
 
@@ -85,6 +91,9 @@ class CustomModelRegistration(BaseModel):
     model_id: str = Field(min_length=1, max_length=450)
     name: str = Field(min_length=1, max_length=512)
     api_endpoint: str = Field(min_length=1, max_length=2048)
+    capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
+    input_formats: list[str] = Field(default_factory=list, max_length=40)
+    output_formats: list[str] = Field(default_factory=list, max_length=40)
 
     @field_validator("model_id")
     @classmethod
@@ -97,3 +106,11 @@ class CustomModelRegistration(BaseModel):
     @classmethod
     def validate_api_endpoint(cls, endpoint: str) -> str:
         return validate_custom_api_endpoint(endpoint)
+
+    @field_validator("input_formats", "output_formats")
+    @classmethod
+    def validate_formats(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value or len(value) > 100 for value in normalized):
+            raise ValueError("Input/output format labels must contain 1 to 100 characters.")
+        return list(dict.fromkeys(normalized))

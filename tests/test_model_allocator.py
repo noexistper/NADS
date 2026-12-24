@@ -110,3 +110,48 @@ def test_allocator_reports_missing_explicit_model(monkeypatch):
         "model_id": "test:missing",
         "reason": "The requested model is not present in the active inventory.",
     }]
+
+
+def test_allocator_selects_novel_capability_for_unknown_provider_type(monkeypatch):
+    registry = ModelRegistry()
+    registry.register(
+        ModelRecord(
+            model_id="lab-gateway:private-model-r17",
+            name="Private Foundation R17",
+            provider="lab-gateway",
+            provider_type="remote-lab-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(
+                robotics_navigation=True,
+                environment_prediction=True,
+            ),
+            capability_evidence={
+                "robotics_navigation": "verified",
+                "environment_prediction": "declared",
+            },
+        )
+    )
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    monkeypatch.setattr(
+        allocator_module.provider_manager,
+        "get_provider",
+        lambda _provider: None,
+    )
+
+    discovered = allocator_module.ModelAllocator().allocate(
+        required_capabilities=["robotics_navigation"],
+        provider_type="remote-lab-runtime",
+        include_candidates=True,
+    )
+    execution = allocator_module.ModelAllocator().allocate(
+        required_capabilities=["robotics_navigation"],
+        require_execution_adapter=True,
+    )
+
+    assert discovered["status"] == "allocated"
+    assert discovered["selected_model"]["model_id"] == (
+        "lab-gateway:private-model-r17"
+    )
+    assert discovered["selected_model"]["adapter_registered"] is False
+    assert execution["status"] == "no_suitable_model"
+    assert "no execution adapter" in execution["rejected_models"][0]["reason"]

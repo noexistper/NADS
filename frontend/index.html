@@ -82,6 +82,12 @@
             <input id="customModelName" maxlength="512" required placeholder="Company model">
             <label for="customModelEndpoint">OpenAI-compatible API endpoint</label>
             <input id="customModelEndpoint" type="url" maxlength="2048" required placeholder="https://api.example.com/v1">
+            <label for="customModelCapabilities">Declared capabilities (comma separated)</label>
+            <input id="customModelCapabilities" maxlength="2000" placeholder="robotics_navigation, trajectory_forecasting">
+            <label for="customModelInputs">Input formats (comma separated)</label>
+            <input id="customModelInputs" maxlength="2000" placeholder="text, spatial_tensor/v2">
+            <label for="customModelOutputs">Output formats (comma separated)</label>
+            <input id="customModelOutputs" maxlength="2000" placeholder="text, trajectory/v1">
             <p class="muted compact-note">Remote endpoints must use HTTPS; HTTP is limited to localhost. The custom endpoint key stays in the backend process environment.</p>
             <button class="button secondary" type="submit">Register custom model</button>
           </form>
@@ -225,6 +231,8 @@
           <form id="taskForm" class="stack-form">
             <label for="taskInput">Task</label>
             <textarea id="taskInput" rows="5" maxlength="10000" required placeholder="Describe what you want NADS to do"></textarea>
+            <label for="taskCapabilities">Additional required capabilities (comma separated)</label>
+            <input id="taskCapabilities" maxlength="2000" placeholder="robotics_navigation, trajectory_forecasting">
             <label for="taskProviderType">Provider type filter</label>
             <select id="taskProviderType">
               <option value="">Any provider type</option>
@@ -257,6 +265,8 @@
             </select>
             <label for="agentRoles">Specialist roles (optional, comma separated)</label>
             <input id="agentRoles" type="text" maxlength="403" placeholder="e.g. architecture reviewer, security analyst">
+            <label for="collaborationCapabilities">Required capabilities for every participant (comma separated)</label>
+            <input id="collaborationCapabilities" type="text" maxlength="2000" placeholder="robotics_navigation, trajectory_forecasting">
             <label class="checkbox-control" for="decomposeTask">
               <input id="decomposeTask" type="checkbox">
               Ask a model to create separate subtasks for each specialist

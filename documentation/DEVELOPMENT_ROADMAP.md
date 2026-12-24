@@ -16,6 +16,7 @@ NADS is a general-purpose Intelligent AI Model Management and Orchestration Plat
 | Unified dashboard | Partial: provider/model inventory, execution, collaborations, development sessions, histories, and some controls. | Build a multi-project live model/task relationship view with role, task, state, progress, logs, usage, dependencies, outputs, and pause/resume/cancel/replace/reassign controls. |
 | Financial and security controls | Partial: stored rates, token records, budgets, API scopes, operator gates, endpoint validation, isolated runtimes, and approval-gated dependency acquisition. | Establish provider-specific spend authorization and auditable actual/estimated/unknown cost records; no paid calls absent explicit authorization. |
 | Platform acceptance | Partial: deterministic provider/orchestration tests and local inference/runtime checks exist; recent coding demonstrations have unresolved requirement validation. | Prioritize deterministic multi-provider platform acceptance and local Ollama integration separately. Preserve failed sessions for later authorized-model evaluation; do not retry exhausted Qwen tasks as a platform gate. |
+| Universal schema and extensibility | Partial: the persistent registry and `ProviderManager.register` are dynamic, and input/output format labels are preserved. Capability fields and provider type labels were previously closed vocabularies. | Keep capability definitions open, support plugin/entry-point discovery with an explicit trust boundary, add generic typed execution envelopes and runtime/external-agent adapter contracts. |
 
 ## Architecture direction
 
@@ -115,7 +116,7 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 
 ## Current task
 
-- Implement the clarified platform roadmap incrementally, next separating model lifecycle readiness dimensions and adding explainable recommendation/policy evidence.
+- Continue universal registry and execution-readiness work: capability/provider vocabularies are now open; next separate model lifecycle/readiness dimensions and add generic typed execution/adapter contracts.
 - Preserve one local inference at a time and no paid provider calls unless explicitly authorized.
 
 ## Latest progress checkpoint (2026-12-24)
@@ -127,6 +128,16 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Targeted allocator/task execution regression: 10 passed.
 - Full regression: 299 passed, 10 expected skips (296-test prior checkpoint preserved; three new assertions/tests cover manual selection behavior). No live inference or paid provider calls were made for this milestone.
 - Outstanding platform gaps remain as listed above; no claim is made that the broader vision is complete.
+
+## Universal registry checkpoint (2026-12-24)
+
+- `ModelRecord.provider_type` now accepts custom runtime/provider labels while retaining built-in `ProviderType` constants for compatibility.
+- `ModelCapabilities` accepts arbitrary bounded boolean capability keys. Provider normalization preserves unknown declared capabilities and provider task labels; normalizer/evaluator extension methods allow adapters to register aliases and task mappings.
+- Model evaluation reports open-vocabulary capability evidence. Allocation can filter on custom capabilities and marks whether a matching provider adapter is registered. User-facing task execution requires a registered adapter; actual provider availability is checked by `ProviderManager` during execution.
+- Custom endpoint registration accepts open-vocabulary capability declarations and extensible input/output format labels. Dashboard task, collaboration, and custom registration forms expose those values from the registry, without model identity cards.
+- Task and collaboration APIs accept additional required capability names. Deterministic tests use privately named synthetic models, custom provider types, robotics/navigation capabilities, and heterogeneous adapter identities.
+- Generic input/output format labels are metadata. Typed execution envelopes for arbitrary files, modalities, tools, remote agents, and non-text orchestration remain unfinished and are not represented as implemented.
+- Targeted universal-registry suite: 64 passed. Full regression: 308 passed, 10 expected skips. Dashboard JavaScript syntax check passed.
 
 ## Resume checkpoint
 

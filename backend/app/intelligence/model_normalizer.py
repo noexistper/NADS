@@ -1,4 +1,5 @@
 
+import re
 from typing import Any
 
 from app.schemas.model import (
@@ -35,6 +36,28 @@ class UniversalModelNormalizer:
         "feature-extraction": "embeddings",
     }
 
+    def register_capability(self, capability: str, *aliases: str) -> None:
+        """Extend provider metadata normalization without editing core maps."""
+        name = capability.strip().lower().replace("-", "_")
+        if not re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", name):
+            raise ValueError("Capability names must contain 1 to 80 safe characters.")
+        normalized = [name]
+        normalized.extend(
+            alias.strip().lower().replace("-", "_")
+            for alias in aliases
+            if alias.strip()
+        )
+        self.CAPABILITY_ALIASES[name] = list(dict.fromkeys(normalized))
+
+    def register_task_mapping(self, task: str, capability: str) -> None:
+        task_name = task.strip().lower()
+        capability_name = capability.strip().lower().replace("-", "_")
+        if not task_name or len(task_name) > 120:
+            raise ValueError("Task names must contain 1 to 120 characters.")
+        if not re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", capability_name):
+            raise ValueError("Capability names must contain 1 to 80 safe characters.")
+        self.TASK_MAPPING[task_name] = capability_name
+
     def _extract_capabilities(
         self,
         metadata: dict[str, Any],
@@ -44,18 +67,39 @@ class UniversalModelNormalizer:
         evidence = {}
 
         declared = metadata.get("capabilities", {})
+        known_aliases = {
+            alias.replace("-", "_")
+            for aliases in self.CAPABILITY_ALIASES.values()
+            for alias in aliases
+        }
+
+        def add_dynamic(name: Any, value: Any = True) -> None:
+            key = str(name).strip().lower().replace("-", "_")
+            if key in known_aliases or not re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", key):
+                return
+            if isinstance(value, bool):
+                setattr(capabilities, key, value)
+                if value:
+                    evidence[key] = "declared"
 
         # Structured capability metadata.
         if isinstance(declared, dict):
+            normalized_declared = {
+                str(key).strip().lower().replace("-", "_"): value
+                for key, value in declared.items()
+            }
 
             for capability, aliases in self.CAPABILITY_ALIASES.items():
 
                 for alias in aliases:
 
-                    if declared.get(alias) is True:
+                    if normalized_declared.get(alias) is True:
                         setattr(capabilities, capability, True)
                         evidence[capability] = "declared"
                         break
+
+            for capability, value in declared.items():
+                add_dynamic(capability, value)
 
         # List-based provider capabilities, such as Ollama.
         elif isinstance(declared, list):
@@ -75,6 +119,8 @@ class UniversalModelNormalizer:
                         setattr(capabilities, capability, True)
                         evidence[capability] = "declared"
 
+                add_dynamic(value)
+
         # Provider task metadata, such as Hugging Face tasks.
         tasks = metadata.get("tasks", [])
 
@@ -86,12 +132,11 @@ class UniversalModelNormalizer:
                     str(task).lower()
                 )
 
-                if capability and not getattr(
-                    capabilities,
-                    capability
-                ):
+                if capability and not capabilities.model_dump().get(capability, False):
                     setattr(capabilities, capability, True)
                     evidence[capability] = "declared"
+                elif capability is None:
+                    add_dynamic(task)
 
         return capabilities, evidence
 
@@ -99,7 +144,7 @@ class UniversalModelNormalizer:
         self,
         item: dict[str, Any],
         provider: str,
-        provider_type: ProviderType,
+        provider_type: ProviderType | str,
     ) -> ModelRecord:
 
         if not isinstance(item, dict):
@@ -187,7 +232,11 @@ class UniversalModelNormalizer:
             model_id=model_id,
             name=str(name),
             provider=provider,
-            provider_type=provider_type,
+            provider_type=(
+                provider_type.value
+                if isinstance(provider_type, ProviderType)
+                else str(provider_type)
+            ),
             status=status,
             capabilities=capabilities,
             metadata=metadata,

@@ -170,6 +170,37 @@ def test_custom_model_registration_is_key_gated_and_persisted(monkeypatch):
     assert registry.get("custom:server-model") is not None
 
 
+def test_custom_model_registration_preserves_open_capability_and_io_labels(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    repository = FakeModelRepository()
+    registry = ModelRegistry()
+    monkeypatch.setattr(models_api, "model_repository", repository)
+    monkeypatch.setattr(models_api, "model_registry", registry)
+
+    response = create_models_client().post(
+        "/api/v1/models/custom",
+        headers={"Authorization": "Bearer test-nads-key"},
+        json={
+            "model_id": "private-forecast-r17",
+            "name": "Private Forecast R17",
+            "api_endpoint": "http://localhost:9000/v1",
+            "capabilities": {
+                "trajectory_forecasting": True,
+                "robotics_navigation": True,
+            },
+            "input_formats": ["text", "spatial_tensor/v2"],
+            "output_formats": ["trajectory/v1", "structured-data"],
+        },
+    )
+
+    assert response.status_code == 200
+    model = registry.get("custom:private-forecast-r17")
+    assert model.capabilities.model_dump()["trajectory_forecasting"] is True
+    assert model.capability_evidence["robotics_navigation"] == "declared"
+    assert model.metadata.input_formats == ["text", "spatial_tensor/v2"]
+    assert model.metadata.output_formats == ["trajectory/v1", "structured-data"]
+
+
 def test_custom_model_registration_rejects_remote_http_and_query_tokens(
     monkeypatch,
 ):

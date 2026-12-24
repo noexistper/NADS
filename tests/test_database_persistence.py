@@ -178,6 +178,31 @@ def test_model_comparison_data_is_preserved(test_database):
     assert models[0]["cost_per_million_output_tokens"] == 0.75
 
 
+def test_open_vocabulary_capabilities_survive_registry_persistence(test_database):
+    repository = ModelRepository()
+    model = create_test_model().model_copy(
+        update={
+            "model_id": "private-runtime:forecast-r17",
+            "provider_type": "private-inference-network",
+            "capabilities": ModelCapabilities(
+                trajectory_forecasting=True,
+                robotics_navigation=True,
+            ),
+            "capability_evidence": {
+                "trajectory_forecasting": "verified",
+                "robotics_navigation": "declared",
+            },
+        }
+    )
+    repository.save_many([model])
+
+    loaded = repository.load_active_models()[0]
+
+    assert loaded.provider_type == "private-inference-network"
+    assert loaded.capabilities.model_dump()["trajectory_forecasting"] is True
+    assert loaded.capability_evidence["robotics_navigation"] == "declared"
+
+
 def test_malformed_persisted_model_does_not_break_reads_or_registry_hydration(
     test_database,
 ):

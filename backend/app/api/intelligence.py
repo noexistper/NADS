@@ -25,6 +25,7 @@ class TaskRequest(BaseModel):
 
     provider_type: str | None = None
     model_id: str | None = Field(default=None, min_length=1, max_length=450)
+    required_capabilities: list[str] = Field(default_factory=list, max_length=40)
 
     min_context_length: int | None = Field(
         default=None,
@@ -39,6 +40,17 @@ class TaskExecutionRequest(TaskRequest):
     record_history: bool = True
 
 
+def _required_capabilities(analysis: dict[str, Any], requested: list[str]) -> list[str]:
+    result = list(analysis["required_capabilities"])
+    for capability in requested:
+        normalized = capability.strip().lower()
+        if not normalized or len(normalized) > 80:
+            raise ValueError("Capability names must contain 1 to 80 characters.")
+        if normalized not in result:
+            result.append(normalized)
+    return result
+
+
 @router.post("/understand")
 async def understand_task(request: TaskRequest):
 
@@ -47,9 +59,9 @@ async def understand_task(request: TaskRequest):
         analysis = task_analyzer.analyze(request.task)
 
         # Stage 2: Extract required capabilities.
-        required_capabilities = analysis[
-            "required_capabilities"
-        ]
+        required_capabilities = _required_capabilities(
+            analysis, request.required_capabilities
+        )
 
         # Stage 3: Find a suitable model.
         allocation = model_allocator.allocate(
@@ -57,6 +69,7 @@ async def understand_task(request: TaskRequest):
             provider_type=request.provider_type,
             min_context_length=request.min_context_length,
             preferred_model_id=request.model_id,
+            require_execution_adapter=True,
         )
 
         # Stage 4: Return the combined intelligence result.
@@ -108,11 +121,19 @@ async def execute_understood_task(request: TaskExecutionRequest):
             },
         )
 
+    try:
+        required_capabilities = _required_capabilities(
+            analysis, request.required_capabilities
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
     allocation = model_allocator.allocate(
-        required_capabilities=analysis["required_capabilities"],
+        required_capabilities=required_capabilities,
         provider_type=request.provider_type,
         min_context_length=request.min_context_length,
         preferred_model_id=request.model_id,
+        require_execution_adapter=True,
     )
     selected_model = allocation.get("selected_model")
     if allocation.get("status") != "allocated" or not selected_model:

@@ -1339,6 +1339,14 @@ byId("customProviderForm").addEventListener("submit", async (event) => {
         model_id: byId("customModelId").value.trim(),
         name: byId("customModelName").value.trim(),
         api_endpoint: byId("customModelEndpoint").value.trim(),
+        capabilities: Object.fromEntries(
+          byId("customModelCapabilities").value.split(",")
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean)
+            .map((capability) => [capability, true]),
+        ),
+        input_formats: byId("customModelInputs").value.split(",").map((value) => value.trim()).filter(Boolean),
+        output_formats: byId("customModelOutputs").value.split(",").map((value) => value.trim()).filter(Boolean),
       }),
     });
     if (!canOperate) return;
@@ -1369,6 +1377,9 @@ byId("taskForm").addEventListener("submit", async (event) => {
   if (providerType) payload.provider_type = providerType;
   const modelId = byId("taskModel").value;
   if (modelId) payload.model_id = modelId;
+  const requiredCapabilities = byId("taskCapabilities").value
+    .split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+  if (requiredCapabilities.length) payload.required_capabilities = requiredCapabilities;
   try {
     showResult("taskResult", await api("/api/v1/intelligence/execute", {
       method: "POST",
@@ -1676,12 +1687,15 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       .split(",")
       .map((role) => role.trim())
       .filter(Boolean);
+    const requiredCapabilities = byId("collaborationCapabilities").value
+      .split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
     const result = await api(queued ? "/api/v1/agents/jobs" : "/api/v1/agents/collaborate", {
       method: "POST",
       body: JSON.stringify({
         task: byId("collaborationTask").value,
         agent_count: Number(byId("agentCount").value),
         ...(roles.length ? { agent_roles: roles } : {}),
+        ...(requiredCapabilities.length ? { required_capabilities: requiredCapabilities } : {}),
         record_history: true,
         decompose_task: byId("decomposeTask").checked,
       }),

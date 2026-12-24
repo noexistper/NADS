@@ -70,6 +70,24 @@ def test_ollama_response_is_normalized_and_history_is_recorded(monkeypatch):
     assert recorded == [(result, "Say hello")]
 
 
+def test_provider_manager_registers_and_executes_unlisted_adapter_identity():
+    manager = ProviderManager()
+    manager.register(
+        MockProvider(
+            "private-lab-protocol",
+            {"model": "foundation-r17", "response": "synthetic result"},
+        )
+    )
+
+    result = run_generation(manager, "private-lab-protocol", "foundation-r17")
+
+    assert manager.get_provider("private-lab-protocol") is not None
+    assert result.success is True
+    assert result.provider == "private-lab-protocol"
+    assert result.model_id == "foundation-r17"
+    assert result.response == "synthetic result"
+
+
 def test_openai_response_is_normalized_without_losing_provider_metadata(
     monkeypatch,
 ):

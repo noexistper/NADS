@@ -90,6 +90,21 @@ class ModelEvaluator:
         "video_generation": ["video_generation"],
     }
 
+    def register_capability(self, capability: str, tags: set[str] | None = None) -> None:
+        name = capability.strip().lower().replace("-", "_")
+        if not name or len(name) > 80:
+            raise ValueError("Capability names must contain 1 to 80 characters.")
+        self.CAPABILITY_TAGS[name] = {
+            str(tag).strip().lower() for tag in (tags or set()) if str(tag).strip()
+        }
+
+    def register_task_requirements(self, task: str, capabilities: list[str]) -> None:
+        name = task.strip().lower()
+        normalized = [item.strip().lower() for item in capabilities]
+        if not name or len(name) > 120 or any(not item or len(item) > 80 for item in normalized):
+            raise ValueError("Task and capability names must be non-empty and bounded.")
+        self.TASK_REQUIREMENTS[name] = list(dict.fromkeys(normalized))
+
     METADATA_FIELDS = {
         "context_length": "Context length",
         "parameter_size": "Parameter size",
@@ -172,6 +187,31 @@ class ModelEvaluator:
                 "status": status,
                 "source": source,
                 "matched_tags": matching_tags,
+            }
+
+        # Open vocabulary capabilities use only their explicit registry
+        # evidence. Names are not used to infer model behavior.
+        for capability, registered_value in registered.items():
+            if capability in self.CAPABILITY_TAGS:
+                continue
+            source_status = str(declared_evidence.get(capability, "")).strip().lower()
+            if registered_value is True and source_status == "verified":
+                status, source = "verified", "provider_or_runtime_verification"
+            elif registered_value is True and source_status in {"", "declared"}:
+                status, source = "declared", "registered_provider_metadata"
+            elif registered_value is True and source_status == "inferred":
+                status, source = "inferred", "registered_inference"
+                inferred[capability] = True
+            else:
+                status, source = "unknown", None
+                unknown.append(capability)
+
+            evaluated[capability] = status in {"verified", "declared", "inferred"}
+            counts[status] += 1
+            evidence[capability] = {
+                "status": status,
+                "source": source,
+                "matched_tags": [],
             }
 
         return {

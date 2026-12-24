@@ -388,6 +388,73 @@ def test_agent_selector_uses_distinct_models_and_records_allocation_evidence(
     ]
 
 
+def test_agent_selector_forms_team_from_unknown_models_and_custom_capability(
+    monkeypatch,
+):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="private-a:foundation-r17",
+            name="Private Navigation R17",
+            provider="private-a",
+            provider_type="remote-research-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(robotics_navigation=True),
+            capability_evidence={"robotics_navigation": "verified"},
+        ),
+        ModelRecord(
+            model_id="private-b:spatial-predictor-4",
+            name="Spatial Predictor 4",
+            provider="private-b",
+            provider_type="edge-inference-network",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(robotics_navigation=True),
+            capability_evidence={"robotics_navigation": "declared"},
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class FakeAnalyzer:
+        def analyze(self, _task):
+            return {
+                "required_capabilities": [],
+                "task_categories": [],
+                "expected_outputs": [],
+            }
+
+    class FakeProviders:
+        def get_provider(self, provider):
+            return object() if provider in {"private-a", "private-b"} else None
+
+    class FakeBenchmarks:
+        def compare(self, _model_ids, category=None):
+            return []
+
+    selector = selector_module.AgentSelector(
+        allocator=allocator_module.ModelAllocator(),
+        analyzer=FakeAnalyzer(),
+        providers=FakeProviders(),
+        benchmarks=FakeBenchmarks(),
+    )
+
+    result = selector.select(
+        "Coordinate the rover through the mapped terrain.",
+        count=2,
+        roles=["route planner", "trajectory reviewer"],
+        required_capabilities=["robotics_navigation"],
+    )
+
+    assert result["status"] == "selected"
+    assert {agent["model"] for agent in result["agents"]} == {
+        "private-a:foundation-r17",
+        "private-b:spatial-predictor-4",
+    }
+    assert {agent["provider"] for agent in result["agents"]} == {
+        "private-a",
+        "private-b",
+    }
+
+
 def test_agent_selector_uses_category_matched_execution_history(monkeypatch):
     registry = ModelRegistry()
     registry.register_many([

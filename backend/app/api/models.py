@@ -7,6 +7,7 @@ from app.intelligence.model_registry import model_registry
 from app.schemas.model import (
     CustomModelRegistration,
     ModelRecord,
+    ModelMetadata,
     ModelStatus,
     ProviderType,
 )
@@ -105,6 +106,16 @@ async def register_custom_model(request: CustomModelRegistration):
         provider="custom",
         provider_type=ProviderType.CUSTOM,
         status=ModelStatus.DISCOVERED,
+        capabilities=request.capabilities,
+        capability_evidence={
+            name: "declared"
+            for name, enabled in request.capabilities.model_dump().items()
+            if enabled is True
+        },
+        metadata=ModelMetadata(
+            input_formats=request.input_formats,
+            output_formats=request.output_formats,
+        ),
         api_endpoint=request.api_endpoint,
         tags=["custom", "chat-completions"],
     )
