@@ -5,7 +5,7 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest verified source checkpoint before this milestone: `8608a29` (safe artifact dispatch checkpoint); cost-summary/dashboard changes are pending checkpointing. Financial accounting is `a33db1b`; lifecycle history is `febf5b9`; authorization and storage are `7dfc00d`. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest verified source checkpoint: `2eb566f` (execution cost summaries in dashboard). Artifact dispatch is `22b7766`; pricing accounting is `a33db1b`. Financial accounting is `a33db1b`; lifecycle history is `febf5b9`; authorization and storage are `7dfc00d`. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
 - Latest full regression: **334 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries now separate reported, estimated, local API-fee and unknown records in the API and dashboard; targeted financial/API/provider tests passed 24. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.

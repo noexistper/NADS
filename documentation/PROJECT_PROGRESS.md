@@ -74,7 +74,7 @@ Artifact dispatch. The declared text/plain path is connected and tested; other f
 
 ## Latest Git checkpoint
 
-- Current committed checkpoint before this milestone: `8608a29 Record safe artifact dispatch checkpoint`; cost summary changes are pending checkpointing.
+- Current verified checkpoint: `2eb566f Expose execution cost summaries in dashboard`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
