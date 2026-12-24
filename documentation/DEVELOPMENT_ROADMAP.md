@@ -1,5 +1,19 @@
 # NADS Development Roadmap and Progress
 
+## Explicit resident-model unloading (2026-12-24)
+
+- Added an optional model-unloading method to the provider contract and implemented it in the Ollama adapter. It checks current residency first, uses the empty generation request with `keep_alive: 0`, and never removes the installed model.
+- Added an operator-only endpoint, dashboard confirmation, and durable model-change event. Providers without the declared interface remain unsupported; no automatic unload policy was introduced.
+- Provider adapter/API/manager/dashboard suite: **49 passed**; full regression: **395 passed, 10 expected skips**. No live unload or inference call occurred.
+- Weighted completion moved from **63.63%** to **64.13%** because the resource-management residency criterion advanced from 25% to 50%. Automatic idle detection, safe global scheduling, model reuse, and adaptive concurrency remain open.
+
+## Explicit resident-model unloading (2026-12-24)
+
+- Added an optional model-unloading method to the provider contract and implemented it in the Ollama adapter. It checks current residency first, uses the empty generation request with `keep_alive: 0`, and never removes the installed model.
+- Added an operator-only endpoint, dashboard confirmation, and durable model-change event. Providers without the declared interface remain unsupported; no automatic unload policy was introduced.
+- Provider adapter/API/manager/dashboard suite: **49 passed**; full regression: **395 passed, 10 expected skips**. No live unload or inference call occurred.
+- Weighted completion moved from **63.63%** to **64.13%** because the resource-management residency criterion advanced from 25% to 50%. Automatic idle detection, safe global scheduling, model reuse, and adaptive concurrency remain open.
+
 ## Dashboard workflow assignment visibility (2026-12-24)
 
 - Job cards now show workspace scope and each assigned collaboration role/provider/model pair, in addition to current workflow status and errors.
