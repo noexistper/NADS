@@ -584,6 +584,13 @@ Integration hardening after ownership coverage: typed audio dispatch now checks 
 - Non-admin benchmark list, compare, trend and detail APIs scope results to the caller. Administrators retain cross-owner visibility, and ownerless historical rows remain available for backward-compatible recovery.
 - Added repository/API privacy tests and an idempotent migration-preservation test. Focused benchmark/API/migration suite: 18 passed; full regression: 443 passed, 10 expected skips. Shared operator-managed benchmark definitions and human account-level ownership remain outside this checkpoint. Weighted progress remains 69.50% because no complete weighted criterion was closed.
 
+## Credential-scoped model-selection policy (2026-12-24)
+
+- Persisted model-selection policies now have a global default and per-credential overrides. An unset per-credential policy falls back to the global policy; an explicit user policy replaces that credential's selection constraints.
+- Admin updates target the global policy. Non-admin operator updates target only their credential. Policy history shows the caller's entries and global-default changes, not other credentials' user policy snapshots.
+- Model allocation, ProviderManager policy enforcement, task execution, and collaboration planning resolve policy using the current authenticated or persisted worker principal. This preserves the same policy through queued agent execution and recovery.
+- Focused selection-policy/allocator/provider/job suite: 77 passed; full regression: 443 passed, 10 expected skips. The selection-policy criterion remains partial because financial external-execution authorization is still platform-wide and the configured API credentials are not human accounts. Overall weighted completion remains 69.50%.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

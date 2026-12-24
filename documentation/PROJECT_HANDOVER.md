@@ -2,6 +2,13 @@
 
 Updated: 2026-12-24
 
+## Current credential-scoped model-selection policy
+
+- Selection policies support a credential-specific override with fallback to the existing global policy. API updates by non-admin operators are scoped to their credential; administrators continue to manage the global default.
+- Provider execution authorization, model allocation, intelligence execution, and collaboration planning resolve the active credential's policy. Policy history is scoped to the caller plus the global default; unrelated users' policy snapshots are not returned.
+- Targeted selection-policy/allocator/provider/job tests: **77 passed**; full regression: **443 passed, 10 expected skips**. Financial provider authorization remains platform-wide with existing credential-scoped budget ceilings. Human account and team membership are not implemented.
+- Implementation checkpoint pending.
+
 ## Current benchmark-history ownership
 
 - Benchmark result records persist the private authenticated credential identity. Non-admin list, compare, trend, and detail APIs are scoped to that identity; administrators retain cross-owner review. Legacy rows with no owner remain visible for recovery.
