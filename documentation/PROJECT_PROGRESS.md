@@ -86,7 +86,7 @@ Provider-reported request admission, local Ollama streaming/resident-resource re
 ## Latest Git checkpoint
 
 - Latest verified implementation checkpoint: `4cae5f6 Attribute collaboration calls to project budgets`; full regression is 375 passed, 10 expected skips. Previous checkpoint `03a708d Poll local provider resource reports in dashboard` remains preserved.
-- Latest documentation checkpoint: pending commit for project-budget attribution; previous checkpoint `400b80a Set latest dashboard documentation checkpoint`.
+- Latest documentation checkpoint: `c2a8712 Document collaboration project budget scopes`; previous checkpoint `400b80a Set latest dashboard documentation checkpoint`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
