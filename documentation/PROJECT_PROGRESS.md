@@ -8,7 +8,7 @@ Updated: 2026-12-24
 **Current verified estimate:** 69.50% (69.500 weighted points)
 **Remaining:** 30.50% (30.500 weighted points)
 
-Progress summary for this checkpoint: previous **69.50%**, current **69.50%**, remaining **30.50%**. Typed artifact dispatch now verifies binary bytes against their digest, supports consent-gated image artifact conversion for adapters declaring image input, and routes consent-gated audio artifacts through transcription adapters. New workspaces store a private credential-owner identity and centrally enforce it across workspace routes, with owner-filtered listings and admin recovery. Legacy ownerless workspaces remain available for recovery, and credential identities are not human accounts. These partial paths do not close complete multimodal transfer, ownership lifecycle, or the broader weighted release criteria. Targeted owner/workspace/API security tests: **36 passed**; artifact/provider tests: **72 passed**; full regression: **438 passed, 10 expected skips**.
+Progress summary for this checkpoint: previous **69.50%**, current **69.50%**, remaining **30.50%**. Typed artifact dispatch verifies binary bytes against their digest, supports consent-gated image artifact conversion for adapters declaring image input, and routes consent-gated audio artifacts only through providers declaring transcription support. New workspaces store a private credential-owner identity and centrally enforce it across workspace routes, with owner-filtered listings and admin recovery. Legacy ownerless workspaces remain available for recovery, and credential identities are not human accounts. These partial paths do not close complete multimodal transfer, ownership lifecycle, or the broader weighted release criteria. Combined artifact/workspace/API-security targeted tests: **83 passed**; full regression: **439 passed, 10 expected skips**.
 
 Progress summary for this checkpoint: previous **68.50%**, current **69.50%**, remaining **30.50%**. Central ProviderManager admission now queues all local model operations behind the verified one-inference limit, reports queued/working calls, and handles queued stream cancellation without leaking capacity. Allocation prefers an eligible resident model to reuse its loaded state. Full regression: **433 passed, 10 expected skips**; focused resource/provider suite: **38 passed**. Resource automatic idle unloading and adaptive multi-provider concurrency remain incomplete.
 
@@ -132,8 +132,8 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: `ca76e37 Enforce credential-scoped workspace ownership`.
-- Latest full regression: **438 passed, 10 expected skips**; latest targeted owner/workspace/API security tests: **36 passed**.
+- Latest implementation checkpoint: `9180052 Require declared audio transcription adapter capability`.
+- Latest full regression: **439 passed, 10 expected skips**; latest targeted artifact/workspace/API-security tests: **83 passed**.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 - Latest documentation pointer: pending this documentation checkpoint.
 

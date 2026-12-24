@@ -564,6 +564,8 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - A deterministic API test verifies private owner metadata, cross-credential denial/list filtering, and admin recovery. Targeted workspace/API/security tests: 36 passed. Full regression: 438 passed, 10 expected skips.
 - This is credential-scoped ownership, not human account management. Ownership transfer, shared memberships, ownership migration for old workspaces, and owner-aggregated financial attribution remain incomplete; overall weighted completion is unchanged pending full regression and broader acceptance.
 
+Integration hardening after ownership coverage: typed audio dispatch now checks the adapter's declared `audio_transcription` operation before calling it. Unsupported providers fail closed before execution. Combined artifact/workspace/API-security targeted selection: 83 passed; full regression: 439 passed, 10 expected skips. Latest code checkpoint: `9180052`.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.
