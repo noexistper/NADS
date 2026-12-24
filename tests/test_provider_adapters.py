@@ -368,6 +368,74 @@ def test_openai_streaming_normalizes_text_usage_and_completion_without_network(m
     }
 
 
+def test_anthropic_streaming_normalizes_text_usage_and_completion_without_network(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    calls = []
+
+    class StreamResponse:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield 'event: message_start'
+            yield ('data: {"type":"message_start","message":{"id":"msg-private-r8",'
+                   '"model":"unknown-model-r8","usage":{"input_tokens":8,'
+                   '"cache_read_input_tokens":2}}}')
+            yield 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}'
+            yield 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"stream"}}'
+            yield ('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},'
+                   '"usage":{"output_tokens":3}}')
+            yield 'data: {"type":"message_stop"}'
+
+    class StreamClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def stream(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return StreamResponse()
+
+    monkeypatch.setattr("app.providers.anthropic.httpx.AsyncClient", StreamClient)
+    provider = AnthropicProvider()
+
+    async def collect():
+        return [event async for event in provider.stream_generate(
+            "anthropic:unknown-model-r8", "test prompt", instructions="be brief",
+            max_output_tokens=48, options={"temperature": 0.1},
+        )]
+
+    events = asyncio.run(collect())
+    assert provider.adapter_contract()["streaming"] is True
+    assert [event["text"] for event in events if event["type"] == "delta"] == ["hello ", "stream"]
+    assert events[-1] == {
+        "type": "completed",
+        "usage": {"input_tokens": 10, "output_tokens": 3},
+        "finish_reason": "end_turn",
+        "provider_metadata": {"id": "msg-private-r8", "model": "unknown-model-r8"},
+    }
+    assert calls[0][0:2] == ("POST", "https://api.anthropic.com/v1/messages")
+    assert calls[0][2]["json"] == {
+        "temperature": 0.1,
+        "model": "unknown-model-r8",
+        "messages": [{"role": "user", "content": "test prompt"}],
+        "max_tokens": 48,
+        "stream": True,
+        "system": "be brief",
+    }
+
+
 class FakeResponse:
     def __init__(self, body, status_code=200):
         self._body = body

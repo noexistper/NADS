@@ -1,4 +1,5 @@
 import os
+import json
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ class AnthropicProvider(BaseProvider):
 
     provider_name = "anthropic"
     provider_protocol = "anthropic-messages"
+    supports_streaming = True
 
     def authentication_status(self) -> str:
         return "configured" if self.api_key else "required"
@@ -166,3 +168,89 @@ class AnthropicProvider(BaseProvider):
             "finish_reason": data.get("stop_reason"),
             "raw_response": data,
         }
+
+    async def stream_generate(self, model: str, prompt: str, **kwargs: Any):
+        """Translate Anthropic Messages SSE events to the shared stream contract."""
+        if model.startswith("anthropic:"):
+            model = model.removeprefix("anthropic:")
+
+        options = kwargs.get("options")
+        payload: dict[str, Any] = dict(options) if isinstance(options, dict) else {}
+        payload.update({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": kwargs.get("max_output_tokens")
+            or payload.get("max_tokens")
+            or 1024,
+            "stream": True,
+        })
+        if kwargs.get("instructions"):
+            payload["system"] = kwargs["instructions"]
+
+        usage: dict[str, Any] = {}
+        metadata: dict[str, Any] = {}
+        finish_reason = None
+        terminal = False
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            async with client.stream(
+                "POST", f"{ANTHROPIC_BASE_URL}/messages", headers=self._headers(), json=payload,
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    encoded = line[5:].strip()
+                    if len(encoded) > 1_000_000:
+                        raise ValueError("Anthropic stream event exceeded the 1 MB limit.")
+                    try:
+                        event = json.loads(encoded)
+                    except (TypeError, ValueError) as error:
+                        raise ValueError("Anthropic stream returned invalid event data.") from error
+                    if not isinstance(event, dict):
+                        raise ValueError("Anthropic stream returned a non-object event.")
+                    event_type = event.get("type")
+                    if event_type == "message_start":
+                        message = event.get("message")
+                        if isinstance(message, dict):
+                            metadata.update({key: message[key] for key in ("id", "model") if key in message})
+                            initial_usage = message.get("usage")
+                            if isinstance(initial_usage, dict):
+                                usage.update(initial_usage)
+                    elif event_type == "content_block_delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, dict) and delta.get("type") == "text_delta":
+                            text = delta.get("text")
+                            if not isinstance(text, str):
+                                raise ValueError("Anthropic stream text delta was not text.")
+                            if text:
+                                yield {"type": "delta", "text": text}
+                    elif event_type == "message_delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, dict):
+                            finish_reason = delta.get("stop_reason", finish_reason)
+                        next_usage = event.get("usage")
+                        if isinstance(next_usage, dict):
+                            usage.update(next_usage)
+                    elif event_type == "error":
+                        raise ValueError("Anthropic streaming response failed.")
+                    elif event_type == "message_stop":
+                        normalized_usage = {
+                            "input_tokens": sum(
+                                usage[key] for key in (
+                                    "input_tokens", "cache_creation_input_tokens",
+                                    "cache_read_input_tokens",
+                                ) if isinstance(usage.get(key), int)
+                                and not isinstance(usage.get(key), bool)
+                            ),
+                            "output_tokens": usage.get("output_tokens"),
+                        }
+                        yield {
+                            "type": "completed",
+                            "usage": {key: value for key, value in normalized_usage.items() if value is not None},
+                            "finish_reason": finish_reason,
+                            "provider_metadata": metadata,
+                        }
+                        terminal = True
+                        return
+        if not terminal:
+            raise ValueError("Anthropic stream ended without a message_stop event.")
