@@ -79,7 +79,7 @@ Persistent financial and model-selection policies are verified. The dashboard co
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint before this milestone: `228aac2 Record financial dashboard milestone`; model-selection policy implementation is verified locally and pending checkpointing.
+- Latest Git checkpoint: `25a13c5 Persist and enforce model selection policies` (parent `228aac2`).
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
