@@ -26,6 +26,7 @@ class CollaborationEngine:
         budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
         run_id = run_id or uuid4().hex
+        existing_run = self.repository.get(run_id)
         started_at = datetime.now(timezone.utc).isoformat()
         agent_specs = [dict(agent) for agent in agents]
         # Preflight all participants before persisting or starting any work. This
@@ -35,21 +36,50 @@ class CollaborationEngine:
                 self.provider_manager.authorize_execution(
                     participant["provider"], paid_execution_authorized
                 )
-        self.repository.create({
-            "run_id": run_id,
-            "status": "running",
-            "task": task,
-            "budget_scope_id": budget_scope_id,
-            "agent_count": len(agent_specs),
-            "agents": agent_specs,
-            "results": [],
-            "synthesis": None,
-            "started_at": started_at,
-            "completed_at": None,
-        })
+        if existing_run is None:
+            self.repository.create({
+                "run_id": run_id,
+                "status": "running",
+                "task": task,
+                "budget_scope_id": budget_scope_id,
+                "agent_count": len(agent_specs),
+                "agents": agent_specs,
+                "results": [],
+                "synthesis": None,
+                "started_at": started_at,
+                "completed_at": None,
+            })
+        else:
+            if existing_run.get("status") == "completed":
+                return existing_run
+            if existing_run.get("status") == "running":
+                raise ValueError("A collaboration run with an active execution lease cannot be started twice.")
+            persisted_team = [
+                {key: agent.get(key) for key in ("role", "provider", "model")}
+                for agent in existing_run.get("agents", [])
+            ]
+            requested_team = [
+                {key: agent.get(key) for key in ("role", "provider", "model")}
+                for agent in agent_specs
+            ]
+            if (
+                existing_run.get("task") != task
+                or persisted_team != requested_team
+                or existing_run.get("budget_scope_id") != budget_scope_id
+            ):
+                raise ValueError("A persisted collaboration run cannot be resumed with different inputs or team members.")
+            # Keep delegated tasks and completed stage evidence from the prior
+            # attempt. Provider authorization is still checked above for this
+            # fresh dispatch and is never recovered from history.
+            agent_specs = [dict(agent) for agent in existing_run.get("agents", agent_specs)]
+            self.repository.update(run_id, status="running", completed_at=None, synthesis=None)
 
         try:
-            if decompose_task:
+            if decompose_task and not all(
+                agent.get("delegation_status") == "planned"
+                and isinstance(agent.get("delegated_task"), str)
+                for agent in agent_specs
+            ):
                 try:
                     subtasks = await self._decompose_task(
                         task=task,
@@ -79,8 +109,27 @@ class CollaborationEngine:
                     ]
                 self.repository.update(run_id, agents=agent_specs)
 
-            results = await asyncio.gather(*[
-                self._run_agent(
+            results_by_index = {}
+            for result in (existing_run or {}).get("results", []):
+                if not isinstance(result, dict):
+                    continue
+                index = result.get("stage_index")
+                if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(agent_specs):
+                    continue
+                if any(
+                    result.get(field) != agent_specs[index].get(field)
+                    for field in ("role", "provider", "model")
+                ):
+                    continue
+                results_by_index[index] = result
+            pending = [
+                (index, agent) for index, agent in enumerate(agent_specs)
+                if not results_by_index.get(index, {}).get("success")
+            ]
+            checkpoint_lock = asyncio.Lock()
+
+            async def run_and_checkpoint(index: int, agent: dict[str, Any]) -> dict[str, Any]:
+                result = await self._run_agent(
                     task=task,
                     agent=agent,
                     max_output_tokens=max_output_tokens,
@@ -88,8 +137,20 @@ class CollaborationEngine:
                     budget_scope_id=budget_scope_id,
                     paid_execution_authorized=paid_execution_authorized,
                 )
-                for agent in agent_specs
-            ])
+                result["stage_index"] = index
+                async with checkpoint_lock:
+                    results_by_index[index] = result
+                    self.repository.update(
+                        run_id,
+                        results=[results_by_index[key] for key in sorted(results_by_index)],
+                    )
+                return result
+
+            if pending:
+                await asyncio.gather(*[
+                    run_and_checkpoint(index, agent) for index, agent in pending
+                ])
+            results = [results_by_index[index] for index in sorted(results_by_index)]
             successful = [result for result in results if result["success"]]
 
             if successful:

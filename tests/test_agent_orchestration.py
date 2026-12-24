@@ -197,6 +197,73 @@ def test_collaboration_records_partial_agent_failure_without_losing_successes():
     assert result["synthesis"]["success"] is True
 
 
+def test_interrupted_collaboration_resume_reuses_completed_agent_stage():
+    repository = FakeRepository()
+
+    class InterruptibleProviderManager:
+        def __init__(self):
+            self.calls = []
+            self.architect_done = asyncio.Event()
+            self.reviewer_started = asyncio.Event()
+            self.allow_reviewer = False
+
+        async def generate(self, **kwargs):
+            prompt = kwargs["prompt"]
+            self.calls.append(prompt)
+            if "Assigned role: architect" in prompt:
+                self.architect_done.set()
+                return ExecutionResult(
+                    success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                    response="Completed architecture contribution.",
+                )
+            if "Assigned role: reviewer" in prompt:
+                self.reviewer_started.set()
+                while not self.allow_reviewer:
+                    await asyncio.sleep(0)
+                return ExecutionResult(
+                    success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                    response="Completed review contribution.",
+                )
+            return ExecutionResult(
+                success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                response="Synthesis completed.",
+            )
+
+    providers = InterruptibleProviderManager()
+    engine = CollaborationEngine(providers, repository)
+    args = {
+        "run_id": "recoverable-collaboration-r4",
+        "task": "Assess a small offline research workflow.",
+        "agents": [
+            {"role": "architect", "provider": "private-a", "model": "model-r1"},
+            {"role": "reviewer", "provider": "private-b", "model": "model-r2"},
+        ],
+        "synthesizer_provider": "private-a",
+        "synthesizer_model": "model-r3",
+    }
+
+    async def interrupt_then_resume():
+        active = asyncio.create_task(engine.run(**args))
+        await providers.architect_done.wait()
+        await providers.reviewer_started.wait()
+        await asyncio.sleep(0)
+        active.cancel()
+        try:
+            await active
+        except asyncio.CancelledError:
+            pass
+        assert [item["stage_index"] for item in repository.get(args["run_id"])["results"]] == [0]
+        providers.allow_reviewer = True
+        return await engine.run(**args)
+
+    result = asyncio.run(interrupt_then_resume())
+    assert result["status"] == "completed"
+    assert [item["stage_index"] for item in result["results"]] == [0, 1]
+    assert sum("Assigned role: architect" in prompt for prompt in providers.calls) == 1
+    assert sum("Assigned role: reviewer" in prompt for prompt in providers.calls) == 2
+    assert sum(prompt.startswith("Synthesize") for prompt in providers.calls) == 1
+
+
 def test_collaboration_decomposes_and_persists_role_specific_subtasks():
     repository = FakeRepository()
     provider_manager = DecomposingProviderManager(
