@@ -71,6 +71,7 @@ class AgentJobRepository:
                 "state": state,
                 "output": output,
                 "role": stage.get("role") or f"Stage {index + 1}",
+                "verification": result.get("verification") if result else None,
                 "usage": result.get("usage") if result else None,
                 "cost": result.get("cost") if result else None,
                 "execution_time_ms": result.get("execution_time_ms") if result else None,

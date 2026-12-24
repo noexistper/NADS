@@ -185,3 +185,85 @@ def test_invalid_speech_bytes_are_never_persisted(lab):
             "model_id": "voice", "output_format": "audio/wav", "voice": "alto"}
     assert lab.client.post(lab.path + "/artifacts/dispatch", json=body).status_code == 422
     assert lab.store.list_for_workspace(lab.wid) == []
+
+
+class Extractor(MediaLab):
+    provider_name = "wave-lens"
+
+    async def embed(self, model, inputs):
+        self.calls.append(inputs)
+        return {"embeddings": [[0.25, 0.75]]}
+
+
+class Analyst(MediaLab):
+    provider_name = "spectra-grid"
+
+    async def generate(self, model, prompt, **kwargs):
+        self.calls.append((model, prompt))
+        if "embedding input" in prompt:
+            assert "[0.25,0.75]" in prompt
+        return {"response": "conflict" if self.fail and model == "mirror" else "agree"}
+
+
+def test_heterogeneous_recommend_confirm_verify_and_recover(lab, monkeypatch):
+    from app.intelligence import model_allocator as allocation
+    from app.intelligence.model_registry import model_registry
+    from app.schemas.model import ModelRecord
+    import hashlib
+
+    manager = workspaces.provider_manager
+    feature, analyst = Extractor(), Analyst()
+    for provider in (feature, analyst):
+        manager.register(provider)
+    monkeypatch.setattr(allocation, "provider_manager", manager)
+    monkeypatch.setattr(model_registry, "_models", {})
+    vector = "application/vnd.nads.vector+json"
+    formats = [("embedding", vector), ("code", "text/x-source"),
+               ("code", "text/x-source"), ("document", "text/markdown")]
+    stages = []
+    for index, (mid, ins, deps) in enumerate([
+        ("sensor", "text/plain", []), ("principal", vector, [0]),
+        ("mirror", vector, [0]), ("editor", "text/x-source", [1, 2]),
+    ]):
+        kind, fmt = formats[index]
+        model_registry.register(ModelRecord(
+            model_id=mid, provider=(feature if not index else analyst).provider_name,
+            provider_type="unseen-runtime", name=mid, status="available",
+            capabilities={"embeddings": index == 0, "field.v8": True},
+            metadata={"input_contracts": [{"format": ins, "supports_artifact_reference": True}],
+                      "output_formats": [fmt]},
+        ))
+        stages.append(dict(output_content_kind=kind, output_format=fmt, depends_on=deps,
+                           require_agreement=index == 3, capabilities=["field.v8"]))
+    monkeypatch.setattr(workspaces, "model_repository", SimpleNamespace(
+        get=lambda mid: model_registry.get(mid).model_dump()))
+    goal = dict(input_format="text/plain", input_content_kind="text", stages=stages)
+    path = lab.path + "/artifacts/"
+    team = lab.client.post(path+"recommend", json=goal)
+    assert team.status_code == 200, team.text
+    assert not feature.calls and not analyst.calls
+    choices = [s["selected"]["model_id"] for s in team.json()["stages"]]
+    assert choices[0] == "sensor" and choices[-1] == "editor" and set(choices[1:3]) == {"mirror", "principal"}
+    for spec, mid in zip(stages, choices):
+        spec.pop("capabilities")
+        spec["model_id"] = mid
+    stages[-1]["expected_sha256"] = hashlib.sha256(b"agree").hexdigest()
+    ref = lab.store.create(lab.wid, b"frequency", "text/plain", "text/plain", {})
+    body = dict(input={"parts": [dict(content_kind="text", format="text/plain", artifact=ref.model_dump())]},
+                stages=stages, data_sharing_authorized=True)
+    queued = lab.client.post(path+"dispatch-pipeline/jobs", json=body)
+    assert queued.status_code == 202, queued.text
+    jid, payload = lab.jobs.claim_next(900)
+    result = asyncio.run(workspaces.run_queued_artifact_pipeline(dict(payload, job_id=jid)))
+    assert result["stages"][-1]["verification"]["independent_agreement"]
+    assert feature.calls == [["frequency"]]
+    assert len(analyst.calls) == 3
+    assert "code input" in analyst.calls[-1][1]
+    analyst.fail = True
+    conflict = lab.client.post(path+"dispatch-pipeline", json=body)
+    assert conflict.status_code == 422 and "conflicting" in conflict.text
+    assert len(analyst.calls) == 5
+    stages[0]["expected_sha256"] = "0" * 64
+    denied = lab.client.post(path+"dispatch-pipeline", json=body)
+    assert denied.status_code == 422 and "digest" in denied.text
+    assert len(analyst.calls) == 5

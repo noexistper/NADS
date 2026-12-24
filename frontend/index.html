@@ -441,6 +441,9 @@
               <button class="button secondary" type="button" id="addPipelineStage">Add stage</button>
               <button class="button secondary" type="button" id="removePipelineStage">Remove last stage</button>
             </div>
+            <label class="inline-check"><input type="checkbox" id="teamLocal" checked>Recommend local models only</label>
+            <button class="button secondary" type="button" id="suggestPipeline">Recommend compatible models for empty stages</button>
+            <pre id="teamReasons" aria-live="polite"></pre>
             <div id="pipelineGraph" class="item-list" aria-live="polite"></div>
             <label class="inline-check"><input id="artifactPipelineDataConsent" type="checkbox" required> Allow the stored input and each stage output to be shared with the selected downstream model</label>
             <button class="button secondary" type="submit">Queue persistent pipeline</button>

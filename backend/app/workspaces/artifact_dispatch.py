@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 import base64
 from pathlib import Path
@@ -52,6 +53,70 @@ class TextArtifactAdapter:
             raise ArtifactDispatchError("Provider output exceeds the model contract byte limit.")
         service._validate_text_schema(response, contract.schema_definition if contract else None, "Model output")
         return raw
+
+
+class DocumentAdapter(TextArtifactAdapter):
+    """UTF-8 source and documents are data. Never interpret or render them."""
+
+    def __init__(self, kind, media):
+        self.content_kind = kind
+        self.format = self.media_type = media
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
+        if part.media_type not in {None, self.media_type}:
+            raise ArtifactDispatchError("Document media type does not match the declared format.")
+        if part.artifact:
+            if part.artifact.media_type != self.media_type:
+                raise ArtifactDispatchError("Document reference has a different media type.")
+            raw = service._load_referenced_artifact(workspace_id, part, contract, data_sharing_authorized)
+            try:
+                value = raw.decode("utf-8")
+            except UnicodeError as error:
+                raise ArtifactDispatchError("Documents require UTF-8.") from error
+        else:
+            value = part.inline_data
+        if not isinstance(value, str) or not value.strip() or part.schema_definition is not None:
+            raise ArtifactDispatchError("Document input must be nonempty text without inline schemas.")
+        self.serialize_output(service, value, contract)
+        return value
+
+
+class VectorAdapter:
+    content_kind = "embedding"
+    format = media_type = "application/vnd.nads.vector+json"
+    supports_output = True
+
+    def validate_contract(self, service, contract, label):
+        if contract and contract.schema_definition is not None:
+            raise ArtifactDispatchError("Vector schemas are not supported.")
+
+    @staticmethod
+    def _encode(values, contract):
+        if not isinstance(values, list) or not 1 <= len(values) <= 16384 or not all(
+            type(v) in (float, int) and abs(v) <= 1e308 and math.isfinite(v) for v in values
+        ):
+            raise ArtifactDispatchError("Expected one bounded finite embedding vector.")
+        raw = json.dumps(values, allow_nan=False, separators=(",", ":")).encode()
+        if len(raw) > min(64000, (contract.max_bytes if contract and contract.max_bytes else 64000)):
+            raise ArtifactDispatchError("Vector exceeds the handover byte limit.")
+        return raw
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
+        if part.schema_definition or not part.artifact or part.artifact.media_type != self.media_type:
+            raise ArtifactDispatchError("Embedding input requires a typed vector artifact.")
+        raw = service._load_referenced_artifact(workspace_id, part, contract, data_sharing_authorized)
+        if len(raw) > 64000:
+            raise ArtifactDispatchError("Vector exceeds the handover byte limit.")
+        try:
+            values = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError) as error:
+            raise ArtifactDispatchError("Invalid vector artifact.") from error
+        return self._encode(values, contract).decode()
+
+    def serialize_output(self, service, response, contract):
+        if len(response.embeddings) != 1:
+            raise ArtifactDispatchError("Expected a single embedding.")
+        return self._encode(response.embeddings[0], contract)
 
 
 class JsonArtifactAdapter:
@@ -139,7 +204,8 @@ class ArtifactDispatchService:
         self.providers = providers
         self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
         self._trusted_bindings: dict[tuple[str, str], tuple[str, str]] = {}
-        built_ins = [TextArtifactAdapter(), JsonArtifactAdapter()]
+        built_ins = [TextArtifactAdapter(), JsonArtifactAdapter(), VectorAdapter(),
+                     DocumentAdapter("document", "text/markdown"), DocumentAdapter("code", "text/x-source")]
         if adapters is None:
             built_ins.extend(
                 _BinaryMediaArtifactAdapter("image", media, media)
@@ -405,6 +471,11 @@ class ArtifactDispatchService:
         provider = self.providers.get_provider(model.provider)
         if provider is None:
             raise ArtifactDispatchError("Model provider has no registered execution adapter.")
+        if output_kind == "embedding":
+            if (input_kinds != ["text"] or not model.capabilities.embeddings
+                    or model.capability_evidence.get("embeddings", "declared") not in {"declared", "verified"}
+                    or "embeddings" not in provider.adapter_contract().get("operations", [])):
+                raise ArtifactDispatchError("Embedding generation requires one text input and declared embedding support.")
         if "video" in input_kinds:
             raise ArtifactDispatchError("No video input operation is registered.")
         if output_kind in {"audio", "video"}:
@@ -501,11 +572,15 @@ class ArtifactDispatchService:
         self.check_operation(model, [part.content_kind for part in envelope.parts], kind, output_format, voice)
         if kind in {"audio", "video"} and (len(prompt) > 10000 or instructions):
             raise ArtifactDispatchError("Media generation takes up to 10,000 text characters without extra instructions.")
+        if kind == "embedding" and (instructions or len(prompt) > 10000):
+            raise ArtifactDispatchError("Embedding takes up to 10,000 characters without instructions.")
         if preflight:
             return compatibility
         common = dict(provider_name=model.provider, model=model.model_id, record_history=record_history,
                       paid_execution_authorized=paid_execution_authorized, budget_scope_id=workspace_id)
-        if kind == "audio":
+        if kind == "embedding":
+            execution = await self.providers.embed(**common, inputs=[prompt])
+        elif kind == "audio":
             execution = await self.providers.synthesize_speech(
                 **common, text=prompt, voice=voice, response_format=SPEECH_FORMATS[output_format],
             )
@@ -527,7 +602,7 @@ class ArtifactDispatchService:
         output_content_kind = output_adapter.content_kind
         output_adapter = self._adapter_for(kind, output_format)
         response = output_adapter.serialize_output(
-            self, execution if kind in {"audio", "video"} else execution.response, output_contract,
+            self, execution if kind in {"audio", "video", "embedding"} else execution.response, output_contract,
         )
         reference = self.artifacts.create(
             workspace_id,
@@ -572,6 +647,8 @@ class ArtifactDispatchService:
         output_formats: list[str] | None = None,
         output_content_kinds: list[str] | None = None,
         stage_dependencies: list[list[int]] | None = None,
+        expected_hashes: list[str | None] | None = None,
+        agreement_required: list[bool] | None = None,
         max_output_tokens: int = 2048,
         data_sharing_authorized: bool = False,
         paid_execution_authorized: bool = False,
@@ -594,6 +671,14 @@ class ArtifactDispatchService:
         if not all(len(values) == count for values in (instructions, voices, output_formats, output_content_kinds)):
             raise ArtifactDispatchError("Every pipeline stage requires matching output and instruction settings.")
         normalized_dependencies = self.validate_stage_dependencies(count, stage_dependencies)
+        expected_hashes = expected_hashes if expected_hashes is not None else [None] * count
+        agreement_required = agreement_required if agreement_required is not None else [False] * count
+        if len(expected_hashes) != count or len(agreement_required) != count:
+            raise ArtifactDispatchError("Verification settings must match pipeline stages.")
+        for index, parents in enumerate(normalized_dependencies):
+            if agreement_required[index] and (len(parents) < 2 or len({output_formats[i] for i in parents}) != 1
+                    or len({(models[i].provider, models[i].model_id) for i in parents}) != len(parents)):
+                raise ArtifactDispatchError("Agreement needs at least two independent models with matching formats.")
         resolved_kinds = []
         for requested, format_name in zip(output_content_kinds, output_formats):
             candidates = [kind for kind, fmt in self._adapters if fmt == format_name]
@@ -638,6 +723,9 @@ class ArtifactDispatchService:
             target = self._adapter_for(output_content_kinds[index], output_formats[index])
             if not getattr(target, "supports_output", True):
                 raise ArtifactDispatchError("Unsupported pipeline output type.")
+            target_contract = self._contract(models[index], "output", target.format)
+            if target_contract and target_contract.media_type not in {None, target.media_type}:
+                raise ArtifactDispatchError("Output format does not match the model output media type.")
             target.validate_contract(self, self._contract(models[index], "output", target.format), "Model output")
             if dependencies:
                 for dependency in dependencies:
@@ -645,7 +733,7 @@ class ArtifactDispatchService:
                     parent.validate_contract(self, self._contract(models[index], "input", parent.format), "Model input")
                 self.check_operation(models[index], [output_content_kinds[d] for d in dependencies],
                                      target.content_kind, target.format, voices[index])
-                if target.content_kind in {"audio", "video"} and instructions[index]:
+                if target.content_kind in {"audio", "video", "embedding"} and instructions[index]:
                     raise ArtifactDispatchError("Media generation does not accept extra instructions.")
             else:
                 await self.dispatch(workspace_id=workspace_id, model=models[index], envelope=envelope,
@@ -688,7 +776,28 @@ class ArtifactDispatchService:
                 ("media_type", reference.media_type), ("format", reference.format),
             )):
                 raise ArtifactDispatchError("Persisted pipeline artifact is missing or changed.")
+            if (not isinstance(stored.get("content"), bytes)
+                    or hashlib.sha256(stored["content"]).hexdigest() != reference.sha256
+                    or len(stored["content"]) != reference.byte_length
+                    or reference.format != part["format"] or reference.media_type != part.get("media_type")):
+                raise ArtifactDispatchError("Persisted pipeline artifact failed integrity verification.")
             completed_by_index[index] = checkpoint
+
+        def verify(index, result=None):
+            if agreement_required[index]:
+                digests = {completed_by_index[i]["output"]["parts"][0]["artifact"]["sha256"]
+                           for i in normalized_dependencies[index]}
+                if len(digests) != 1:
+                    raise ArtifactDispatchError(f"Stage {index + 1} blocked by conflicting parent artifacts.")
+            if result is not None:
+                digest = result["output"]["parts"][0]["artifact"]["sha256"]
+                if expected_hashes[index] is not None and digest != expected_hashes[index]:
+                    raise ArtifactDispatchError(f"Stage {index + 1} failed reference digest verification.")
+                result["verification"] = {"sha256": digest, "reference_matched": bool(expected_hashes[index]),
+                                          "independent_agreement": agreement_required[index]}
+
+        for index, checkpoint in completed_by_index.items():
+            verify(index, checkpoint)
 
         pending = set(range(count)) - set(completed_by_index)
         while pending:
@@ -698,6 +807,7 @@ class ArtifactDispatchService:
                 raise ArtifactDispatchError("Pipeline could not find a dependency-ready stage.")
             index = ready[0]  # One stage at a time; central resource admission owns inference concurrency.
             model = models[index]
+            verify(index)
             if normalized_dependencies[index]:
                 input_parts = []
                 for dependency in normalized_dependencies[index]:
@@ -725,6 +835,7 @@ class ArtifactDispatchService:
                 output_content_kind=output_content_kinds[index],
             )
             stage = {"index": index, **result}
+            verify(index, stage)
             completed_by_index[index] = stage
             pending.remove(index)
             if on_stage_completed is not None:

@@ -30,6 +30,7 @@ from app.security.api_key import get_current_principal_id, require_api_key, requ
 from app.workspaces.repair import propose_tested_repair
 from app.workspaces.delivery import build_delivery_report
 from app.workspaces.context import WorkspaceContextRetriever
+from app.workspaces.artifact_teams import TeamGoal, recommend_team
 from app.workspaces.artifact_dispatch import (
     ArtifactDataSharingDenied,
     ArtifactDispatchError,
@@ -160,6 +161,8 @@ class WorkspaceArtifactDispatchRequest(BaseModel):
 
 
 class WorkspaceArtifactPipelineStage(BaseModel):
+    expected_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    require_agreement: bool = False
     role: str | None = Field(default=None, min_length=1, max_length=100)
     voice: str | None = Field(default=None, min_length=1, max_length=128)
     model_config = {"extra": "forbid"}
@@ -2010,6 +2013,17 @@ async def dispatch_workspace_artifact(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+@router.post("/{workspace_id}/artifacts/recommend", dependencies=[Depends(require_operator)])
+async def recommend_pipeline(workspace_id: str, request: TeamGoal):
+    try:
+        workspace_service.get(workspace_id)
+        return await recommend_team(request, artifact_dispatch_service, benchmark_repository)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    except ArtifactDispatchError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.post(
     "/{workspace_id}/artifacts/dispatch-pipeline",
     dependencies=[Depends(require_operator)],
@@ -2042,6 +2056,8 @@ async def dispatch_workspace_artifact_pipeline(
             models=models,
             envelope=request.input,
             instructions=[stage.instructions for stage in request.stages],
+            expected_hashes=[stage.expected_sha256 for stage in request.stages],
+            agreement_required=[stage.require_agreement for stage in request.stages],
             voices=[stage.voice for stage in request.stages],
             output_formats=[stage.output_format for stage in request.stages],
             output_content_kinds=[stage.output_content_kind or "" for stage in request.stages],
@@ -2155,6 +2171,8 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         models=models,
         envelope=UniversalInputEnvelope.model_validate(payload["input"]),
         instructions=[stage.get("instructions") for stage in payload["stages"]],
+        expected_hashes=[stage.get("expected_sha256") for stage in payload["stages"]],
+        agreement_required=[stage.get("require_agreement", False) for stage in payload["stages"]],
         voices=[stage.get("voice") for stage in payload["stages"]],
         output_formats=[stage.get("output_format", "text/plain") for stage in payload["stages"]],
         output_content_kinds=[stage.get("output_content_kind") or "" for stage in payload["stages"]],

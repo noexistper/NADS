@@ -1150,6 +1150,9 @@ const videoFormats = ["video/mp4", "video/webm"];
 const fixtureFormats = ["image/png", "image/jpeg", "image/webp", ...speechFormats, "audio/mp4", "audio/webm"];
 
 function contentKind(format) {
+  if (format === "text/markdown") return "document";
+  if (format === "text/x-source") return "code";
+  if (format === "application/vnd.nads.vector+json") return "embedding";
   return format === "application/json" ? "structured_data" : format.split("/")[0];
 }
 
@@ -2378,6 +2381,11 @@ async function loadAgentJobs() {
       appendText(item, "small", `Pipeline progress: ${job.completed_stages || 0}/${job.stage_count || 0} stages`);
       for (const stage of job.pipeline_stages || []) {
         appendText(item, "strong", stage.role);
+        if (stage.verification) {
+          appendText(item, "small", "SHA-256 " + stage.verification.sha256 +
+            (stage.verification.reference_matched ? " / matched reference" : "") +
+            (stage.verification.independent_agreement ? " / independent outputs agreed" : ""));
+        }
         if (stage.output) {
           appendText(item, "small", [stage.output.parts[0].artifact.artifact_id,
             (stage.execution_time_ms ?? "Unknown") + " ms", (stage.usage?.total_tokens ?? "Unknown") + " tokens",
@@ -2808,13 +2816,31 @@ function configureStage(group, index) {
   role.placeholder = "Stage " + (index + 1);
   role.maxLength = 100;
   appendText(group, "label", "Role").append(role);
+  for (const [key, title] of [["capabilities", "Required capabilities for selection (comma separated)"],
+                              ["benchmark", "Optional benchmark category for ranking"]]) {
+    const field = document.createElement("input");
+    field.maxLength = 100;
+    field.className = "stage-" + key;
+    appendText(group, "label", title).append(field);
+  }
   const label = appendText(group, "label", "Output");
   const format = document.createElement("select");
   format.className = "output-format";
-  for (const value of ["text/plain", "application/json", ...speechFormats, ...videoFormats]) {
+  for (const value of ["text/plain", "application/json", "text/markdown", "text/x-source", "application/vnd.nads.vector+json", ...speechFormats, ...videoFormats]) {
     format.add(new Option(value, value));
   }
   label.append(format);
+  const expected = document.createElement("input");
+  expected.className = "stage-digest";
+  expected.pattern = "[0-9a-f]{64}";
+  expected.maxLength = 64;
+  appendText(group, "label", "Optional expected output SHA-256").append(expected);
+  if (index > 1) {
+    const agreement = document.createElement("input");
+    agreement.type = "checkbox";
+    agreement.className = "stage-agreement";
+    appendText(group, "label", "Require identical results from two or more distinct upstream models", "inline-check").prepend(agreement);
+  }
   const voice = appendText(group, "label", "Voice");
   const input = document.createElement("input");
   input.className = "stage-voice";
@@ -2846,12 +2872,57 @@ function pipelineStages() {
       instructions: group.querySelector("input:not(.stage-voice)").value.trim() || null,
       output_format: format, output_content_kind: contentKind(format),
       voice: speechFormats.includes(format) ? group.querySelector(".stage-voice").value.trim() : null,
-      depends_on: Array.from(group.querySelectorAll("input[type=checkbox]:checked"), node => Number(node.value)),
+      expected_sha256: group.querySelector(".stage-digest").value.trim() || null,
+      require_agreement: !!group.querySelector(".stage-agreement")?.checked,
+      depends_on: Array.from(group.querySelectorAll("input[type=checkbox]:checked:not(.stage-agreement)"), node => Number(node.value)),
     };
   });
 }
 
+byId("suggestPipeline").addEventListener("click", async () => {
+  const workspace = byId("proposalWorkspace").value;
+  const session = dashboardSession;
+  const log = byId("teamReasons");
+  if (!canOperate || !workspace) {
+    log.textContent = "Select a workspace to request a team.";
+    return;
+  }
+  const snapshot = () => {
+    const format = currentFixture("pipelineFixture")?.format || "text/plain";
+    return JSON.stringify({
+      input_format: format, input_content_kind: contentKind(format), local_only: byId("teamLocal").checked,
+      stages: pipelineStages().map(({model_id, instructions, expected_sha256, ...stage}, i) => ({
+        ...stage, pinned: model_id || null,
+        benchmark: stageContainer.children[i].querySelector(".stage-benchmark").value.trim() || null,
+        capabilities: stageContainer.children[i].querySelector(".stage-capabilities").value.split(",").map(v => v.trim()).filter(Boolean),
+      })),
+    });
+  };
+  const body = snapshot();
+  log.textContent = "Matching compatible models...";
+  try {
+    const team = await api("/api/v1/workspaces/" + encodeURIComponent(workspace) + "/artifacts/recommend", {method: "POST", body});
+    if (session !== dashboardSession || workspace !== byId("proposalWorkspace").value || body !== snapshot()) return;
+    for (const row of team.stages) {
+      const group = stageContainer.children[row.index];
+      group.querySelector("select").value = row.selected.model_id;
+      group.querySelector(".stage-role").value = row.role;
+    }
+    renderStageGraph();
+    log.textContent = team.stages.map(row => {
+      const pick = row.selected;
+      return (row.index + 1) + ". " + row.role + " / " + pick.model_id + " (" + row.eligible_count + " eligible)\n" +
+        pick.reasons.join(" ") + " Connectivity " + (pick.availability ?? "unverified") +
+        ". Benchmark " + (pick.benchmark.average_score_percent ?? "unmeasured") + ". Rates per million USD " +
+        (pick.local ? "local" : pick.input_output_rates_usd.map(x => x ?? "unknown").join(" / "));
+    }).join("\n\n") + "\nReview the team and confirm sharing before queueing.";
+  } catch (error) {
+    if (session === dashboardSession) log.textContent = error.message;
+  }
+});
+
 function renderStageGraph() {
+  byId("teamReasons").textContent = "";
   const stages = pipelineStages();
   const graph = byId("pipelineGraph");
   graph.replaceChildren();
