@@ -234,6 +234,7 @@ def test_financial_policy_api_requires_operator_and_returns_durable_policy_histo
     class FakePolicy:
         def __init__(self):
             self.history = []
+            self.reconciled = []
 
         def get_policy(self):
             return {"external_execution_enabled": False, "max_spend_usd": 0.0}
@@ -244,6 +245,13 @@ def test_financial_policy_api_requires_operator_and_returns_durable_policy_histo
 
         def list_history(self, limit):
             return [{"actor_role": "admin", "action": "policy_updated"}][:limit]
+
+        def list_reservations(self, limit):
+            return [{"reservation_id": "held-1", "status": "unknown_held"}][:limit]
+
+        def reconcile(self, reservation_id, amount_usd, basis, actor_role):
+            self.reconciled.append((reservation_id, amount_usd, basis, actor_role))
+            return {"reservation_id": reservation_id, "status": "reconciled"}
 
     monkeypatch.setattr(financial_api, "financial_policy_repository", FakePolicy())
     app = FastAPI()
@@ -259,8 +267,19 @@ def test_financial_policy_api_requires_operator_and_returns_durable_policy_histo
         "external_execution_enabled": True, "max_spend_usd": 10,
     })
     history = client.get("/api/v1/financial/policy/history", headers=reader)
+    reservations = client.get("/api/v1/financial/reservations", headers=reader)
+    denied_reconcile = client.post("/api/v1/financial/reservations/held-1/reconcile", headers=reader, json={
+        "amount_usd": 0.25, "basis": "provider_reported",
+    })
+    reconciled = client.post("/api/v1/financial/reservations/held-1/reconcile", headers=admin, json={
+        "amount_usd": 0.25, "basis": "provider_reported",
+    })
 
     assert denied.status_code == 403
     assert updated.status_code == 200
     assert updated.json()["max_spend_usd"] == 10
     assert history.json()["events"][0]["action"] == "policy_updated"
+    assert reservations.json()["reservations"][0]["status"] == "unknown_held"
+    assert denied_reconcile.status_code == 403
+    assert reconciled.status_code == 200
+    assert reconciled.json()["status"] == "reconciled"

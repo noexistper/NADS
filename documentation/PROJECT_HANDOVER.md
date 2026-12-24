@@ -34,7 +34,7 @@ Updated: 2026-12-24
 
 1. Persist broader user model-selection/privacy policies and confirmed teams with additive migrations only; financial policy history is already persisted.
 2. Extend the verified text/plain artifact dispatch to other explicitly supported formats, schema validation, and multi-model handover without implicit binary conversion.
-3. Add per-project/provider budgets and dashboard reconciliation controls. Global policy, serialized reservations, pricing, cost provenance and bounded dashboard summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history. The dashboard exposes one-request consent separately from the persistent policy.
+3. Add per-project/provider budgets. Global policy, serialized reservations, pricing, cost provenance and bounded dashboard summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history. The dashboard exposes one-request consent separately from the persistent policy and now supports operator-gated reservation reconciliation.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
 6. Complete resource/rate-limit governance and deterministic recovery/security/budget acceptance.

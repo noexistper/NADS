@@ -143,7 +143,7 @@ function renderGeneratedMedia(elementId, result, kind) {
 
 async function refreshExecutionsAfterMedia() {
   try {
-    await Promise.all([loadExecutions(), loadExecutionCostSummary()]);
+    await Promise.all([loadExecutions(), loadExecutionCostSummary(), loadFinancialPolicy()]);
   } catch (error) {
     setConnectionStatus(`Media request completed; execution history could not refresh: ${error.message}`, "error");
   }
@@ -153,6 +153,9 @@ function setOperatorAccess(allowed) {
   canOperate = Boolean(allowed);
   byId("authorizeNextExternalCall").disabled = !canOperate;
   if (!canOperate) byId("authorizeNextExternalCall").checked = false;
+  for (const button of byId("financialReservations").querySelectorAll("button[type='submit']")) {
+    button.disabled = !canOperate;
+  }
   for (const formId of [
     "taskForm",
     "collaborationForm",
@@ -994,9 +997,10 @@ async function loadExecutionCostSummary() {
 }
 
 async function loadFinancialPolicy() {
-  const [policy, history] = await Promise.all([
+  const [policy, history, reservations] = await Promise.all([
     api("/api/v1/financial/policy"),
     api("/api/v1/financial/policy/history?limit=20"),
+    api("/api/v1/financial/reservations?limit=100"),
   ]);
   byId("externalExecutionEnabled").checked = Boolean(policy.external_execution_enabled);
   byId("maxExternalSpend").value = String(policy.max_spend_usd ?? 0);
@@ -1018,6 +1022,65 @@ async function loadFinancialPolicy() {
     appendText(item, "small", event.created_at || "time unavailable");
     appendText(item, "p", `External execution ${event.snapshot?.external_execution_enabled ? "enabled" : "disabled"}; ceiling $${event.snapshot?.max_spend_usd ?? 0}.`);
     container.append(item);
+  }
+  const reservationContainer = byId("financialReservations");
+  reservationContainer.replaceChildren();
+  for (const reservation of reservations.reservations || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${reservation.provider} / ${reservation.model_id}`);
+    appendText(item, "p", `Status: ${reservation.status}; reserved: $${reservation.reserved_usd}; actual: ${reservation.actual_cost_usd == null ? "unknown" : `$${reservation.actual_cost_usd}`}; basis: ${reservation.cost_basis || "pending"}.`);
+    appendText(item, "small", reservation.created_at || "time unavailable");
+    if (["reserved", "unknown_held"].includes(reservation.status)) {
+      const form = document.createElement("form");
+      form.className = "stack-form";
+      const amountLabel = document.createElement("label");
+      amountLabel.textContent = "Actual USD";
+      const amount = document.createElement("input");
+      amount.type = "number";
+      amount.min = "0";
+      amount.max = "1000000";
+      amount.step = "0.000001";
+      amount.required = true;
+      amountLabel.append(amount);
+      const basisLabel = document.createElement("label");
+      basisLabel.textContent = "Evidence basis";
+      const basis = document.createElement("select");
+      for (const [value, label] of [
+        ["provider_reported", "Provider reported"],
+        ["pricing_estimate", "Pricing estimate"],
+        ["known_local_api_fee", "Known local API fee"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        basis.append(option);
+      }
+      basisLabel.append(basis);
+      const submit = document.createElement("button");
+      submit.type = "submit";
+      submit.className = "button secondary";
+      submit.textContent = "Reconcile reservation";
+      submit.disabled = !canOperate;
+      form.append(amountLabel, basisLabel, submit);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!canOperate) return;
+        submit.disabled = true;
+        try {
+          await api(`/api/v1/financial/reservations/${encodeURIComponent(reservation.reservation_id)}/reconcile`, {
+            method: "POST",
+            body: JSON.stringify({ amount_usd: Number(amount.value), basis: basis.value }),
+          });
+          await Promise.all([loadFinancialPolicy(), loadExecutionCostSummary()]);
+        } catch (error) {
+          appendText(item, "p", error.message, "status-error");
+          submit.disabled = !canOperate;
+        }
+      });
+      item.append(form);
+    }
+    reservationContainer.append(item);
   }
 }
 
@@ -1484,6 +1547,7 @@ byId("taskForm").addEventListener("submit", async (event) => {
       body: JSON.stringify(payload),
     }));
     await loadCollaborations();
+    await loadFinancialPolicy();
   } catch (error) {
     showResult("taskResult", error.message);
   }
@@ -1629,6 +1693,7 @@ byId("benchmarkForm").addEventListener("submit", async (event) => {
       body: JSON.stringify(payload),
     }));
     await loadBenchmarks();
+    await loadFinancialPolicy();
   } catch (error) {
     showResult("benchmarkResult", error.message);
   }
@@ -1824,6 +1889,7 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       byId("confirmRecommendedTeamButton").disabled = true;
     }
     showResult("collaborationResult", result);
+    if (!recommendOnly) await loadFinancialPolicy();
   } catch (error) {
     if (session === dashboardSession) showResult("collaborationResult", error.message);
     return;
@@ -1880,6 +1946,7 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
     await loadWorkspaceDependencyEnvironments();
     if (generate) {
       await loadWorkspaceProposals();
+      await loadFinancialPolicy();
       setConnectionStatus("Project draft saved. Review its proposals before applying.", "success");
     } else {
       setConnectionStatus("Workspace created.", "success");
@@ -1913,6 +1980,7 @@ byId("proposalForm").addEventListener("submit", async (event) => {
         }),
       },
     );
+    await loadFinancialPolicy();
     const proposalId = generated.proposal.proposal_id;
     const proposal = await api(
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/proposals/${encodeURIComponent(proposalId)}`,
@@ -1957,6 +2025,7 @@ byId("workspaceTestForm").addEventListener("submit", async (event) => {
     }
     payload.provider = model.dataset.provider;
     payload.model = model.value;
+    payload.paid_execution_authorized = consumePaidExecutionAuthorization();
   }
   const buttons = byId("workspaceTestForm").querySelectorAll('button[type="submit"]');
   for (const button of buttons) button.disabled = true;

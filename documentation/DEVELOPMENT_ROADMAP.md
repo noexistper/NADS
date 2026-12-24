@@ -63,6 +63,8 @@ The dashboard now has a separate one-request operator authorization checkbox. It
 
 Verified Git checkpoint: `db560ff Serialize concurrent financial reservations`.
 
+The Financial Centre now lists persistent reservations and provides an operator-only reconciliation form for `reserved` and `unknown_held` records. Operators enter the actual amount and select the evidence basis; read-only requests are rejected by the API. Financial API regression includes both denied and authorized reconciliation. Full regression remains **338 passed, 10 expected skips**; `node --check frontend/app.js` passed.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

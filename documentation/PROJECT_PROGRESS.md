@@ -21,10 +21,10 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% | 50% | 5.00 |
 | Resource management | 8 | host/container monitoring/history 75%; resource admission/single inference 75%; provider limits/reservations/residency 25%; adaptive resource-aware concurrency 0% | 43.75% | 3.50 |
 | Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persisted global spend policy, reservations, reconciliation and cross-connection SQLite serialization 100% | 87.5% | 8.75 |
-| Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary and partial audit visibility 50% | 50% | 3.00 |
+| Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **52.88%** |
+| **Total** | **100** |  |  | **53.25%** |
 
 Rounded project estimate: **53%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
 
@@ -39,6 +39,7 @@ Rounded project estimate: **53%**. The criterion scores are a consistent estimat
 - Provider execution defaults to denying external providers unless explicitly authorized. Text, embeddings, image/audio/video, benchmarks, collaboration and workspace entry points carry the opt-in, and a persistent global external-call policy plus spend ceiling is also required. Reservations are made before dispatch, costs settle against them, and unknown costs hold reservations until operator reconciliation. Policy changes are durably attributed to the operator role. Background project automation remains local-only by default.
 - The dashboard exposes a distinct operator-only, one-request external execution authorization control. The authorization is cleared as soon as an execution request is composed, and recommendation-only requests do not carry it.
 - Persistent financial reservations use SQLite `BEGIN IMMEDIATE` around budget read/modify/write operations, so separate server connections cannot reserve against the same stale remaining balance. A two-repository concurrent reservation test verifies the spending ceiling.
+- Financial dashboard now lists persisted external execution reservations and offers operator-only reconciliation for active or unknown-held reservations. Reconciliation requires an amount and explicit evidence basis; read-only users cannot submit it.
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 
@@ -47,7 +48,7 @@ Rounded project estimate: **53%**. The criterion scores are a consistent estimat
 - Provider/runtime/plugin registration works through existing adapter registries, but trusted package discovery, external-agent contracts, streaming/cancellation dispatch and complete remote resource/rate-limit reports are missing.
 - Model lifecycle changes now persist with restart-safe transition snapshots, deduplication and paged retrieval. Provider/model evaluation evidence and configurable user selection/privacy policy history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters. Binary/multimodal formats, schema validation, conversion and model-to-model handover are not implemented.
-- Global external-call enablement and a spend ceiling are persistent and audited, with pre-execution reservations and reconciliation. Per-project/provider budgets, selection/privacy policies, cross-process reservation coordination and dashboard reconciliation controls remain.
+- Global external-call enablement and a spend ceiling are persistent and audited, with pre-execution reservations, cross-connection serialization, and operator reconciliation in both API and dashboard. Per-project/provider budgets and durable model-selection/privacy policies remain.
 - Resource admission and local single-inference safety exist; adaptive multi-provider concurrency and residency management remain.
 - Existing dashboards expose actual API-backed functions but do not yet provide the full live multi-project control centre.
 
@@ -63,12 +64,12 @@ Rounded project estimate: **53%**. The criterion scores are a consistent estimat
 
 ## Current milestone
 
-Persistent financial controls and dashboard authorization are verified. The dashboard can configure the global ceiling and enable policy, then authorize one inference request separately. SQLite budget reservations are serialized across connections. Per-project/provider budgets and dashboard reconciliation UI remain.
+Persistent financial controls and dashboard authorization are verified. The dashboard can configure the global ceiling and enable policy, authorize one inference request separately, inspect reservations, and reconcile held reservations with a stated amount/evidence basis. Per-project/provider budgets remain.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
-- Latest targeted financial repository/API regression: **7 passed**, including concurrent reservation serialization. The prior targeted financial/provider/API/workspace/orchestration run had **91 passed**.
+- Latest targeted financial repository/API regression: **7 passed**, including concurrent reservation serialization and operator-gated reconciliation. The prior targeted financial/provider/API/workspace/orchestration run had **91 passed**.
 - Latest targeted artifact dispatch/storage/I/O/accounting regression: **15 passed**.
 - Latest full regression: **338 passed, 10 expected skips**.
 - Live integration in this milestone: none run. `node --check frontend/app.js` passed. No paid provider requests or downloads were made.
@@ -76,7 +77,7 @@ Persistent financial controls and dashboard authorization are verified. The dash
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: `db560ff Serialize concurrent financial reservations` (parent `29246af Enforce persistent provider spending authorization`).
+- Latest Git checkpoint: `f7e62bd Record financial reservation checkpoint`; dashboard reconciliation is verified locally and pending checkpointing.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
@@ -84,7 +85,7 @@ Persistent financial controls and dashboard authorization are verified. The dash
 ## Known limitations and blockers
 
 - Artifact format negotiation, adapter dispatch, data-sharing scopes and cross-agent handover are pending.
-- Central per-request authorization is enforced and auditable. Per-model pricing, per-execution cost accounting and aggregate dashboard summary are implemented; spend budgets/reservations and configurable provider-policy history remain incomplete. No paid calls were made.
+- Central per-request authorization is enforced and auditable. Per-model pricing, per-execution cost accounting, global spend reservation/reconciliation and dashboard visibility are implemented; per-project/provider budget scopes and configurable model-selection/privacy policies remain incomplete. No paid calls were made.
 - Lifecycle transition history is persistent; model evaluation evidence history and user selection/privacy policy history are not yet implemented.
 - Generic content schemas do not yet validate JSON Schema or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
@@ -92,4 +93,4 @@ Persistent financial controls and dashboard authorization are verified. The dash
 
 ## Production readiness
 
-**Not production-ready.** Significant work remains in per-user workspace artifact ACLs, spend budget enforcement, trusted plugin boundaries, durable lifecycle/user policy, multimodal dispatch, general workflow recovery, and end-to-end security acceptance.
+**Not production-ready.** Significant work remains in per-user workspace artifact ACLs, per-project/provider budgets, trusted plugin boundaries, durable model-selection/privacy policy, multimodal dispatch, general workflow recovery, and end-to-end security acceptance.
