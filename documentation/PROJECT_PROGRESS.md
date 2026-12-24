@@ -4,8 +4,8 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 59.88% (Ollama resident-resource reporting)
-**Current verified estimate:** 59.88% (59.875 weighted points; provider-reported admission did not complete another full weighted criterion)
+**Previous checkpoint estimate:** 59.88% (provider-reported request admission)
+**Current verified estimate:** 59.88% (59.875 weighted points; local resource polling did not complete another full weighted criterion)
 **Remaining:** 40.13% (40.125 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; that arithmetic was corrected in the last checkpoint. Financial reservations now carry a stable one-way API-credential identity and support per-credential ceilings; project identity for generic workflows remains incomplete.
@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate remains **59.88%** because this checkpoint added provider-reported request admission without satisfying another complete weighted acceptance criterion. The 40.13% remaining work is unchanged. Adapters without rate reports still have no provider-specific request quota, and trusted plugins, other built-in adapter feature support, and broader orchestration acceptance remain. This is not a claim of production readiness.
+Rounded project estimate remains **59.88%** because this checkpoint added live local provider-resource polling without satisfying another complete weighted acceptance criterion. The 40.13% remaining work is unchanged. Adapters without rate reports still have no provider-specific request quota, and trusted plugins, other built-in adapter feature support, and broader orchestration acceptance remain. This is not a claim of production readiness.
 
 ## Completed
 
@@ -73,20 +73,20 @@ Rounded project estimate remains **59.88%** because this checkpoint added provid
 
 ## Current milestone
 
-Provider-reported request admission, local Ollama streaming/resident-resource reporting, manager-level cancellation, persistent job controls, and credential-scoped financial attribution are verified. Adapter-declared rate reporting must return an integer `remaining_requests`; exhausted or unknown capacity blocks dispatch before model execution. Providers without this optional report remain unsupported for provider-specific admission. Stream/provider targeted tests: **42 passed**; full regression: **374 passed, 10 expected skips**. Live Ollama resource reporting showed zero resident models; no inference was started. Pause/resume still restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
+Provider-reported request admission, local Ollama streaming/resident-resource reporting, manager-level cancellation, dashboard resource polling, persistent job controls, and credential-scoped financial attribution are verified. Adapter-declared rate reporting must return an integer `remaining_requests`; exhausted or unknown capacity blocks dispatch before model execution. Providers without this optional report remain unsupported for provider-specific admission. The dashboard polls resource-capable local adapters every 15 seconds while visible and operator-connected. Dashboard/API targeted tests: **19 passed**; full regression: **374 passed, 10 expected skips**; `node --check frontend/app.js` passed. Live Ollama resource reporting showed zero resident models; no inference was started. Pause/resume still restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**; targeted stream/provider batch: **42 passed**. Latest full regression: **374 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint. Live Ollama resource report succeeded with zero resident models; no inference was run. `git diff --check` passed.
+- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**; targeted stream/provider batch: **42 passed**; targeted dashboard/provider tests: **19 passed**. Latest full regression: **374 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint. Live Ollama resource report succeeded with zero resident models; no inference was run. `node --check frontend/app.js` and `git diff --check` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest verified implementation checkpoint: `b7dbfbf Enforce provider reported request limits`; full regression is 374 passed, 10 expected skips. Previous checkpoint `41ace10 Report resident Ollama model resources` remains preserved.
-- Latest documentation checkpoint: `fe4ffe4 Document provider admission enforcement`; previous checkpoint `d8bad92 Record Ollama residency reporting checkpoint`.
+- Latest verified implementation checkpoint: `03a708d Poll local provider resource reports in dashboard`; full regression is 374 passed, 10 expected skips. Previous checkpoint `b7dbfbf Enforce provider reported request limits` remains preserved.
+- Latest documentation checkpoint: pending commit for this dashboard milestone; previous checkpoint `5aee977 Update provider admission checkpoint reference`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Local provider resource dashboard polling (2026-12-24)
+
+- Provider health payloads now expose adapter-declared execution scope. The dashboard uses those dynamic fields to refresh resource reports every 15 seconds only for local providers that declare resource reporting, while the operator dashboard is visible.
+- Targeted provider/dashboard tests: **19 passed**; `node --check frontend/app.js` passed. Full regression: **374 passed, 10 expected skips**. No external provider report or inference was triggered by this polling path.
+- This provides current resident-model reports where adapters support them; it does not replace host-wide resource history or add controls to load/unload models.
+
 ## Provider-reported request admission (2026-12-24)
 
 - ProviderManager checks verified rate-limit reporters before text, streaming, embedding, transcription, speech, and video execution. A report must provide a non-negative integer `remaining_requests`; zero or unknown capacity denies dispatch before model execution. Optional report failures also fail closed for that adapter.
