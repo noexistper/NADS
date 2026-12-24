@@ -613,12 +613,13 @@ def test_project_generation_saves_plan_and_reviewable_proposals(monkeypatch, tmp
     workspace_id = draft["workspace"]["workspace_id"]
     assert draft["workspace"]["plan_count"] == 1
     path = f"/api/v1/workspaces/{workspace_id}/proposals"
-    proposals = client.get(path, headers=viewer).json()["proposals"]
+    assert client.get(path, headers=viewer).status_code == 403
+    proposals = client.get(path, headers=admin).json()["proposals"]
     assert {item["path"] for item in proposals} == {"src/tool.py", "tests/test_tool.py"}
     assert all(item["status"] == "proposed" for item in proposals)
     first = draft["proposals"][0]
     url = f"{path}/{first['proposal_id']}"
-    assert client.get(url, headers=viewer).json()["content"] == "VALUE = 42\n"
+    assert client.get(url, headers=admin).json()["content"] == "VALUE = 42\n"
     with pytest.raises(WorkspaceNotFoundError):
         service.read_file(workspace_id, "src/tool.py")
     assert client.post(f"{url}/apply", headers=admin).status_code == 200

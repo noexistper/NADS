@@ -42,7 +42,9 @@ class WorkspaceService:
         self.root = self.root.resolve()
         self._lock = RLock()
 
-    def create(self, name: str, description: str = "") -> dict[str, Any]:
+    def create(
+        self, name: str, description: str = "", *, owner_id: str | None = None,
+    ) -> dict[str, Any]:
         normalized_name = name.strip()
         if not normalized_name:
             raise ValueError("Workspace name must not be empty.")
@@ -57,6 +59,7 @@ class WorkspaceService:
             "description": description.strip(),
             "status": "initialized",
             "created_at": created_at,
+            "owner_id": owner_id,
         }
 
         with tempfile.TemporaryDirectory(
@@ -95,12 +98,13 @@ class WorkspaceService:
         files: list[tuple[str, str]],
         provider: str,
         model: str,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
         """Publish a new workspace only after its plan and proposals are saved."""
         self.root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".generating-", dir=self.root) as staging:
             draft = WorkspaceService(staging)
-            workspace = draft.create(name, description)
+            workspace = draft.create(name, description, owner_id=owner_id)
             workspace_id = workspace["workspace_id"]
             project_path = draft._workspace_directory(workspace_id)
             seen = {("readme.md",)}
@@ -147,6 +151,25 @@ class WorkspaceService:
             key=lambda workspace: workspace["created_at"],
             reverse=True,
         )
+
+    def owner_id(self, workspace_id: str) -> str | None:
+        """Return the private owner key without exposing it in workspace responses."""
+        workspace_path = self._workspace_directory(workspace_id)
+        metadata_path = workspace_path / ".nads" / "workspace.json"
+        if metadata_path.is_symlink() or not metadata_path.is_file():
+            raise WorkspaceNotFoundError(workspace_id)
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict) or metadata.get("workspace_id") != workspace_id:
+            raise ValueError("Workspace metadata ID does not match its directory.")
+        owner_id = metadata.get("owner_id")
+        return owner_id if isinstance(owner_id, str) else None
+
+    def list_for_owner(self, owner_id: str | None) -> list[dict[str, Any]]:
+        """List owned workspaces plus legacy ownerless workspaces for recovery."""
+        return [
+            workspace for workspace in self.list_all()
+            if self.owner_id(workspace["workspace_id"]) in {None, owner_id}
+        ]
 
     def get(self, workspace_id: str) -> dict[str, Any]:
         if not WORKSPACE_ID_PATTERN.fullmatch(workspace_id):

@@ -10,7 +10,7 @@ import zipfile
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
@@ -48,10 +48,30 @@ from app.schemas.content import UniversalInputEnvelope
 from app.schemas.model import ModelRecord
 
 
+async def enforce_workspace_owner(
+    request: Request,
+    role: str = Depends(require_api_key),
+) -> None:
+    """Keep newly owned workspaces scoped to their creating credential identity."""
+    workspace_id = request.path_params.get("workspace_id")
+    if not workspace_id or role == "admin":
+        return
+    try:
+        workspace = workspace_service.get(workspace_id)
+    except (WorkspaceNotFoundError, OSError, ValueError):
+        # Preserve each endpoint's existing not-found/error response.
+        return
+    owner_lookup = getattr(workspace_service, "owner_id", None)
+    owner_id = owner_lookup(workspace_id) if callable(owner_lookup) else workspace.get("owner_id")
+    principal_id = get_current_principal_id()
+    if owner_id and owner_id != principal_id:
+        raise HTTPException(status_code=403, detail="Workspace access is not authorized for this credential.")
+
+
 router = APIRouter(
     prefix="/api/v1/workspaces",
     tags=["Development Workspaces"],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_api_key), Depends(enforce_workspace_owner)],
 )
 workspace_context_retriever = WorkspaceContextRetriever()
 artifact_dispatch_service = ArtifactDispatchService(artifact_repository, provider_manager)
@@ -1722,6 +1742,7 @@ async def generate_project(request: ProjectGenerationRequest):
             [(file.path, file.content) for file in project.files],
             result.provider,
             result.model_id,
+            get_current_principal_id(),
         )
     except ValueError as error:
         raise HTTPException(status_code=502, detail="The provider returned an invalid project draft.") from error
@@ -1735,14 +1756,20 @@ def create_workspace(request: WorkspaceCreateRequest):
         return workspace_service.create(
             name=request.name,
             description=request.description,
+            owner_id=get_current_principal_id(),
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/")
-def list_workspaces():
-    workspaces = workspace_service.list_all()
+def list_workspaces(role: str = Depends(require_api_key)):
+    principal_id = get_current_principal_id()
+    # Legacy ownerless workspaces remain visible for backwards-compatible recovery.
+    workspaces = (
+        workspace_service.list_all() if role == "admin"
+        else workspace_service.list_for_owner(principal_id)
+    )
     return {"count": len(workspaces), "workspaces": workspaces}
 
 

@@ -557,6 +557,13 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Added deterministic tests for image conversion, audio transcription, absent consent, inferred-only capabilities, and tampered bytes. Targeted artifact/provider tests: 72 passed; full regression: 437 passed, 10 expected skips.
 - This does not complete multimodal transfer: image/audio outputs, speech/video artifact inputs, generalized format conversion, and multi-stage cross-modal orchestration remain open. Weighted project completion is unchanged at 69.50%.
 
+## Credential-scoped workspace ownership checkpoint (2026-12-24)
+
+- New workspaces and generated-project workspaces persist the authenticated creator's one-way API-credential identity in private workspace metadata. It is not included in ordinary workspace API responses.
+- A router-level authorization dependency checks every workspace-scoped API path. A non-admin credential can access its own workspace; administrators retain cross-owner recovery access. Non-admin workspace listings exclude other credential owners. Ownerless legacy workspaces remain accessible for recovery rather than receiving an unverified owner assignment.
+- A deterministic API test verifies private owner metadata, cross-credential denial/list filtering, and admin recovery. Targeted workspace/API/security tests: 36 passed. Full regression: 438 passed, 10 expected skips.
+- This is credential-scoped ownership, not human account management. Ownership transfer, shared memberships, ownership migration for old workspaces, and owner-aggregated financial attribution remain incomplete; overall weighted completion is unchanged pending full regression and broader acceptance.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

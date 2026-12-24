@@ -8,6 +8,7 @@ import app.api.workspaces as workspace_api
 from app.schemas.content import ArtifactReference
 from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
 from app.workspaces.service import WorkspaceNotFoundError
+from app.workspaces.service import WorkspaceService
 
 
 def make_client():
@@ -123,6 +124,39 @@ def test_workspace_artifact_retrieval_requires_operator_role(monkeypatch):
         headers={"Authorization": "Bearer artifact-reader-key"},
     )
     assert response.status_code == 403
+
+
+def test_workspace_owner_is_private_and_enforced_for_non_admin_credentials(monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "workspace-owner-a")
+    monkeypatch.setenv("NADS_API_KEY", "workspace-admin")
+    monkeypatch.delenv("NADS_READONLY_API_KEY", raising=False)
+    service = WorkspaceService(tmp_path / "workspaces")
+    monkeypatch.setattr(workspace_api, "workspace_service", service)
+    client = make_client()
+
+    created = client.post(
+        "/api/v1/workspaces/", headers={"Authorization": "Bearer workspace-owner-a"},
+        json={"name": "Private workspace"},
+    )
+    assert created.status_code == 200
+    workspace = created.json()
+    assert "owner_id" not in workspace
+
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "workspace-owner-b")
+    denied = client.get(
+        f"/api/v1/workspaces/{workspace['workspace_id']}",
+        headers={"Authorization": "Bearer workspace-owner-b"},
+    )
+    assert denied.status_code == 403
+    listing = client.get("/api/v1/workspaces/", headers={"Authorization": "Bearer workspace-owner-b"})
+    assert listing.status_code == 200
+    assert listing.json()["workspaces"] == []
+
+    admin = client.get(
+        f"/api/v1/workspaces/{workspace['workspace_id']}",
+        headers={"Authorization": "Bearer workspace-admin"},
+    )
+    assert admin.status_code == 200
 
 
 def test_workspace_artifact_dispatch_forwards_two_explicit_approval_flags(monkeypatch):

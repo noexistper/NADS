@@ -11,6 +11,12 @@ Updated: 2026-12-24
 - Binary outputs, speech/video artifact inputs, general format conversion, and multi-stage cross-modal workflow acceptance remain incomplete.
 - Latest implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; full regression **437 passed, 10 expected skips**.
 
+## Current workspace ownership work
+
+- New workspaces persist a private one-way owner identity derived from the authenticated API credential. The workspace router centrally rejects access from a different non-admin credential, filters new workspaces in non-admin listings, and keeps admin recovery access. Owner identity is omitted from normal workspace response payloads.
+- Generated projects receive the authenticated creator identity as well. Legacy workspaces without owner metadata remain available to all credentials for recovery and backward compatibility.
+- Workspace/API/security targeted tests: **36 passed**; full regression: **438 passed, 10 expected skips**. This is credential-scoped ownership, not human account management, and does not yet provide transfer, shared membership, or project-wide financial attribution views.
+
 ## Current resource admission checkpoint
 
 - ProviderManager now applies a one-at-a-time local inference gate across generation, streaming, embeddings, audio transcription, speech and video. Waiting calls are observed as queued and active calls as working. A cancelled queued stream removes its waiter and releases no leaked permit; model unload remains fenced against active calls.
