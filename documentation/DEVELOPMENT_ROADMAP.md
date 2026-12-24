@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Provider execution dispatch milestone (2026-12-24)
+
+- Connected the normalized provider stream interface to `ProviderManager`, the operator SSE API, persistent execution accounting, external authorization and global/scoped financial reservations. Stream text, terminal usage/cost/finish metadata and cancellation are normalized; bounded event/output limits and sanitized failures are enforced.
+- Added capability-gated resource, usage and pricing report dispatch with bounded, redacted payloads, protected API routes and dashboard report controls. Unsupported reports are reported as unsupported rather than inferred from discovery.
+- Synthetic adapter/API/security tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. `node --check frontend/app.js` passed. No paid request, inference, download, or deployment.
+- Limitation: current built-in adapters do not implement optional streaming/report methods. Provider rate-limit interfaces, trusted explicit plugin onboarding and external-agent interop remain. Active stream cancellation is process-local; restart recovery for an in-flight stream is not provided.
+
 ## Periodic scoped budget milestone (2026-12-24)
 
 - Provider, model, and project/workspace budget scopes now support recurring lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows. A later window is seeded from the latest configured cap automatically, while previous usage remains in history.
@@ -242,7 +249,7 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 
 - `BaseProvider.adapter_contract()` exposes a versioned, open protocol label, adapter operations, and explicit streaming/cancellation/resource/usage/pricing support flags. Provider-specific operations can be declared without changing allocator logic.
 - Provider list/health and model lifecycle views expose adapter contract metadata without credentials. Built-in adapters identify their protocol family; these labels describe adapters, not a closed model/provider allowlist.
-- Flags and operation declarations are not implementation proof. Generic streaming, cancellation, resource reporting, price/usage normalization and external-agent dispatch remain incomplete.
+- Historical at this checkpoint: flags and operation declarations alone were not implementation proof. ProviderManager stream/cancel and resource/usage/pricing dispatch were connected in the later provider execution dispatch milestone above. External-agent dispatch, rate limits and built-in provider implementations remain incomplete.
 - Targeted provider/lifecycle/dashboard suite: 37 passed. Full regression: 312 passed, 10 expected skips. No paid calls, downloads or live inference were made.
 
 ## Recommendation and confirmation checkpoint (2026-12-24)

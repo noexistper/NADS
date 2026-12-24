@@ -81,7 +81,11 @@ class BaseProvider(ABC):
     def stream_generate(
         self, model: str, prompt: str, **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Yield provider-specific stream events when implemented by an adapter."""
+        """Yield normalized `delta` events, followed by one `completed` event.
+
+        Delta events use `{"type": "delta", "text": "..."}`. The terminal
+        event can carry usage, finish_reason, provider_metadata, and cost_usd.
+        """
         raise NotImplementedError(f"Provider {self.provider_name} does not support streaming.")
 
     async def cancel_execution(self, execution_id: str) -> bool:

@@ -9,6 +9,7 @@ Provider adapter contract checks prevent false support claims. ProviderManager n
 Financial policy provides persistent provider/model/project ceilings and links reservations to all configured scopes. Workspace-bound model calls carry their workspace scope. Unknown cost holds reservations until operator reconciliation. The current adapter milestone adds authorized, budget-reserved stream dispatch, provider cancellation, and bounded/redacted report dispatch. Per-user budgets and project scope for generic non-workspace calls remain open work. Latest full regression: **362 passed, 10 expected skips**.
 
 - Branch: `main`
+- Latest implementation commit: `212f35b Dispatch provider streaming and reports`; this handover/doc checkpoint records the verified follow-up. Overall weighted completion rose from **58.00%** to **59.88%**; **40.13%** remains.
 - Latest full regression: **362 passed, 10 expected skips**. Provider dispatch/API/security targeted tests: **47 passed**; financial scoped-budget suite: **14 passed**. Live restricted Docker runtime tests: **9 passed**; Ollama `0.40.25` and Docker Engine `29.10.2` health checks responded. `node --check frontend/app.js` passed.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries separate reported, estimated, local API-fee and unknown records. A persistent global external-execution toggle and USD ceiling now gate provider dispatch with reservations, settlement, unknown-cost holds, operator reconciliation, and policy history; targeted financial/API/provider tests passed 92. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
@@ -37,13 +38,14 @@ Financial policy provides persistent provider/model/project ceilings and links r
 
 ## Current task and order
 
-1. Persist confirmed teams and provider/model-version measured evaluation provenance with additive changes; deterministic model evidence snapshots and global model-selection/financial policy histories are persisted.
-2. Extend artifact support beyond text/plain with trusted schema/runtime adapters and explicit multi-model handover; the text path has bounded schema validation.
-3. Add per-project/provider budgets. Global policy, serialized reservations, pricing, cost provenance and bounded dashboard summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history. The dashboard exposes one-request consent separately from the persistent policy and supports operator-gated reservation reconciliation. Model-selection policy constraints are persisted and enforced centrally.
-4. Complete the adapter contract with rate-limit interfaces, trusted explicit plugin discovery, external-agent interop, and built-in adapter implementations for available stream/cancel/report capabilities.
-5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
-6. Complete resource/rate-limit governance and deterministic recovery/security/budget acceptance.
-7. Run authorized local integration checks only when relevant; do not retry exhausted Qwen coding sessions.
+1. Add provider rate-limit contracts and policy-aware request admission. Keep discovery separate from execution proof and deny unsupported/unknown limit states safely.
+2. Add trusted explicit provider/runtime/plugin onboarding and external-agent interop without auto-loading packages.
+3. Extend typed artifact contracts and secure multi-model handover beyond text/plain.
+4. Add per-user financial attribution and reliable project attribution for generic workflows; preserve atomic reservations and no-paid-call defaults.
+5. Expand heterogeneous team selection, role assignment, dependency orchestration and durable failure recovery.
+6. Improve resource residency, reuse, idle detection, safe unloading and resource-aware scheduling under the current one-inference laptop policy.
+7. Complete dashboard controls, deterministic general-purpose acceptance, security verification and final project audit.
+8. Run authorized local integration checks only when relevant; do not retry exhausted Qwen coding sessions.
 
 ## Safety and external blockers
 

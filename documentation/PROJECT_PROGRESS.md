@@ -4,7 +4,7 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 58% (58.00 weighted points)
+**Previous checkpoint estimate:** 58.00% (last verified before this milestone)
 **Current verified estimate:** 59.88% (59.875 weighted points)
 **Remaining:** 40.13% (40.125 weighted points)
 
@@ -66,17 +66,17 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 2. Extend durable lifecycle history to provider/model evaluation evidence; add per-user policy changes and approvals as an auditable timeline.
 3. Extend global selection policy with user/project/provider scopes, privacy/data-sharing policy and revocation; global constraints and per-request external execution authorization are enforced.
 4. Add user-aware budgets and propagate reliable project identity to non-workspace workflows; provider/model/workspace lifetime, daily, and monthly budgets are implemented.
-5. Trusted explicit plugin mechanism, external-agent interfaces, execution streaming/cancel and provider rate-limit contracts.
+5. Trusted explicit plugin mechanism, external-agent interfaces, provider rate-limit contracts, and built-in adapter implementations for provider features.
 6. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
 7. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
 
 ## Current milestone
 
-Provider stream/cancel/report dispatch is the current milestone after recurring financial budgets. Synthetic adapters and API checks verify normalized event flow, cancellation, reports, authorization, redaction, and dashboard controls. Built-in adapters, rate-limit reporting, and trusted plugin onboarding remain.
+The provider stream/cancel/report dispatch milestone is verified. Synthetic adapters and API checks verify normalized event flow, cancellation, reports, authorization, redaction, and dashboard controls. Next: rate-limit contracts, trusted adapter/plugin onboarding, and per-user financial attribution. Built-in adapters do not currently implement the optional stream/report operations.
 
 ## Test and integration status
 
-- Regression at starting checkpoint: **317 passed, 10 expected skips**.
+- Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
 - Provider dispatch/API/security targeted tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
@@ -84,7 +84,7 @@ Provider stream/cancel/report dispatch is the current milestone after recurring 
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: provider stream/cancel/report dispatch changes and tests are in the current milestone; last committed checkpoint is `5fb2119 Make periodic budget keys collision safe`.
+- Latest source checkpoint: `212f35b Dispatch provider streaming and reports`; the normalized stream contract documentation and milestone record are being finalized in the current checkpoint.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
