@@ -7,7 +7,7 @@ Updated: 2026-12-24
 - Selection policies support a credential-specific override with fallback to the existing global policy. API updates by non-admin operators are scoped to their credential; administrators continue to manage the global default.
 - Provider execution authorization, model allocation, intelligence execution, and collaboration planning resolve the active credential's policy. Policy history is scoped to the caller plus the global default; unrelated users' policy snapshots are not returned.
 - Targeted selection-policy/allocator/provider/job tests: **77 passed**; full regression: **443 passed, 10 expected skips**. Financial provider authorization remains platform-wide with existing credential-scoped budget ceilings. Human account and team membership are not implemented.
-- Implementation checkpoint pending.
+- Implementation checkpoint: `20ad3e1 Add credential-scoped model selection policies`; documentation checkpoint: `8a3bb14 Record per-credential model policy validation`.
 
 ## Current benchmark-history ownership
 

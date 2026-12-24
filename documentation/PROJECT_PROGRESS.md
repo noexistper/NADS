@@ -132,8 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: pending credential-scoped selection-policy checkpoint.
+- Latest implementation checkpoint: `20ad3e1 Add credential-scoped model selection policies`.
 - Latest full regression: **443 passed, 10 expected skips**; latest targeted selection-policy/allocator/provider/job tests: **77 passed**.
+- Latest documentation checkpoint: `8a3bb14 Record per-credential model policy validation`.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 
 ## Known limitations and blockers
