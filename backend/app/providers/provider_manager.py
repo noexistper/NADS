@@ -129,6 +129,15 @@ class ProviderManager:
             return {
                 "provider": provider.provider_name,
                 "registered": True,
+                "adapter_contract": (
+                    provider.adapter_contract()
+                    if callable(getattr(provider, "adapter_contract", None))
+                    else {
+                        "contract_version": "unknown",
+                        "protocol": "unspecified",
+                        "operations": ["generation", "discovery", "connectivity"],
+                    }
+                ),
                 "authentication_status": authentication,
                 "connectivity": {
                     "state": "available" if available else "unavailable",

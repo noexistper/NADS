@@ -18,6 +18,7 @@ NADS is a general-purpose Intelligent AI Model Management and Orchestration Plat
 | Platform acceptance | Partial: deterministic provider/orchestration tests and local inference/runtime checks exist; recent coding demonstrations have unresolved requirement validation. | Prioritize deterministic multi-provider platform acceptance and local Ollama integration separately. Preserve failed sessions for later authorized-model evaluation; do not retry exhausted Qwen tasks as a platform gate. |
 | Universal schema and extensibility | Partial: the persistent registry and `ProviderManager.register` are dynamic, and input/output format labels are preserved. Capability fields and provider type labels were previously closed vocabularies. | Keep capability definitions open, support plugin/entry-point discovery with an explicit trust boundary, add generic typed execution envelopes and runtime/external-agent adapter contracts. |
 | Independent lifecycle | Partial: provider auth/configuration, health, explicit discovery results, inventory status, capability evidence, and adapter readiness are separately reported. | Persist model-level lifecycle transitions and add user policy, resource residency, task assignment and execution histories as independent dimensions. |
+| Adapter contract | Partial: a common contract reports protocol identity, registered operations and declared optional support. | Implement execution dispatch for streaming/cancellation and standardized resource, usage, pricing, authentication and external-agent protocols; validate claims against operations. |
 
 ## Architecture direction
 
@@ -148,6 +149,13 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Dashboard provider cards show auth, readiness, and discovery state. Inventory rows expose the lifecycle snapshot action.
 - Targeted lifecycle/provider/dashboard suite: 36 passed. Full regression: 311 passed, 10 expected skips. No live provider calls were made.
 - Lifecycle transition history is not yet durable; provider connectivity cache is process-local. See `PROJECT_HANDOVER.md` for the current completion checklist and next dependencies.
+
+## Adapter contract checkpoint (2026-12-24)
+
+- `BaseProvider.adapter_contract()` exposes a versioned, open protocol label, adapter operations, and explicit streaming/cancellation/resource/usage/pricing support flags. Provider-specific operations can be declared without changing allocator logic.
+- Provider list/health and model lifecycle views expose adapter contract metadata without credentials. Built-in adapters identify their protocol family; these labels describe adapters, not a closed model/provider allowlist.
+- Flags and operation declarations are not implementation proof. Generic streaming, cancellation, resource reporting, price/usage normalization and external-agent dispatch remain incomplete.
+- Targeted provider/lifecycle/dashboard suite: 37 passed. Full regression: 312 passed, 10 expected skips. No paid calls, downloads or live inference were made.
 
 ## Resume checkpoint
 

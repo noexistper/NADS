@@ -14,6 +14,7 @@ class HuggingFaceProvider(BaseProvider):
     """Hugging Face Inference Providers chat-completion adapter."""
 
     provider_name = "huggingface"
+    provider_protocol = "huggingface-inference"
 
     def authentication_status(self) -> str:
         return "configured" if self.token else "required"

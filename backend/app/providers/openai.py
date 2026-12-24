@@ -13,6 +13,7 @@ OPENAI_BASE_URL = "https://api.openai.com/v1"
 class OpenAIProvider(BaseProvider):
 
     provider_name = "openai"
+    provider_protocol = "openai-chat-completions"
 
     def authentication_status(self) -> str:
         return "configured" if self.api_key else "required"

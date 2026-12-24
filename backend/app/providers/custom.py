@@ -12,6 +12,7 @@ class CustomProvider(BaseProvider):
     """OpenAI-compatible chat adapter for explicitly registered endpoints."""
 
     provider_name = "custom"
+    provider_protocol = "openai-compatible-http"
 
     def authentication_status(self) -> str:
         return "optional_configured" if os.getenv("CUSTOM_PROVIDER_API_KEY") else "optional_absent"

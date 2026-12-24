@@ -24,6 +24,7 @@ def _configured_context_limit() -> int:
 class OllamaProvider(BaseProvider):
 
     provider_name = "ollama"
+    provider_protocol = "ollama-rest"
 
     def authentication_status(self) -> str:
         return "not_required"

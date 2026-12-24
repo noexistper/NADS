@@ -14,6 +14,7 @@ class GeminiProvider(BaseProvider):
     """Google Gemini Developer API adapter using REST generateContent."""
 
     provider_name = "gemini"
+    provider_protocol = "gemini-generate-content"
 
     def authentication_status(self) -> str:
         return "configured" if self.api_key else "required"

@@ -154,6 +154,14 @@ async def get_model_lifecycle(model_id: str):
         scope = provider.availability_scope() if provider is not None else "unknown"
     except Exception:
         scope = "unknown"
+    try:
+        adapter_contract = (
+            provider.adapter_contract()
+            if provider is not None and callable(getattr(provider, "adapter_contract", None))
+            else {"contract_version": "unknown", "protocol": "unspecified", "operations": []}
+        )
+    except Exception:
+        adapter_contract = {"contract_version": "unknown", "protocol": "unspecified", "operations": []}
     evaluation = model_evaluator.evaluate(model)
 
     if provider is None:
@@ -195,6 +203,7 @@ async def get_model_lifecycle(model_id: str):
             "provider": model.provider,
             "provider_type": model.provider_type,
             "endpoint_configured": bool(model.api_endpoint),
+            "adapter_contract": adapter_contract,
         },
         "authentication": {
             "state": authentication,

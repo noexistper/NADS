@@ -14,6 +14,7 @@ class AnthropicProvider(BaseProvider):
     """Anthropic Messages API adapter using the shared provider contract."""
 
     provider_name = "anthropic"
+    provider_protocol = "anthropic-messages"
 
     def authentication_status(self) -> str:
         return "configured" if self.api_key else "required"

@@ -17,6 +17,13 @@ class BaseProvider(ABC):
     """
 
     provider_name: str = "unknown"
+    provider_protocol: str = "unspecified"
+    adapter_operations: tuple[str, ...] = ()
+    supports_streaming: bool = False
+    supports_cancellation: bool = False
+    supports_resource_reporting: bool = False
+    supports_usage_reporting: bool = False
+    supports_pricing_reporting: bool = False
 
     @abstractmethod
     async def is_available(self) -> bool:
@@ -30,6 +37,31 @@ class BaseProvider(ABC):
     def availability_scope(self) -> str:
         """Describe what a successful availability check establishes."""
         return "provider_endpoint_probe"
+
+    def adapter_contract(self) -> dict[str, Any]:
+        """Describe adapter interfaces without asserting model support."""
+        operations = set(self.adapter_operations)
+        for operation, method_name in (
+            ("generation", "generate"),
+            ("embeddings", "embed"),
+            ("audio_transcription", "transcribe_audio"),
+            ("speech_generation", "synthesize_speech"),
+            ("video_generation", "generate_video"),
+        ):
+            implementation = getattr(type(self), method_name, None)
+            base_implementation = getattr(BaseProvider, method_name, None)
+            if implementation is not None and implementation is not base_implementation:
+                operations.add(operation)
+        return {
+            "contract_version": "1",
+            "protocol": self.provider_protocol,
+            "operations": sorted(operations),
+            "streaming": bool(self.supports_streaming),
+            "cancellation": bool(self.supports_cancellation),
+            "resource_reporting": bool(self.supports_resource_reporting),
+            "usage_reporting": bool(self.supports_usage_reporting),
+            "pricing_reporting": bool(self.supports_pricing_reporting),
+        }
 
     @abstractmethod
     async def discover_models(self) -> list[dict[str, Any]]:
@@ -93,10 +125,11 @@ class BaseProvider(ABC):
             f"Provider {self.provider_name} does not support video generation."
         )
 
-    def get_provider_info(self) -> dict[str, str]:
+    def get_provider_info(self) -> dict[str, Any]:
         return {
             "provider": self.provider_name,
             "type": "ai_provider",
             "authentication_status": self.authentication_status(),
             "availability_scope": self.availability_scope(),
+            "adapter_contract": self.adapter_contract(),
         }

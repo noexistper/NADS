@@ -1,6 +1,7 @@
 import asyncio
 
 from app.providers.provider_manager import ProviderManager
+from app.providers.base import BaseProvider
 
 
 class MockProvider:
@@ -109,6 +110,37 @@ def test_provider_health_separates_authentication_discovery_and_connectivity():
     assert status["discovery"]["state"] == "not_run"
     assert status_after_discovery["discovery"]["state"] == "succeeded"
     assert status_after_discovery["discovery"]["model_count"] == 0
+
+
+def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets():
+    class SyntheticAdapter(BaseProvider):
+        provider_name = "private-protocol"
+        provider_protocol = "lab-wire-v3"
+        adapter_operations = ("trajectory_forecasting",)
+        supports_streaming = True
+        supports_cancellation = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "synthetic"}
+
+        async def embed(self, model, inputs, **kwargs):
+            return {"embeddings": [[1.0]]}
+
+    adapter = SyntheticAdapter()
+    contract = adapter.adapter_contract()
+
+    assert contract["protocol"] == "lab-wire-v3"
+    assert contract["operations"] == ["embeddings", "generation", "trajectory_forecasting"]
+    assert contract["streaming"] is True
+    assert contract["cancellation"] is True
+    assert "api_key" not in contract
+    assert "token" not in contract
 
 
 def test_openai_response_is_normalized_without_losing_provider_metadata(
