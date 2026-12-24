@@ -165,6 +165,8 @@ def make_media_artifacts(media_type, content):
     artifacts.content = content
 
     def get(workspace_id, artifact_id):
+        if workspace_id == "workspace-a" and artifact_id.startswith("artifact:output"):
+            return artifacts.created.get(artifact_id)
         if workspace_id != "workspace-a" or artifact_id != "artifact:input01":
             return None
         return {
@@ -276,6 +278,72 @@ def test_binary_artifact_rejects_content_digest_mismatch_before_provider_call():
             ]), data_sharing_authorized=True,
         ))
     assert providers.calls == []
+
+
+@pytest.mark.parametrize("media_type,capability,content_kind", [
+    ("image/png", "vision", "image"),
+    ("audio/wav", "audio", "audio"),
+])
+def test_heterogeneous_pipeline_hands_media_result_to_text_model_as_verified_artifact(
+    media_type, capability, content_kind,
+):
+    media_bytes = b"synthetic typed media"
+    artifacts, reference = make_media_artifacts(media_type, media_bytes)
+
+    class VisionThenTextProviders:
+        def __init__(self):
+            self.calls = []
+
+        def get_provider(self, provider):
+            class Adapter:
+                def adapter_contract(self):
+                    return {
+                        "image_input": True,
+                        "operations": ["generation", "image_input", "audio_transcription"],
+                    }
+            return Adapter() if provider == "private-provider" else None
+
+        async def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            response = "A blue geometric shape." if kwargs.get("image_data_urls") else "The image contains a blue shape."
+            return ExecutionResult(
+                provider=kwargs["provider_name"], model_id=kwargs["model"], response=response,
+            )
+
+        async def transcribe_audio(self, **kwargs):
+            self.calls.append(kwargs)
+            return ExecutionResult(
+                provider=kwargs["provider_name"], model_id=kwargs["model"],
+                response="A train horn sounds.",
+            )
+
+    providers = VisionThenTextProviders()
+    initial_parts = []
+    if content_kind == "image":
+        initial_parts.append({
+            "content_kind": "text", "format": "text/plain", "inline_data": "Describe the image.",
+        })
+    initial_parts.append({
+        "content_kind": content_kind, "format": media_type,
+        "media_type": media_type, "artifact": reference.model_dump(),
+    })
+    result = asyncio.run(ArtifactDispatchService(artifacts, providers).dispatch_pipeline(
+        workspace_id="workspace-a",
+        models=[make_media_model(media_type, capability=capability), make_model(artifact_reference=True)],
+        envelope=UniversalInputEnvelope(parts=initial_parts),
+        data_sharing_authorized=True,
+    ))
+
+    assert result["success"] is True
+    if content_kind == "image":
+        assert providers.calls[0]["image_data_urls"][0].startswith("data:image/png;base64,")
+        assert providers.calls[1]["prompt"] == "A blue geometric shape."
+    else:
+        assert providers.calls[0]["audio"] == media_bytes
+        assert providers.calls[1]["prompt"] == "A train horn sounds."
+    assert [stage["index"] for stage in result["stages"]] == [0, 1]
+    assert len(artifacts.saved) == 2  # vision result and text result
+    assert result["output"]["parts"][0]["format"] == "text/plain"
 
 
 class PrivateRecordAdapter:
