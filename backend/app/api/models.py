@@ -1,9 +1,12 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timezone
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
 from app.intelligence.model_registry import model_registry
+from app.intelligence.model_evaluator import model_evaluator
+from app.providers import provider_manager
 from app.schemas.model import (
     CustomModelRegistration,
     ModelRecord,
@@ -123,6 +126,96 @@ async def register_custom_model(request: CustomModelRegistration):
     model_registry.register(model)
 
     return model.model_dump(mode="json")
+
+
+@router.get("/{model_id:path}/lifecycle")
+async def get_model_lifecycle(model_id: str):
+    stored = model_repository.get(model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    try:
+        model = ModelRecord.model_validate(stored)
+    except Exception as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Stored model record is not valid for lifecycle evaluation.",
+        ) from error
+
+    provider = provider_manager.get_provider(model.provider)
+    observed_at = datetime.now(timezone.utc).isoformat()
+    connectivity = provider_manager.availability_details(model.provider)
+    try:
+        authentication = (
+            provider.authentication_status() if provider is not None else "adapter_missing"
+        )
+    except Exception:
+        authentication = "unknown"
+    try:
+        scope = provider.availability_scope() if provider is not None else "unknown"
+    except Exception:
+        scope = "unknown"
+    evaluation = model_evaluator.evaluate(model)
+
+    if provider is None:
+        readiness = "adapter_missing"
+        reason = "No execution adapter is registered for the model provider."
+    elif model.status not in {ModelStatus.AVAILABLE, ModelStatus.DEPLOYED}:
+        readiness = "model_not_available"
+        reason = f"Inventory status is {model.status.value}."
+    elif authentication == "required":
+        readiness = "authentication_required"
+        reason = "Provider credentials are not configured."
+    elif scope == "configuration_only":
+        readiness = "connectivity_unverified"
+        reason = "The adapter only confirms local endpoint configuration."
+    elif connectivity["state"] == "unknown":
+        readiness = "connectivity_unknown"
+        reason = "No recent explicit provider connectivity check is recorded."
+    elif connectivity["state"] == "unavailable":
+        readiness = "provider_unavailable"
+        reason = "The latest provider connectivity check failed."
+    elif authentication == "unknown":
+        readiness = "authentication_unknown"
+        reason = "The adapter does not report authentication configuration state."
+    else:
+        readiness = "ready_to_attempt"
+        reason = "Provider connectivity and configuration are available; model inference has not been tested here."
+
+    return {
+        "model_id": model.model_id,
+        "snapshot_at": observed_at,
+        "discovery": {
+            "state": "registered",
+            "first_discovered_at": stored.get("first_discovered_at"),
+            "last_inventory_update": stored.get("last_updated_at"),
+            "inventory_status": model.status.value,
+        },
+        "configuration": {
+            "state": "configured" if provider is not None else "adapter_missing",
+            "provider": model.provider,
+            "provider_type": model.provider_type,
+            "endpoint_configured": bool(model.api_endpoint),
+        },
+        "authentication": {
+            "state": authentication,
+            "credential_material_exposed": False,
+        },
+        "connectivity": {**connectivity, "scope": scope},
+        "runtime_availability": {
+            "state": model.status.value,
+            "source": "persistent_model_inventory",
+        },
+        "capability_evaluation": evaluation["capability_evidence"],
+        "execution_readiness": {
+            "state": readiness,
+            "reason": reason,
+            "inference_tested": False,
+        },
+        "authorization": {
+            "state": "operator_required_for_execution",
+            "paid_usage_authorized": False,
+        },
+    }
 
 
 # Individual model lookup.

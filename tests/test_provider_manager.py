@@ -88,6 +88,29 @@ def test_provider_manager_registers_and_executes_unlisted_adapter_identity():
     assert result.response == "synthetic result"
 
 
+def test_provider_health_separates_authentication_discovery_and_connectivity():
+    manager = ProviderManager()
+
+    class ConfiguredProvider(MockProvider):
+        def authentication_status(self):
+            return "configured"
+
+        def availability_scope(self):
+            return "provider_endpoint_probe"
+
+    manager.register(ConfiguredProvider("private-lab-protocol", {}))
+    status = asyncio.run(manager.check_provider("private-lab-protocol"))
+    asyncio.run(manager.discover_from_provider("private-lab-protocol"))
+    status_after_discovery = asyncio.run(manager.check_provider("private-lab-protocol"))
+
+    assert status["authentication_status"] == "configured"
+    assert status["connectivity"]["state"] == "available"
+    assert status["execution_readiness"] == "provider_available_model_not_tested"
+    assert status["discovery"]["state"] == "not_run"
+    assert status_after_discovery["discovery"]["state"] == "succeeded"
+    assert status_after_discovery["discovery"]["model_count"] == 0
+
+
 def test_openai_response_is_normalized_without_losing_provider_metadata(
     monkeypatch,
 ):

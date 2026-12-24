@@ -14,6 +14,9 @@ class OpenAIProvider(BaseProvider):
 
     provider_name = "openai"
 
+    def authentication_status(self) -> str:
+        return "configured" if self.api_key else "required"
+
     def __init__(self):
         self.api_key = os.getenv("OPENAI_API_KEY")
 

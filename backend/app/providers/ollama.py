@@ -25,6 +25,9 @@ class OllamaProvider(BaseProvider):
 
     provider_name = "ollama"
 
+    def authentication_status(self) -> str:
+        return "not_required"
+
     async def is_available(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:

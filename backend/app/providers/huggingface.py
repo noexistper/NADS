@@ -15,6 +15,9 @@ class HuggingFaceProvider(BaseProvider):
 
     provider_name = "huggingface"
 
+    def authentication_status(self) -> str:
+        return "configured" if self.token else "required"
+
     def __init__(self, token: str | None = None):
         if token is not None:
             self.token = token

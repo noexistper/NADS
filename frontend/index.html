@@ -69,11 +69,13 @@
             </div>
             <table>
               <thead>
-                <tr><th>Model</th><th>Provider</th><th>Status</th><th>Confirmed capabilities</th></tr>
+                <tr><th>Model</th><th>Provider</th><th>Status</th><th>Confirmed capabilities</th><th>Lifecycle</th></tr>
               </thead>
               <tbody id="modelRows"></tbody>
             </table>
           </div>
+          <h3 class="subheading">Selected model lifecycle</h3>
+          <pre id="modelLifecycle" class="result-box" aria-live="polite">Choose Lifecycle on a model to inspect cached state and readiness evidence.</pre>
           <h3 class="subheading">Register a custom model</h3>
           <form id="customProviderForm" class="stack-form">
             <label for="customModelId">Model ID</label>

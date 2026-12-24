@@ -13,6 +13,13 @@ class CustomProvider(BaseProvider):
 
     provider_name = "custom"
 
+    def authentication_status(self) -> str:
+        return "optional_configured" if os.getenv("CUSTOM_PROVIDER_API_KEY") else "optional_absent"
+
+    def availability_scope(self) -> str:
+        # is_available verifies local registration, not the remote endpoint.
+        return "configuration_only"
+
     @staticmethod
     def _validate_endpoint(endpoint: str) -> str:
         return validate_custom_api_endpoint(endpoint)

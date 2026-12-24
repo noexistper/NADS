@@ -23,6 +23,14 @@ class BaseProvider(ABC):
         """Check whether the provider can be reached."""
         pass
 
+    def authentication_status(self) -> str:
+        """Return a credential state without exposing credential material."""
+        return "unknown"
+
+    def availability_scope(self) -> str:
+        """Describe what a successful availability check establishes."""
+        return "provider_endpoint_probe"
+
     @abstractmethod
     async def discover_models(self) -> list[dict[str, Any]]:
         """Retrieve models available through this provider."""
@@ -88,5 +96,7 @@ class BaseProvider(ABC):
     def get_provider_info(self) -> dict[str, str]:
         return {
             "provider": self.provider_name,
-            "type": "ai_provider"
+            "type": "ai_provider",
+            "authentication_status": self.authentication_status(),
+            "availability_scope": self.availability_scope(),
         }

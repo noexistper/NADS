@@ -223,6 +223,24 @@ function renderModels() {
       .map(([name]) => name)
       .join(", ") || "None confirmed";
     appendText(row, "td", capabilities);
+    const lifecycleCell = document.createElement("td");
+    const lifecycleButton = appendText(lifecycleCell, "button", "Lifecycle", "button secondary");
+    lifecycleButton.type = "button";
+    lifecycleButton.addEventListener("click", async () => {
+      const session = dashboardSession;
+      lifecycleButton.disabled = true;
+      try {
+        const state = await api(
+          `/api/v1/models/${encodeURIComponent(model.model_id)}/lifecycle`,
+        );
+        if (session === dashboardSession) showResult("modelLifecycle", state);
+      } catch (error) {
+        if (session === dashboardSession) showResult("modelLifecycle", error.message);
+      } finally {
+        lifecycleButton.disabled = false;
+      }
+    });
+    row.append(lifecycleCell);
     rows.append(row);
   }
 }
@@ -241,6 +259,9 @@ async function loadProviders() {
       provider.available ? "Available" : (provider.error || "Unavailable"),
       provider.available ? "online" : "offline",
     );
+    appendText(card, "small", `Authentication: ${provider.authentication_status || "unknown"}`);
+    appendText(card, "small", `Readiness: ${provider.execution_readiness || "not assessed"}`);
+    appendText(card, "small", `Discovery: ${provider.discovery?.state || "not run"}`);
     container.append(card);
   }
 }

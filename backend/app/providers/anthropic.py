@@ -15,6 +15,9 @@ class AnthropicProvider(BaseProvider):
 
     provider_name = "anthropic"
 
+    def authentication_status(self) -> str:
+        return "configured" if self.api_key else "required"
+
     def __init__(self, api_key: str | None = None):
         self.api_key = api_key if api_key is not None else os.getenv(
             "ANTHROPIC_API_KEY"

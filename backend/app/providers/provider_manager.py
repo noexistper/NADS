@@ -3,6 +3,7 @@ import base64
 import logging
 import math
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from app.providers.base import BaseProvider
@@ -33,6 +34,8 @@ class ProviderManager:
     def __init__(self):
         self._providers: dict[str, BaseProvider] = {}
         self._availability: dict[str, tuple[float, bool]] = {}
+        self._availability_observed_at: dict[str, str] = {}
+        self._discovery: dict[str, dict[str, Any]] = {}
 
     def register(self, provider: BaseProvider) -> None:
         name = provider.provider_name.lower().strip()
@@ -42,10 +45,14 @@ class ProviderManager:
 
         self._providers[name] = provider
         self._availability.pop(name, None)
+        self._availability_observed_at.pop(name, None)
+        self._discovery.pop(name, None)
 
     def unregister(self, provider_name: str) -> bool:
         name = provider_name.lower().strip()
         self._availability.pop(name, None)
+        self._availability_observed_at.pop(name, None)
+        self._discovery.pop(name, None)
         return self._providers.pop(name, None) is not None
 
     def get_provider(self, provider_name: str) -> BaseProvider | None:
@@ -63,14 +70,29 @@ class ProviderManager:
             return None
         return observation[1]
 
+    def availability_details(self, provider_name: str) -> dict[str, Any]:
+        name = provider_name.strip().lower()
+        observation = self._availability.get(name)
+        if observation is None or time.monotonic() - observation[0] >= 60:
+            state = "unknown"
+        else:
+            state = "available" if observation[1] else "unavailable"
+        return {
+            "state": state,
+            "observed_at": self._availability_observed_at.get(name),
+            "cache_ttl_seconds": 60,
+        }
+
     async def _probe_availability(self, provider: BaseProvider) -> bool:
         name = provider.provider_name.strip().lower()
         try:
             available = await provider.is_available()
         except Exception:
             self._availability[name] = (time.monotonic(), False)
+            self._availability_observed_at[name] = datetime.now(timezone.utc).isoformat()
             raise
         self._availability[name] = (time.monotonic(), available)
+        self._availability_observed_at[name] = datetime.now(timezone.utc).isoformat()
         return available
 
     async def check_provider(self, provider_name: str) -> dict[str, Any]:
@@ -85,22 +107,52 @@ class ProviderManager:
             }
 
         try:
+            authentication = provider.authentication_status()
+        except Exception:
+            authentication = "unknown"
+        try:
+            availability_scope = provider.availability_scope()
+        except Exception:
+            availability_scope = "unknown"
+
+        def status_payload(available: bool, error: str | None) -> dict[str, Any]:
+            if authentication == "required":
+                readiness = "authentication_required"
+            elif availability_scope == "configuration_only":
+                readiness = "connectivity_unverified"
+            elif not available:
+                readiness = "provider_unavailable"
+            elif authentication == "unknown":
+                readiness = "authentication_unknown"
+            else:
+                readiness = "provider_available_model_not_tested"
+            return {
+                "provider": provider.provider_name,
+                "registered": True,
+                "authentication_status": authentication,
+                "connectivity": {
+                    "state": "available" if available else "unavailable",
+                    "scope": availability_scope,
+                    "observed_at": self._availability_observed_at.get(
+                        provider.provider_name.lower()
+                    ),
+                },
+                "available": available,
+                "execution_readiness": readiness,
+                "discovery": self._discovery.get(
+                    provider.provider_name.lower(),
+                    {"state": "not_run", "observed_at": None, "model_count": None},
+                ),
+                "error": error,
+            }
+
+        try:
             available = await self._probe_availability(provider)
 
-            return {
-                "provider": provider.provider_name,
-                "registered": True,
-                "available": available,
-                "error": None
-            }
+            return status_payload(available, None)
 
         except Exception as error:
-            return {
-                "provider": provider.provider_name,
-                "registered": True,
-                "available": False,
-                "error": str(error)
-            }
+            return status_payload(False, str(error))
 
     async def check_all_providers(self) -> list[dict[str, Any]]:
         results = []
@@ -129,6 +181,12 @@ class ProviderManager:
             available = await self._probe_availability(provider)
 
             if not available:
+                self._discovery[provider.provider_name.lower()] = {
+                    "state": "failed",
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
+                    "model_count": None,
+                    "reason": "Provider unavailable during discovery.",
+                }
                 return {
                     "provider": provider.provider_name,
                     "success": False,
@@ -137,6 +195,12 @@ class ProviderManager:
                 }
 
             models = await provider.discover_models()
+
+            self._discovery[provider.provider_name.lower()] = {
+                "state": "succeeded",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "model_count": len(models),
+            }
 
             return {
                 "provider": provider.provider_name,
@@ -147,6 +211,12 @@ class ProviderManager:
             }
 
         except Exception as error:
+            self._discovery[provider.provider_name.lower()] = {
+                "state": "failed",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "model_count": None,
+                "reason": str(error),
+            }
             return {
                 "provider": provider.provider_name,
                 "success": False,

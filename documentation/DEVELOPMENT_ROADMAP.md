@@ -17,6 +17,7 @@ NADS is a general-purpose Intelligent AI Model Management and Orchestration Plat
 | Financial and security controls | Partial: stored rates, token records, budgets, API scopes, operator gates, endpoint validation, isolated runtimes, and approval-gated dependency acquisition. | Establish provider-specific spend authorization and auditable actual/estimated/unknown cost records; no paid calls absent explicit authorization. |
 | Platform acceptance | Partial: deterministic provider/orchestration tests and local inference/runtime checks exist; recent coding demonstrations have unresolved requirement validation. | Prioritize deterministic multi-provider platform acceptance and local Ollama integration separately. Preserve failed sessions for later authorized-model evaluation; do not retry exhausted Qwen tasks as a platform gate. |
 | Universal schema and extensibility | Partial: the persistent registry and `ProviderManager.register` are dynamic, and input/output format labels are preserved. Capability fields and provider type labels were previously closed vocabularies. | Keep capability definitions open, support plugin/entry-point discovery with an explicit trust boundary, add generic typed execution envelopes and runtime/external-agent adapter contracts. |
+| Independent lifecycle | Partial: provider auth/configuration, health, explicit discovery results, inventory status, capability evidence, and adapter readiness are separately reported. | Persist model-level lifecycle transitions and add user policy, resource residency, task assignment and execution histories as independent dimensions. |
 
 ## Architecture direction
 
@@ -138,6 +139,15 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Task and collaboration APIs accept additional required capability names. Deterministic tests use privately named synthetic models, custom provider types, robotics/navigation capabilities, and heterogeneous adapter identities.
 - Generic input/output format labels are metadata. Typed execution envelopes for arbitrary files, modalities, tools, remote agents, and non-text orchestration remain unfinished and are not represented as implemented.
 - Targeted universal-registry suite: 64 passed. Full regression: 308 passed, 10 expected skips. Dashboard JavaScript syntax check passed.
+
+## Lifecycle checkpoint (2026-12-24)
+
+- Provider status now separates credential state, connectivity probe state/scope, discovery outcome, and provider-level readiness without returning credential contents.
+- Added a model lifecycle API snapshot separating inventory discovery, configuration, authentication, cached connectivity, inventory runtime status, capability evidence, authorization boundary, and execution readiness. Reading this endpoint performs no external provider call; provider health checks remain explicit operations.
+- Models without an adapter, required credentials, a recent connectivity result, or a model-specific probe are reported as blocked or unknown with a reason. Custom endpoints report `connectivity_unverified` because registration is not proof of remote reachability. `ready_to_attempt` explicitly does not mean inference was tested.
+- Dashboard provider cards show auth, readiness, and discovery state. Inventory rows expose the lifecycle snapshot action.
+- Targeted lifecycle/provider/dashboard suite: 36 passed. Full regression: 311 passed, 10 expected skips. No live provider calls were made.
+- Lifecycle transition history is not yet durable; provider connectivity cache is process-local. See `PROJECT_HANDOVER.md` for the current completion checklist and next dependencies.
 
 ## Resume checkpoint
 
