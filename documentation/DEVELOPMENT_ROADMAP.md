@@ -5,9 +5,9 @@
 - The existing bounded, operator-managed benchmark definitions now support deterministic latency SLO, input/output token ceiling, and known-cost ceiling criteria alongside response-quality scoring.
 - Evaluation consumes only normalized execution time, token usage, and cost metadata from ProviderManager. Missing token counts and unknown/unreported cost fail closed; non-finite values are rejected or sanitized. No generated code or judging model is executed.
 - Standard ProviderManager authorization and financial reservation behavior remain in effect, including paid-call authorization and optional project scope.
-- Targeted benchmark API/engine tests: **15 passed**; full regression: **448 passed, 10 expected skips**. Existing digest-pinned local Docker smoke tests: **5 passed**.
+- Benchmark, comparison, and trend dashboard selectors now load built-in and operator-managed categories dynamically. Targeted benchmark/dashboard tests: **18 passed**; full regression: **448 passed, 10 expected skips**. Existing digest-pinned local Docker smoke tests: **5 passed**.
 - Weighted completion: previous **69.50%**, current **70.00%**, remaining **30.00%**. The capability evaluation fourth criterion advanced from 0% to 25%; this is partial because multimodal operation benchmark execution remains.
-- Implementation checkpoint: `3f22c33 Score measured model latency token and cost budgets`.
+- Implementation checkpoints: `3f22c33 Score measured model latency token and cost budgets`, `31a13d4 Load benchmark categories from registry`.
 
 ## Latest release integration evidence (2026-12-24)
 

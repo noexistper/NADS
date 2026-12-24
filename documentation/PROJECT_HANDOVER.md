@@ -6,8 +6,9 @@ Updated: 2026-12-24
 
 - Operator-managed benchmark cases can score model response quality or evaluate measured latency SLOs, input/output token ceilings, and known-cost ceilings. Latency, usage, and cost are read from the ProviderManager execution result; an absent token measurement or unknown/unreported cost fails closed.
 - Benchmark inference still uses ordinary provider authorization, financial reservation, project scope, and no duplicate execution-history recording. Metric definitions are data-only and bounded; no generated code is executed.
-- Targeted benchmark API/engine tests: **15 passed**; full regression: **448 passed, 10 expected skips**. Live restricted Docker verification: **5 passed**. Multimodal operation benchmarking remains incomplete.
-- Implementation checkpoint: `3f22c33 Score measured model latency token and cost budgets`; weighted estimate: **70.00%** (previous **69.50%**).
+- Benchmark, comparison, and trend selectors read the current built-in and custom category registry from the API rather than maintaining a fixed frontend list.
+- Targeted benchmark/dashboard tests: **18 passed**; full regression: **448 passed, 10 expected skips**. Live restricted Docker verification: **5 passed**. Multimodal operation benchmarking remains incomplete.
+- Implementation checkpoints: `3f22c33 Score measured model latency token and cost budgets`, `31a13d4 Load benchmark categories from registry`; weighted estimate: **70.00%** (previous **69.50%**).
 
 ## Latest live integration verification
 
