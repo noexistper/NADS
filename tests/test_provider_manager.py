@@ -253,6 +253,17 @@ def test_provider_manager_dispatches_normalized_stream_and_financial_result(monk
     assert len(history) == 1 and history[0].response == "hello world"
 
 
+def test_provider_manager_reports_only_observed_working_or_unloading_model_states():
+    manager = ProviderManager()
+    key = manager._begin_model_call("private-runtime", "private-runtime:custom-model-r41")
+    assert manager.model_runtime_states() == [{
+        "provider": "private-runtime", "model_id": "custom-model-r41", "state": "working",
+        "active_calls": 1, "observed_by": "nads_provider_manager",
+    }]
+    manager._end_model_call(key)
+    assert manager.model_runtime_states() == []
+
+
 def test_stream_cancel_dispatches_to_active_adapter_and_cleans_up(monkeypatch):
     class StreamingAdapter(BaseProvider):
         provider_name = "private-cancellable"

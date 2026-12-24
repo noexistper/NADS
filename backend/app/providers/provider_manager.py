@@ -87,6 +87,22 @@ class ProviderManager:
             else:
                 self._active_model_calls[key] = active - 1
 
+    def model_runtime_states(self) -> list[dict[str, Any]]:
+        """Return only NADS-observed active/unloading model calls, without inferring idle state."""
+        with self._model_call_lock:
+            keys = set(self._active_model_calls) | self._models_unloading
+            states = []
+            for provider, model in sorted(keys):
+                unloading = (provider, model) in self._models_unloading
+                states.append({
+                    "provider": provider,
+                    "model_id": model,
+                    "state": "unloading" if unloading else "working",
+                    "active_calls": self._active_model_calls.get((provider, model), 0),
+                    "observed_by": "nads_provider_manager",
+                })
+            return states
+
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
 

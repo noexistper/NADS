@@ -12,10 +12,11 @@ import psutil
 
 
 class ResourceMonitor:
-    def __init__(self, jobs, sessions, history=None):
+    def __init__(self, jobs, sessions, history=None, provider_manager=None):
         self.jobs = jobs
         self.sessions = sessions
         self.history = history
+        self.provider_manager = provider_manager
 
     @staticmethod
     def _gpu() -> dict:
@@ -82,6 +83,10 @@ class ResourceMonitor:
                      "memory_available_bytes": memory.available, "memory_percent": memory.percent},
             "gpu": self._gpu(),
             "ollama": self._ollama(),
+            "model_calls": (
+                self.provider_manager.model_runtime_states()
+                if self.provider_manager is not None else []
+            ),
             "docker": docker,
             "agents": {"active_jobs": len(active_jobs), "queued_jobs": sum(
                 item.get("status") == "queued" for item in active_jobs),

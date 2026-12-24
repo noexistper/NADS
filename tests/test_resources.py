@@ -49,6 +49,37 @@ def test_resource_snapshot_reports_local_state_without_secrets(monkeypatch):
     assert "api_key" not in str(snapshot).lower()
 
 
+def test_resource_snapshot_distinguishes_nads_working_calls_without_guessing_idle_models(monkeypatch):
+    class Memory:
+        total = 16_000
+        available = 8_000
+        percent = 50.0
+
+    class ProviderCalls:
+        def model_runtime_states(self):
+            return [{"provider": "private-runtime", "model_id": "custom-trained-r99",
+                     "state": "working", "active_calls": 1,
+                     "observed_by": "nads_provider_manager"}]
+
+    monkeypatch.setattr(module.psutil, "virtual_memory", lambda: Memory())
+    monkeypatch.setattr(module.psutil, "cpu_percent", lambda interval: 1.0)
+    monkeypatch.setattr(ResourceMonitor, "_gpu", staticmethod(lambda: {"available": False}))
+    monkeypatch.setattr(ResourceMonitor, "_ollama", staticmethod(lambda: {"available": True, "models": [
+        {"name": "custom-trained-r99", "size_vram": 4},
+        {"name": "other-app-model", "size_vram": 8},
+    ]}))
+
+    snapshot = ResourceMonitor(Jobs(), Sessions(), provider_manager=ProviderCalls()).snapshot()
+    assert snapshot["model_calls"] == [{
+        "provider": "private-runtime", "model_id": "custom-trained-r99", "state": "working",
+        "active_calls": 1, "observed_by": "nads_provider_manager",
+    }]
+    assert [model["name"] for model in snapshot["ollama"]["models"]] == [
+        "custom-trained-r99", "other-app-model",
+    ]
+    assert all("idle" not in model for model in snapshot["ollama"]["models"])
+
+
 def test_resource_limit_values_are_bounded(monkeypatch):
     monkeypatch.setenv("NADS_AGENT_WORKER_CONCURRENCY", "999")
     monkeypatch.setenv("NADS_OLLAMA_MAX_CONCURRENT", "invalid")
