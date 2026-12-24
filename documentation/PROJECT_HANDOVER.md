@@ -5,7 +5,7 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `9b885e2` (extensible provider adapter contracts).
+- Latest committed source checkpoint: `a0d7d7d` (extensible model I/O contracts).
 - Regression after lifecycle, adapter contract, recommendation-confirmation, and generic I/O contract implementation: 317 passed, 10 expected skips.
 - Latest targeted I/O/lifecycle/custom persistence suite: 28 passed; orchestration/dashboard/security suite: 25 passed.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
