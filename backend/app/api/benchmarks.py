@@ -48,7 +48,7 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
         weight = raw.get("weight", 1.0)
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 10_000:
             raise HTTPException(status_code=400, detail="Benchmark prompts must contain 1 to 10,000 characters.")
-        if method not in {"exact_numeric", "rubric", "code_contract"}:
+        if method not in {"exact_numeric", "rubric", "code_contract", "latency_slo", "token_budget", "cost_ceiling"}:
             raise HTTPException(status_code=400, detail="Unsupported deterministic scoring method.")
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight) or not 0 < weight <= 100:
             raise HTTPException(status_code=400, detail="Case weights must be finite and between 0 and 100.")
@@ -65,6 +65,24 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
             raise HTTPException(status_code=400, detail="Code contracts require valid function and argument identifiers.")
         if method == "exact_numeric" and not isinstance(raw.get("expected_answer"), (str, int, float)):
             raise HTTPException(status_code=400, detail="Numeric cases require a reference answer.")
+        if method == "latency_slo" and (
+            isinstance(raw.get("maximum_execution_time_ms"), bool)
+            or not isinstance(raw.get("maximum_execution_time_ms"), (int, float))
+            or not math.isfinite(raw["maximum_execution_time_ms"])
+            or not 1 <= raw["maximum_execution_time_ms"] <= 3_600_000
+        ):
+            raise HTTPException(status_code=400, detail="Latency SLO requires a finite maximum from 1 to 3,600,000 ms.")
+        if method == "token_budget" and (
+            not any(key in raw for key in ("maximum_input_tokens", "maximum_output_tokens"))
+            or any(key in raw and (isinstance(raw[key], bool) or not isinstance(raw[key], int) or not 0 <= raw[key] <= 10_000_000)
+                   for key in ("maximum_input_tokens", "maximum_output_tokens"))
+        ):
+            raise HTTPException(status_code=400, detail="Token budget requires at least one non-negative bounded token ceiling.")
+        if method == "cost_ceiling" and (
+            isinstance(raw.get("maximum_cost"), bool) or not isinstance(raw.get("maximum_cost"), (int, float))
+            or not math.isfinite(raw["maximum_cost"]) or not 0 <= raw["maximum_cost"] <= 1_000_000
+        ):
+            raise HTTPException(status_code=400, detail="Cost ceiling requires a finite non-negative maximum.")
         case = {
             "id": str(raw.get("id") or f"{category}_{index + 1}")[:120],
             "prompt": prompt,
@@ -76,6 +94,14 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
             if isinstance(expected, float) and not math.isfinite(expected):
                 raise HTTPException(status_code=400, detail="Reference answer must be finite.")
             case["expected_answer"] = expected
+        elif method == "latency_slo":
+            case["maximum_execution_time_ms"] = float(raw["maximum_execution_time_ms"])
+        elif method == "token_budget":
+            for key in ("maximum_input_tokens", "maximum_output_tokens"):
+                if key in raw:
+                    case[key] = raw[key]
+        elif method == "cost_ceiling":
+            case["maximum_cost"] = float(raw["maximum_cost"])
         elif method == "rubric":
             if any(
                 not isinstance(item, dict) or not isinstance(item.get("any_of"), list)

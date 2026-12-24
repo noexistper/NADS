@@ -155,6 +155,7 @@ class BenchmarkEngine:
                         evaluation = self.scorer.score(
                             test,
                             test_result["response"],
+                            execution=execution,
                         )
                     else:
                         evaluation = {

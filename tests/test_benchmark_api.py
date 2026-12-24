@@ -277,3 +277,36 @@ def test_custom_benchmark_definition_rejects_unsupported_scoring_configuration(m
     )
     assert response.status_code == 400
 
+
+def test_custom_benchmark_definition_accepts_bounded_operational_metrics():
+    validated = benchmark_api._validate_definition(
+        "runtime-profile",
+        benchmark_api.BenchmarkDefinitionRequest(
+            name="Runtime profile",
+            capability="custom.runtime.v2",
+            prompts=[
+                {"prompt": "latency", "evaluation_method": "latency_slo", "maximum_execution_time_ms": 250},
+                {"prompt": "tokens", "evaluation_method": "token_budget", "maximum_input_tokens": 500},
+                {"prompt": "cost", "evaluation_method": "cost_ceiling", "maximum_cost": 0.02},
+            ],
+        ),
+    )
+    assert [case["evaluation_method"] for case in validated["prompts"]] == [
+        "latency_slo", "token_budget", "cost_ceiling",
+    ]
+    assert validated["prompts"][1]["maximum_input_tokens"] == 500
+
+    try:
+        benchmark_api._validate_definition(
+            "invalid-profile",
+            benchmark_api.BenchmarkDefinitionRequest(
+                name="Unknown cost", prompts=[
+                    {"prompt": "cost", "evaluation_method": "cost_ceiling", "maximum_cost": float("inf")},
+                ],
+            ),
+        )
+    except Exception as error:
+        assert getattr(error, "status_code", None) == 400
+    else:
+        raise AssertionError("Non-finite budget criteria must fail validation")
+

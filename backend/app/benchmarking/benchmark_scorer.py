@@ -1,4 +1,5 @@
 import ast
+import math
 import re
 from typing import Any
 
@@ -204,9 +205,13 @@ class BenchmarkScorer:
         self,
         test: dict[str, Any],
         response: str | None,
+        execution: Any = None,
     ) -> dict[str, Any]:
         response = response or ""
         method = test.get("evaluation_method")
+
+        if method in {"latency_slo", "token_budget", "cost_ceiling"}:
+            return self._score_execution_metric(test, execution, method)
 
         if not response.strip():
             return {
@@ -227,6 +232,48 @@ class BenchmarkScorer:
             "passed": False,
             "details": {"reason": f"unsupported_evaluation_method:{method}"},
         }
+
+    @staticmethod
+    def _value(value: Any, name: str, default: Any = None) -> Any:
+        return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
+
+    def _score_execution_metric(self, test: dict[str, Any], execution: Any, method: str) -> dict[str, Any]:
+        """Score measured, reported execution facts; missing/unknown data fails closed."""
+        if execution is None or not self._value(execution, "success", False):
+            return {"score": 0.0, "passed": False, "details": {"reason": "execution_measurement_unavailable"}}
+        if method == "latency_slo":
+            actual = self._value(execution, "execution_time_ms")
+            maximum = test["maximum_execution_time_ms"]
+            passed = isinstance(actual, (int, float)) and not isinstance(actual, bool) and math.isfinite(actual) and actual <= maximum
+            return {"score": 1.0 if passed else 0.0, "passed": passed,
+                    "details": {"metric": "execution_time_ms",
+                                "actual": actual if isinstance(actual, (int, float)) and not isinstance(actual, bool) and math.isfinite(actual) else None,
+                                "maximum": maximum}}
+        if method == "token_budget":
+            usage = self._value(execution, "usage", {})
+            actual = {"input_tokens": self._value(usage, "prompt_tokens"),
+                      "output_tokens": self._value(usage, "completion_tokens")}
+            limits = {key: test[key] for key in ("maximum_input_tokens", "maximum_output_tokens") if key in test}
+            passed = bool(limits) and all(
+                isinstance(actual.get(key.removeprefix("maximum_")), int)
+                and not isinstance(actual.get(key.removeprefix("maximum_")), bool)
+                and 0 <= actual[key.removeprefix("maximum_")] <= limit
+                for key, limit in limits.items()
+            )
+            return {"score": 1.0 if passed else 0.0, "passed": passed,
+                    "details": {"metric": "token_usage", "actual": actual, "maximum": limits}}
+        metadata = self._value(execution, "metadata", {})
+        cost = metadata.get("cost") if isinstance(metadata, dict) else None
+        amount = cost.get("amount") if isinstance(cost, dict) else None
+        basis = cost.get("basis") if isinstance(cost, dict) else None
+        maximum = test["maximum_cost"]
+        known = basis in {"provider_reported", "pricing_estimate", "known_local_api_fee"}
+        passed = (known and isinstance(amount, (int, float)) and not isinstance(amount, bool)
+                  and math.isfinite(amount) and 0 <= amount <= maximum)
+        safe_amount = amount if known and isinstance(amount, (int, float)) and not isinstance(amount, bool) and math.isfinite(amount) and amount >= 0 else None
+        return {"score": 1.0 if passed else 0.0, "passed": passed,
+                "details": {"metric": "execution_cost", "actual": safe_amount,
+                            "basis": basis or "unknown", "maximum": maximum}}
 
 
 benchmark_scorer = BenchmarkScorer()

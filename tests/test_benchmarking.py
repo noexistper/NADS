@@ -31,6 +31,44 @@ def test_rubric_benchmark_reports_partial_score():
     assert sum(item["matched"] for item in result["details"]["criteria"]) == 3
 
 
+def test_execution_metrics_score_only_reported_finite_measurements():
+    scorer = BenchmarkScorer()
+    execution = {
+        "success": True,
+        "execution_time_ms": 80,
+        "usage": {"prompt_tokens": 12, "completion_tokens": 7},
+        "metadata": {"cost": {"amount": 0.0004, "basis": "pricing_estimate"}},
+    }
+    cases = [
+        {"evaluation_method": "latency_slo", "maximum_execution_time_ms": 100},
+        {"evaluation_method": "token_budget", "maximum_input_tokens": 20, "maximum_output_tokens": 10},
+        {"evaluation_method": "cost_ceiling", "maximum_cost": 0.001},
+    ]
+    assert all(scorer.score(case, None, execution=execution)["passed"] for case in cases)
+    execution["metadata"]["cost"] = {"amount": None, "basis": "unknown"}
+    assert not scorer.score(cases[-1], None, execution=execution)["passed"]
+
+
+def test_benchmark_engine_runs_resource_and_cost_acceptance_cases():
+    provider_manager = MockBenchmarkProviderManager()
+    tasks = {"operational-profile": {
+        "name": "Operational profile", "capability": "custom.profile.v1", "prompts": [
+            {"id": "latency", "prompt": "measure", "weight": 1,
+             "evaluation_method": "latency_slo", "maximum_execution_time_ms": 10},
+            {"id": "tokens", "prompt": "measure", "weight": 1,
+             "evaluation_method": "token_budget", "maximum_input_tokens": 20,
+             "maximum_output_tokens": 10},
+            {"id": "cost", "prompt": "measure", "weight": 1,
+             "evaluation_method": "cost_ceiling", "maximum_cost": 0.001},
+        ],
+    }}
+    result = asyncio.run(BenchmarkEngine(provider_manager, task_loader=lambda: tasks).run_benchmark(
+        provider="private-gateway", model_id="unseen-profile-model", categories=["operational-profile"],
+    ))
+    assert result["passed_tests"] == 3
+    assert result["score_percent"] == 100
+
+
 def test_code_contract_checks_examples_without_executing_generated_code(tmp_path):
     test = BENCHMARK_TASKS["coding"]["prompts"][0]
     side_effect_path = tmp_path / "should-not-exist"
