@@ -21,11 +21,18 @@ class FinancialPolicyError(PermissionError):
 class FinancialPolicyRepository:
     """Persist external-call policy, budget totals, reservations and policy history."""
 
-    def __init__(self, session_factory: sessionmaker = SessionLocal, initializer=create_database):
+    def __init__(self, session_factory: sessionmaker = SessionLocal, initializer=create_database, clock=None):
         self.sessions = session_factory
         self.initializer = initializer
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._initialized = False
         self._lock = RLock()
+
+    def _now(self) -> datetime:
+        value = self.clock()
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
     def _ensure(self):
         if not self._initialized:
@@ -158,7 +165,7 @@ class FinancialPolicyRepository:
         if isinstance(max_spend_usd, bool) or not isinstance(max_spend_usd, (int, float)) \
                 or not math.isfinite(float(max_spend_usd)) or not 0 < max_spend_usd <= 1_000_000:
             raise ValueError("Scoped budget must be finite, positive, and at most 1,000,000 USD.")
-        now = datetime.now(timezone.utc)
+        now = self._now()
         key = self._scope_key(scope_type, scope_id, period, now)
         window_key = "all" if period == "lifetime" else now.strftime(
             "%Y-%m-%d" if period == "daily" else "%Y-%m"
@@ -200,9 +207,37 @@ class FinancialPolicyRepository:
             scopes = [("provider", provider), ("model", model_id)]
             if project_id:
                 scopes.append(("project", project_id))
-            scope_keys = [self._scope_key(scope_type, scope_id, period)
-                          for scope_type, scope_id in scopes
-                          for period in ("lifetime", "daily", "monthly")]
+            scope_keys = []
+            now = self._now()
+            for scope_type, scope_id in scopes:
+                scope_keys.append(self._scope_key(scope_type, scope_id, "lifetime", now))
+                for period in ("daily", "monthly"):
+                    current_key = self._scope_key(scope_type, scope_id, period, now)
+                    active = db.get(FinancialScopedBudget, current_key)
+                    if active is None:
+                        latest = db.scalars(
+                            select(FinancialScopedBudget)
+                            .where(
+                                FinancialScopedBudget.scope_type == scope_type,
+                                FinancialScopedBudget.scope_id == (
+                                    scope_id.strip().lower() if scope_type == "provider" else scope_id
+                                ),
+                                FinancialScopedBudget.period == period,
+                            )
+                            .order_by(FinancialScopedBudget.window_key.desc())
+                            .limit(1)
+                        ).first()
+                        if latest is not None:
+                            window = now.strftime("%Y-%m-%d" if period == "daily" else "%Y-%m")
+                            active = FinancialScopedBudget(
+                                scope_key=current_key, scope_type=scope_type,
+                                scope_id=latest.scope_id, max_spend_usd=latest.max_spend_usd,
+                                spent_usd=0.0, reserved_usd=0.0, period=period, window_key=window,
+                            )
+                            db.add(active)
+                    if active is not None:
+                        scope_keys.append(current_key)
+            db.flush()
             scoped_rows = [db.get(FinancialScopedBudget, key) for key in scope_keys]
             for scoped in scoped_rows:
                 if scoped and scoped.spent_usd + scoped.reserved_usd + amount_usd > scoped.max_spend_usd:

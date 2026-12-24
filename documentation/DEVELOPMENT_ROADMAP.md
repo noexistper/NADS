@@ -2,10 +2,10 @@
 
 ## Periodic scoped budget milestone (2026-12-24)
 
-- Provider, model, and project/workspace budget scopes now support lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows.
+- Provider, model, and project/workspace budget scopes now support recurring lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows. A later window is seeded from the latest configured cap automatically, while previous usage remains in history.
 - Added an idempotent additive SQLite migration for period/window metadata. A legacy-schema test verifies existing scoped spend and reservations survive with lifetime defaults.
 - The operator API and dashboard can choose a budget period and display each current or historical window. Windows advance without deleting prior records.
-- Financial tests: **12 passed**, including day/month rollover key checks, atomic scope enforcement, old-schema preservation, reconciliation, and denial before provider dispatch. Full regression: **355 passed, 10 expected skips**. Frontend syntax check passed.
+- Financial tests: **13 passed**, including UTC rollover, automatic recurring-cap enforcement, and migration preservation. Full regression: **356 passed, 10 expected skips**. Frontend syntax check passed.
 - Per-user budgets and project identity for generic non-workspace workflows remain unavailable. No live/paid provider call or download was made.
 
 ## Adapter capability contract milestone (2026-12-24)

@@ -39,7 +39,7 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 - Provider execution defaults to denying external providers unless explicitly authorized. Text, embeddings, image/audio/video, benchmarks, collaboration and workspace entry points carry the opt-in, and a persistent global external-call policy plus spend ceiling is also required. Reservations are made before dispatch, costs settle against them, and unknown costs hold reservations until operator reconciliation. Policy changes are durably attributed to the operator role. Background project automation remains local-only by default.
 - The dashboard exposes a distinct operator-only, one-request external execution authorization control. The authorization is cleared as soon as an execution request is composed, and recommendation-only requests do not carry it.
 - Persistent financial reservations use SQLite `BEGIN IMMEDIATE` around budget read/modify/write operations, so separate server connections cannot reserve against the same stale remaining balance. A two-repository concurrent reservation test verifies the spending ceiling.
-- Operator-configured provider, model, and project/workspace budgets persist in additive tables and support lifetime, daily, and monthly UTC windows. The central external-call reservation checks each matching configured scope in the same transaction as the global policy. Workspace-bound generation, repair, planning, artifact dispatch, and lifecycle tasks supply their workspace scope. Settlement/reconciliation updates linked scopes; unknown costs hold all reservations. An additive migration preserves older scoped rows as lifetime records.
+- Operator-configured provider, model, and project/workspace budgets persist in additive tables and support recurring lifetime, daily, and monthly UTC windows. Each new daily/monthly window inherits the most recently configured cap; prior usage remains in history. The central external-call reservation checks each matching configured scope in the same transaction as the global policy. Workspace-bound generation, repair, planning, artifact dispatch, and lifecycle tasks supply their workspace scope. Settlement/reconciliation updates linked scopes; unknown costs hold all reservations. An additive migration preserves older scoped rows as lifetime records.
 - Financial dashboard and protected API list and configure scoped ceilings. API tests verify read-only writes are denied. Per-user accounting and project identity for generic non-workspace workflows remain unavailable.
 - Financial dashboard now lists persisted external execution reservations and offers operator-only reconciliation for active or unknown-held reservations. Reconciliation requires an amount and explicit evidence basis; read-only users cannot submit it.
 - Operator-managed model-selection policy persists selection mode, allowed providers, preferred and pinned model IDs, exclusions and local-only scope, with actor-attributed history. The allocator honors constraints/preferences, central provider execution fails closed if policy denies a model/provider, and manual/recommend-confirm modes require an explicit model/team before execution.
@@ -71,19 +71,19 @@ Rounded project estimate: **58%**. The prior published total was 56.13%, but sum
 
 ## Current milestone
 
-Daily and monthly provider/model/project budget windows are the current milestone after truthful provider adapter contracts. Existing global and scoped authorization remains required; per-user scopes and project identity outside workspace execution remain.
+Recurring daily/monthly budgets are the current milestone after adapter capability contract checks. New windows inherit the saved ceiling and keep historical balances. Per-user scopes and project attribution outside workspace-bound work remain pending.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Financial scoped-budget suite: **12 passed**, including UTC window boundaries and migration preservation; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **355 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- Financial scoped-budget suite: **13 passed**, including recurring window rollover and additive migration preservation; provider-manager/adapter/custom-provider tests: **36 passed**; workspace/artifact/task-executor tests: **59 passed**. Latest full regression: **356 passed, 10 expected skips**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `e79454c Validate provider adapter capability contracts`; periodic financial window changes are pending this milestone checkpoint.
+- Latest implementation checkpoint: `86ea373 Add periodic scoped budget enforcement`; the verified recurring-window carry-forward correction is pending this milestone checkpoint.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

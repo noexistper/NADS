@@ -198,6 +198,33 @@ def test_periodic_budget_keys_advance_by_utc_day_and_month():
            FinancialPolicyRepository._scope_key("provider", "gateway", "lifetime", next_day)
 
 
+def test_periodic_budget_ceiling_recurs_and_retains_prior_window_usage(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'recurring-budget.sqlite'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    now = [datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)]
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None, clock=lambda: now[0])
+    policy.update_policy(enabled=True, max_spend_usd=10.0, actor_role="operator")
+    policy.configure_budget(scope_type="provider", scope_id="gateway", max_spend_usd=1.0,
+                            actor_role="operator", period="daily")
+    prior = policy.reserve(provider="gateway", model_id="private:m", amount_usd=0.8)
+    policy.settle(prior, 0.8, "provider_reported")
+
+    now[0] = datetime(2027, 1, 1, 0, 1, tzinfo=timezone.utc)
+    next_window = policy.reserve(provider="gateway", model_id="private:m", amount_usd=0.8)
+    with pytest.raises(FinancialPolicyError, match="provider spending budget"):
+        policy.reserve(provider="gateway", model_id="private:m", amount_usd=0.3)
+
+    daily_windows = [row for row in policy.list_budgets()
+                     if row["scope_type"] == "provider" and row["period"] == "daily"]
+    assert {row["window_key"] for row in daily_windows} == {"2026-12-31", "2027-01-01"}
+    by_window = {row["window_key"]: row for row in daily_windows}
+    assert by_window["2026-12-31"]["spent_usd"] == pytest.approx(0.8)
+    assert by_window["2027-01-01"]["reserved_usd"] == pytest.approx(0.8)
+    policy.settle(next_window, 0.8, "provider_reported")
+    engine.dispose()
+
+
 def test_financial_scope_period_schema_upgrade_preserves_existing_rows(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'legacy-budget.sqlite'}")
     with engine.begin() as connection:
