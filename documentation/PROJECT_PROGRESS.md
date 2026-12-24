@@ -85,7 +85,7 @@ Provider report dispatch, persistent job controls, and credential-scoped financi
 
 ## Latest Git checkpoint
 
-- Latest verified implementation checkpoint: pending commit for credential-scoped budget enforcement; full regression is 369 passed, 10 expected skips. Prior checkpoint `9074d16 Add durable agent job controls` remains preserved.
+- Latest verified implementation checkpoint: `0ca72e0 Enforce credential scoped financial budgets`; full regression is 369 passed, 10 expected skips. Prior checkpoints `9074d16` (job controls) and `246ede5` (rate-limit reporting) remain preserved.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
