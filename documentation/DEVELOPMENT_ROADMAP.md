@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Heterogeneous persistent workflow acceptance (2026-12-24)
+
+- Extended the end-to-end synthetic acceptance path with previously unseen provider and model identities. The flow verifies recommendation without provider calls, operator queue confirmation, pause, audited participant reassignment, resume, heterogeneous execution, persistence and output/history inspection.
+- Focused acceptance: **1 passed**; full regression: **395 passed, 10 expected skips**. No paid or live provider calls were made.
+- Weighted completion moved from **64.13%** to **64.38%** because the general-purpose deterministic acceptance criterion advanced from 25% to 50%. Live UI acceptance, generic dependency DAGs, broader failure/restart scenarios, and multimodal handover remain.
+
 ## Explicit resident-model unloading (2026-12-24)
 
 - Added an optional model-unloading method to the provider contract and implemented it in the Ollama adapter. It checks current residency first, uses the empty generation request with `keep_alive: 0`, and never removes the installed model.
