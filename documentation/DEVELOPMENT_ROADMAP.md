@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Credential-scoped execution history (2026-12-24)
+
+- Code checkpoint: `ff97c99 Scope execution history to credential owners`.
+- Persisted execution records now include a nullable credential-owner identity derived from the existing one-way API key hash. Read-only history queries, details, aggregate statistics, cost summaries, performance and comparisons are scoped to the authenticated credential. Admin/operator visibility remains unchanged.
+- Added an additive/idempotent SQLite migration that preserves preexisting rows. Read-only users cannot retrieve another credential's prompt/response or unowned legacy rows. Human account management and project-level ownership are not implied.
+- Targeted security/database/provider tests: **63 passed**; full regression: **418 passed, 10 expected skips**; `node --check` and `git diff --check` passed. No production database was migrated.
+- Weighted completion remains **65.13%** (previous **65.13%**); user accounts and broad history/policy/security acceptance remain incomplete.
+
 ## Provider-agnostic multimodal execution selection (2026-12-24)
 
 - Code checkpoint: `4bda8ed Generalize multimodal provider selection`.
