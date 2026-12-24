@@ -279,6 +279,71 @@ def test_openai_generation_preserves_request_options(monkeypatch):
     }
 
 
+def test_openai_streaming_normalizes_text_usage_and_completion_without_network(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    calls = []
+
+    class StreamResponse:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield 'event: response.output_text.delta'
+            yield 'data: {"type":"response.output_text.delta","delta":"hello "}'
+            yield 'data: {"type":"response.output_text.delta","delta":"stream"}'
+            yield ('data: {"type":"response.completed","response":{"id":"resp-private-r7",'
+                   '"model":"private-model-r7","status":"completed","usage":'
+                   '{"input_tokens":9,"output_tokens":2,"total_tokens":11}}}')
+
+    class StreamClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def stream(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return StreamResponse()
+
+    monkeypatch.setattr("app.providers.openai.httpx.AsyncClient", StreamClient)
+    provider = OpenAIProvider()
+
+    async def collect():
+        return [event async for event in provider.stream_generate(
+            "openai:private-model-r7", "test prompt", instructions="be brief",
+            max_output_tokens=64, options={"temperature": 0.2},
+        )]
+
+    events = asyncio.run(collect())
+    assert provider.adapter_contract()["streaming"] is True
+    assert [event["text"] for event in events if event["type"] == "delta"] == ["hello ", "stream"]
+    assert events[-1] == {
+        "type": "completed",
+        "usage": {"input_tokens": 9, "output_tokens": 2},
+        "finish_reason": "stop",
+        "provider_metadata": {"id": "resp-private-r7", "model": "private-model-r7", "status": "completed"},
+    }
+    assert calls[0][0:2] == ("POST", "https://api.openai.com/v1/responses")
+    assert calls[0][2]["json"] == {
+        "temperature": 0.2,
+        "model": "private-model-r7",
+        "input": "test prompt",
+        "stream": True,
+        "instructions": "be brief",
+        "max_output_tokens": 64,
+    }
+
+
 class FakeResponse:
     def __init__(self, body, status_code=200):
         self._body = body
