@@ -133,6 +133,35 @@ def test_ollama_streaming_normalizes_deltas_usage_and_metadata(monkeypatch):
     assert calls[0][2]["json"]["stream"] is True
 
 
+def test_ollama_resource_report_exposes_bounded_resident_vram_evidence(monkeypatch):
+    calls = []
+    response = FakeResponse({"models": [{
+        "name": "private-r42", "model": "private-r42", "size": 6_000_000_000,
+        "size_vram": 5_600_000_000, "context_length": 4096,
+        "expires_at": "2026-12-24T12:00:00Z", "details": {"private": "omit"},
+    }]})
+    monkeypatch.setattr(
+        "app.providers.ollama.httpx.AsyncClient",
+        lambda **kwargs: FakeAsyncClient([response], None, calls),
+    )
+    provider = OllamaProvider()
+
+    report = asyncio.run(provider.get_resource_report())
+
+    assert provider.adapter_contract()["resource_reporting"] is True
+    assert report == {
+        "source": "ollama_api_ps",
+        "resident_model_count": 1,
+        "models": [{
+            "name": "private-r42", "model": "private-r42", "size": 6_000_000_000,
+            "size_vram": 5_600_000_000, "context_length": 4096,
+            "expires_at": "2026-12-24T12:00:00Z",
+        }],
+    }
+    assert calls[0][1].endswith("/api/ps")
+    assert calls[0][2] == {}
+
+
 def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
     calls = []
 

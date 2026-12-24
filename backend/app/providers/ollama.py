@@ -28,6 +28,7 @@ class OllamaProvider(BaseProvider):
     provider_protocol = "ollama-rest"
     execution_scope = "local"
     supports_streaming = True
+    supports_resource_reporting = True
 
     def authentication_status(self) -> str:
         return "not_required"
@@ -190,3 +191,27 @@ class OllamaProvider(BaseProvider):
                                 if key in chunk
                             },
                         }
+
+    async def get_resource_report(self) -> dict[str, Any]:
+        """Report resident Ollama models and their provider-reported memory sizes."""
+        async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
+            response = await client.get(f"{OLLAMA_URL}/api/ps")
+            response.raise_for_status()
+            payload = response.json()
+        models = payload.get("models", []) if isinstance(payload, dict) else None
+        if not isinstance(models, list) or len(models) > 256:
+            raise ValueError("Ollama returned an invalid resident-model resource report.")
+        safe_models = []
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            safe_models.append({
+                key: item[key]
+                for key in ("name", "model", "size", "size_vram", "context_length", "expires_at")
+                if isinstance(item.get(key), (str, int, float)) and not isinstance(item.get(key), bool)
+            })
+        return {
+            "source": "ollama_api_ps",
+            "resident_model_count": len(safe_models),
+            "models": safe_models,
+        }
