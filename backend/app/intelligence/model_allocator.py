@@ -225,6 +225,7 @@ class ModelAllocator:
             key=lambda item: (
                 -preferred_model_ids.index(item["model_id"]) if item["model_id"] in preferred_model_ids else -len(preferred_model_ids),
                 item["evaluation"]["scores"]["confirmed_capabilities"],
+                bool((item.get("resource") or {}).get("loaded")),
                 -(item.get("resource") or {}).get("estimated_vram_mb", 0),
                 item["context_length"] or 0
             ),

@@ -46,6 +46,29 @@ def test_allocator_prefers_smaller_resource_eligible_local_model(monkeypatch):
     assert result["resource"]["gpu_available"] is True
 
 
+def test_allocator_reuses_eligible_resident_model_before_loading_another(monkeypatch):
+    import app.intelligence.model_allocator as module
+
+    registry = ModelRegistry()
+    registry.register_many([
+        record("ollama:resident-small", "3B", 2_000_000_000),
+        record("ollama:unloaded-tiny", "3B", 2_000_000_000),
+    ])
+    monkeypatch.setattr(module, "model_registry", registry)
+    policy = LocalModelResourcePolicy(lambda: {
+        "ram_available_mb": 8192, "cpu_percent": 20,
+        "gpus": [{"free_mb": 7000}],
+        "loaded_models": [{"name": "resident-small", "size": 2_000_000_000,
+                           "size_vram": 1_900_000_000}],
+    })
+    result = ModelAllocator().allocate(
+        required_capabilities=["coding"], provider_type="local", min_context_length=4096,
+        resource_policy=policy,
+    )
+    assert result["selected_model"]["model_id"] == "ollama:resident-small"
+    assert result["selected_model"]["resource"]["loaded"] is True
+
+
 def test_allocator_reports_resource_block_without_choosing_over_budget_model(monkeypatch):
     import app.intelligence.model_allocator as module
 

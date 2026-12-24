@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Central local inference admission and residency reuse (2026-12-24)
+
+- ProviderManager now serializes every local model execution family behind one process-level single-flight gate. This closes direct API overlap that previously bypassed the workspace scheduler's one-job guard. Waiting calls are visible in resource snapshots; stream cancellation can stop a queued waiter.
+- ModelAllocator now prioritizes an eligible Ollama/runtime-resident model when user preferences and confirmed capability fit are otherwise equal, reducing avoidable model reloads. Existing RAM/VRAM/context admission and explicit operator unload remain in force.
+- Verification: focused resource/provider suite **38 passed**; full regression **433 passed, 10 expected skips**.
+- Progress moved from **68.50%** to **69.50%**: single-inference admission advanced from 75% to 100%, and provider residency/reuse from 50% to 75%. Cross-process admission, automatic safe idle unloading, and adaptive multi-provider concurrency remain incomplete. No live model unload or paid provider call occurred.
+
 ## Trusted extension and runtime onboarding (2026-12-24)
 
 - Includes provider, external-agent, runtime, and artifact-adapter manifest kinds. Manifests persist in SQLite and require an operator trust action against the submitted SHA-256 package-source digest. Submission, trust and revocation are audited by credential identity. Revoked manifests fail closed during provider execution and artifact adapter dispatch.

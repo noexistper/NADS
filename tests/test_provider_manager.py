@@ -116,6 +116,111 @@ def test_provider_manager_registers_and_executes_unlisted_adapter_identity():
     assert result.response == "synthetic result"
 
 
+def test_local_provider_calls_are_single_flight_and_queued_state_is_observable():
+    manager = ProviderManager()
+
+    class SlowLocalProvider(MockProvider):
+        def __init__(self):
+            super().__init__("ollama", {"response": "ok"})
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+            self.active = 0
+            self.maximum_active = 0
+
+        async def generate(self, model, prompt, **kwargs):
+            self.active += 1
+            self.maximum_active = max(self.maximum_active, self.active)
+            if prompt == "first":
+                self.entered.set()
+                await self.release.wait()
+            else:
+                await asyncio.sleep(0)
+            self.active -= 1
+            return {"response": prompt}
+
+    provider = SlowLocalProvider()
+    manager.register(provider)
+
+    async def exercise():
+        first = asyncio.create_task(manager.generate(
+            "ollama", "unknown-local-model", "first", record_history=False,
+        ))
+        await provider.entered.wait()
+        second = asyncio.create_task(manager.generate(
+            "ollama", "unknown-local-model", "second", record_history=False,
+        ))
+        await asyncio.sleep(0)
+        state = manager.model_runtime_states()[0]
+        assert state["active_calls"] == 1
+        assert state["queued_calls"] == 1
+        assert state["state"] == "working"
+        provider.release.set()
+        results = await asyncio.gather(first, second)
+        return results
+
+    results = asyncio.run(exercise())
+    assert all(result.success for result in results)
+    assert provider.maximum_active == 1
+    assert manager.model_runtime_states() == []
+
+
+def test_cancelling_queued_local_stream_releases_admission_slot():
+    manager = ProviderManager()
+
+    class LocalStreamProvider(BaseProvider):
+        provider_name = "ollama"
+        execution_scope = "local"
+        supports_streaming = True
+
+        def __init__(self):
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            self.entered.set()
+            await self.release.wait()
+            return {"response": "done"}
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"type": "delta", "text": "stream"}
+            yield {"type": "completed", "usage": {}}
+
+    provider = LocalStreamProvider()
+    manager.register(provider)
+
+    async def exercise():
+        first = asyncio.create_task(manager.generate(
+            "ollama", "local-model", "first", record_history=False,
+        ))
+        await provider.entered.wait()
+        stream = manager.stream_generate(
+            "ollama", "local-model", "second", record_history=False,
+        )
+        started = await anext(stream)
+        pending = asyncio.create_task(anext(stream))
+        await asyncio.sleep(0)
+        assert manager.model_runtime_states()[0]["queued_calls"] == 1
+        await manager.cancel_stream(started["execution_id"])
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        provider.release.set()
+        await first
+        follow_up = await manager.generate(
+            "ollama", "local-model", "third", record_history=False,
+        )
+        return follow_up
+
+    result = asyncio.run(exercise())
+    assert result.success
+    assert manager.model_runtime_states() == []
+
+
 def test_provider_health_separates_authentication_discovery_and_connectivity():
     manager = ProviderManager()
 
@@ -262,7 +367,7 @@ def test_provider_manager_reports_only_observed_working_or_unloading_model_state
     key = manager._begin_model_call("private-runtime", "private-runtime:custom-model-r41")
     assert manager.model_runtime_states() == [{
         "provider": "private-runtime", "model_id": "custom-model-r41", "state": "working",
-        "active_calls": 1, "observed_by": "nads_provider_manager",
+        "active_calls": 1, "queued_calls": 0, "observed_by": "nads_provider_manager",
     }]
     manager._end_model_call(key)
     assert manager.model_runtime_states() == []

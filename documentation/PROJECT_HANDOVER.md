@@ -2,6 +2,14 @@
 
 Updated: 2026-12-24
 
+## Current resource admission checkpoint
+
+- ProviderManager now applies a one-at-a-time local inference gate across generation, streaming, embeddings, audio transcription, speech and video. Waiting calls are observed as queued and active calls as working. A cancelled queued stream removes its waiter and releases no leaked permit; model unload remains fenced against active calls.
+- Resource-aware model selection now prefers an eligible already-resident model after explicit preferences and capability fit. Provider-reported residency remains distinct from NADS activity; no unsupported idle claim is made.
+- Full regression: **433 passed, 10 expected skips**. Focused resource/provider suite: **38 passed**. Docker/Ollama acceptance remained opt-in and was not run in this resource batch.
+- Weighted progress: previous **68.50%**, current **69.50%**, remaining **30.50%**. Resource admission/single-inference is now 100%, and provider residency/reuse is 75%. Automatic idle unloading remains disabled because NADS cannot establish that another local application is not using a shared Ollama model; adaptive multi-provider parallel scheduling is also incomplete.
+- Current recovery base: `2624f64 Record trusted extension completion progress`; resource changes are not yet committed.
+
 ## Current trusted onboarding checkpoint
 
 - Added persistent extension manifests for providers, external agents, runtimes, and artifact adapters. Operators submit a SHA-256 package-source digest and must explicitly trust or revoke the manifest; each action is durably attributed and listed in extension history.

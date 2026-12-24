@@ -64,6 +64,10 @@ class ProviderManager:
         self._model_call_lock = threading.RLock()
         self._active_model_calls: dict[tuple[str, str], int] = {}
         self._models_unloading: set[tuple[str, str]] = set()
+        self._queued_model_calls: dict[tuple[str, str], int] = {}
+        # Keep all local inference single-flight until a higher limit is
+        # explicitly authorized and verified for the active hardware profile.
+        self._local_inference_gate = asyncio.Semaphore(1)
         self._extension_bindings: dict[str, tuple[str, str]] = {}
 
     @staticmethod
@@ -94,18 +98,76 @@ class ProviderManager:
     def model_runtime_states(self) -> list[dict[str, Any]]:
         """Return only NADS-observed active/unloading model calls, without inferring idle state."""
         with self._model_call_lock:
-            keys = set(self._active_model_calls) | self._models_unloading
+            keys = set(self._active_model_calls) | self._models_unloading | set(self._queued_model_calls)
             states = []
             for provider, model in sorted(keys):
                 unloading = (provider, model) in self._models_unloading
+                active = self._active_model_calls.get((provider, model), 0)
+                queued = self._queued_model_calls.get((provider, model), 0)
                 states.append({
                     "provider": provider,
                     "model_id": model,
-                    "state": "unloading" if unloading else "working",
-                    "active_calls": self._active_model_calls.get((provider, model), 0),
+                    "state": "unloading" if unloading else "working" if active else "queued",
+                    "active_calls": active,
+                    "queued_calls": queued,
                     "observed_by": "nads_provider_manager",
                 })
             return states
+
+    async def _begin_provider_call(self, provider, provider_name: str, model: str, cancel_event=None):
+        local = getattr(provider, "execution_scope", "external") == "local"
+        key = self._model_call_key(provider_name, model)
+        acquired = False
+        if local:
+            with self._model_call_lock:
+                self._queued_model_calls[key] = self._queued_model_calls.get(key, 0) + 1
+            try:
+                if cancel_event is None:
+                    await self._local_inference_gate.acquire()
+                else:
+                    acquire_task = asyncio.create_task(self._local_inference_gate.acquire())
+                    cancel_task = asyncio.create_task(cancel_event.wait())
+                    done, _ = await asyncio.wait(
+                        {acquire_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if cancel_task in done and cancel_event.is_set():
+                        if acquire_task.done() and not acquire_task.cancelled():
+                            if acquire_task.result():
+                                self._local_inference_gate.release()
+                        else:
+                            acquire_task.cancel()
+                            try:
+                                await acquire_task
+                            except BaseException:
+                                pass
+                        raise asyncio.CancelledError
+                    cancel_task.cancel()
+                    try:
+                        await cancel_task
+                    except BaseException:
+                        pass
+                    acquired = bool(acquire_task.result())
+                acquired = True
+            finally:
+                with self._model_call_lock:
+                    queued = self._queued_model_calls.get(key, 0)
+                    if queued <= 1:
+                        self._queued_model_calls.pop(key, None)
+                    else:
+                        self._queued_model_calls[key] = queued - 1
+        try:
+            self._begin_model_call(provider_name, model)
+        except Exception:
+            if acquired:
+                self._local_inference_gate.release()
+            raise
+        return key, acquired
+
+    def _end_provider_call(self, admission) -> None:
+        key, acquired = admission
+        self._end_model_call(key)
+        if acquired:
+            self._local_inference_gate.release()
 
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
@@ -414,7 +476,7 @@ class ProviderManager:
         result = None
         settled = False
         history_recorded = False
-        model_call_key = None
+        model_call_admission = None
         cancel_event = asyncio.Event()
         self._active_streams[execution_id] = provider
         self._stream_cancel_events[execution_id] = cancel_event
@@ -423,7 +485,9 @@ class ProviderManager:
                    "provider": provider.provider_name, "model_id": model}
             if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, cancel_event,
+            )
             stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
             while True:
                 next_event = asyncio.create_task(anext(stream))
@@ -541,8 +605,8 @@ class ProviderManager:
                 history_recorded = True
             yield {"type": "failed", "execution_id": execution_id, "error": result.error}
         finally:
-            if model_call_key is not None:
-                self._end_model_call(model_call_key)
+            if model_call_admission is not None:
+                self._end_provider_call(model_call_admission)
             self._active_streams.pop(execution_id, None)
             self._stream_cancel_events.pop(execution_id, None)
 
@@ -1100,11 +1164,11 @@ class ProviderManager:
                     f"Provider unavailable: {provider_name}"
                 )
 
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
             try:
                 raw_result = await provider.generate(model=model, prompt=prompt, **kwargs)
             finally:
-                self._end_model_call(model_call_key)
+                self._end_provider_call(model_call_admission)
 
             elapsed_ms = (
                 time.perf_counter() - start_time
@@ -1197,11 +1261,11 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
             try:
                 raw_result = await provider.embed(model=model, inputs=inputs)
             finally:
-                self._end_model_call(model_call_key)
+                self._end_provider_call(model_call_admission)
             vectors = self._normalize_embeddings(raw_result.get("embeddings"))
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             usage = self._normalize_usage(raw_result)
@@ -1309,7 +1373,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
             try:
                 raw_result = await provider.transcribe_audio(
                     model=model,
@@ -1318,7 +1382,7 @@ class ProviderManager:
                     language=language,
                 )
             finally:
-                self._end_model_call(model_call_key)
+                self._end_provider_call(model_call_admission)
             response_text = raw_result.get("response", raw_result.get("output", ""))
             if not isinstance(response_text, str):
                 raise ValueError("Provider returned an invalid transcription.")
@@ -1406,7 +1470,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
             try:
                 raw_result = await provider.synthesize_speech(
                     model=model,
@@ -1415,7 +1479,7 @@ class ProviderManager:
                     response_format=response_format,
                 )
             finally:
-                self._end_model_call(model_call_key)
+                self._end_provider_call(model_call_admission)
             audio = raw_result.get("audio")
             mime_type = raw_result.get("mime_type")
             if not isinstance(audio, bytes) or not 1 <= len(audio) <= 10_000_000:
@@ -1546,7 +1610,7 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_key = self._begin_model_call(provider_name, model)
+            model_call_admission = await self._begin_provider_call(provider, provider_name, model)
             try:
                 raw_result = await provider.generate_video(
                     model=model,
@@ -1558,7 +1622,7 @@ class ProviderManager:
                     seed=seed,
                 )
             finally:
-                self._end_model_call(model_call_key)
+                self._end_provider_call(model_call_admission)
             video = raw_result.get("video")
             mime_type = raw_result.get("mime_type")
             if not isinstance(video, bytes) or not 1 <= len(video) <= 20_000_000:
