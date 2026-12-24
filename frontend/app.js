@@ -2039,6 +2039,12 @@ async function loadAgentJobs() {
       workspace_repair: "workspace repair",
     }[job.job_type] || "agent job";
     appendText(item, "strong", `${jobType}: ${job.status} / ${job.task_excerpt}`);
+    if (job.workspace_id) appendText(item, "small", `Workspace: ${job.workspace_id}`);
+    for (const agent of job.agents || []) {
+      if (agent.role && agent.provider && agent.model) {
+        appendText(item, "small", `${agent.role}: ${agent.provider} / ${agent.model}`);
+      }
+    }
     appendText(item, "small", job.created_at);
     if (job.error) appendText(item, "p", job.error);
     if (job.job_type === "artifact_pipeline") {
