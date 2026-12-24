@@ -13,7 +13,7 @@ from app.workspaces.artifact_dispatch import (
 )
 
 
-def make_model(formats=("text/plain",)):
+def make_model(formats=("text/plain",), *, input_schema=None, output_schema=None, artifact_reference=False):
     return ModelRecord(
         model_id="private-provider:synthetic-r17",
         name="Synthetic R17",
@@ -22,8 +22,11 @@ def make_model(formats=("text/plain",)):
         status=ModelStatus.AVAILABLE,
         capabilities=ModelCapabilities(),
         metadata=ModelMetadata(
-            input_contracts=[IOFormatContract(format=value) for value in formats],
-            output_contracts=[IOFormatContract(format="text/plain")],
+            input_contracts=[IOFormatContract(
+                format=value, schema_definition=input_schema,
+                supports_artifact_reference=artifact_reference,
+            ) for value in formats],
+            output_contracts=[IOFormatContract(format="text/plain", schema_definition=output_schema)],
         ),
     )
 
@@ -105,11 +108,11 @@ def test_artifact_dispatch_requires_explicit_data_sharing_and_workspace_scope():
     }])
 
     with pytest.raises(ArtifactDataSharingDenied):
-        asyncio.run(service.dispatch(workspace_id="workspace-a", model=make_model(), envelope=envelope))
+        asyncio.run(service.dispatch(workspace_id="workspace-a", model=make_model(artifact_reference=True), envelope=envelope))
     assert providers.calls == []
 
     result = asyncio.run(service.dispatch(
-        workspace_id="workspace-a", model=make_model(), envelope=envelope,
+        workspace_id="workspace-a", model=make_model(artifact_reference=True), envelope=envelope,
         data_sharing_authorized=True,
     ))
     assert providers.calls[0]["prompt"] == "artifact input"
@@ -128,7 +131,7 @@ def test_artifact_dispatch_rejects_envelope_reference_format_mismatch():
     )
     with pytest.raises(ArtifactDispatchError, match="does not match"):
         asyncio.run(service.dispatch(
-            workspace_id="workspace-a", model=make_model(),
+            workspace_id="workspace-a", model=make_model(artifact_reference=True),
             envelope=UniversalInputEnvelope(parts=[{
                 "content_kind": "text", "format": "text/plain", "artifact": reference.model_dump(),
             }]),
@@ -156,10 +159,62 @@ def test_artifact_dispatch_fails_closed_for_unknown_format_or_cross_workspace_re
     )
     with pytest.raises(ArtifactDispatchError, match="not found in this workspace"):
         asyncio.run(service.dispatch(
-            workspace_id="workspace-b", model=make_model(),
+            workspace_id="workspace-b", model=make_model(artifact_reference=True),
             envelope=UniversalInputEnvelope(parts=[{
                 "content_kind": "text", "format": "text/plain", "artifact": reference.model_dump(),
             }]),
             data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
+
+
+def test_artifact_dispatch_validates_supported_input_and_output_string_contracts():
+    artifacts = FakeArtifacts()
+    providers = FakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    model = make_model(
+        input_schema={"type": "string", "minLength": 5, "maxLength": 20},
+        output_schema={"type": "string", "enum": ["approved"]},
+    )
+    with pytest.raises(ArtifactDispatchError, match="length constraints"):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a", model=model,
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "text", "format": "text/plain", "inline_data": "tiny",
+            }]),
+        ))
+    assert providers.calls == []
+
+    with pytest.raises(ArtifactDispatchError, match="enum value"):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a", model=model,
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "text", "format": "text/plain", "inline_data": "valid input",
+            }]),
+        ))
+    assert len(providers.calls) == 1
+    assert artifacts.saved == []
+
+
+def test_artifact_dispatch_rejects_unsupported_schema_before_provider_execution():
+    providers = FakeProviders()
+    service = ArtifactDispatchService(FakeArtifacts(), providers)
+    with pytest.raises(ArtifactDispatchError, match="unsupported keywords"):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a",
+            model=make_model(input_schema={"type": "string", "pattern": "^safe"}),
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "text", "format": "text/plain", "inline_data": "safe input",
+            }]),
+        ))
+    assert providers.calls == []
+
+    with pytest.raises(ArtifactDispatchError, match="unsupported keywords"):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a",
+            model=make_model(output_schema={"type": "string", "pattern": "^safe"}),
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "text", "format": "text/plain", "inline_data": "safe input",
+            }]),
         ))
     assert providers.calls == []

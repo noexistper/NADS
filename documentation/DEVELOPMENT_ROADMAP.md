@@ -73,6 +73,10 @@ Added an additive SQLite policy row and actor-attributed policy event history. O
 
 Verified Git checkpoint: `25a13c5 Persist and enforce model selection policies`.
 
+### Bounded artifact contract validation (2026-12-24)
+
+The text/plain dispatch path now validates model input/output contract media types, byte limits, artifact-reference declarations, and a bounded JSON-schema string subset (`type`, `const`, `enum`, `minLength`, `maxLength`). Unsupported keywords and incompatible schemas fail closed before provider execution; outputs are validated before persistent artifact creation. No schema dependency was downloaded. Tests cover failed input/output constraints, unsupported schema rejection and artifact support declarations. Targeted artifact dispatch/I/O/storage tests: **13 passed**; full regression: **346 passed, 10 expected skips**. Full JSON Schema, binary/multimodal adapters, format conversion and cross-model handover remain.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

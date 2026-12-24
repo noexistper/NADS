@@ -12,6 +12,8 @@ backend/runtime-images.local.json
 *.sqlite
 *.sqlite3
 workspaces/
+!backend/app/workspaces/
+!backend/app/workspaces/*.py
 
 # Python environments and generated files
 .venv/
