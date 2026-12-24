@@ -266,6 +266,50 @@ def test_provider_manager_requires_both_explicit_approval_and_persistent_budget(
         engine.dispose()
 
 
+def test_provider_manager_blocks_dispatch_when_model_scope_is_exhausted(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    monkeypatch.setattr(provider_manager_module, "financial_policy_repository", policy)
+    model_id = "scoped-fixture:private-r4"
+    model_registry.register(ModelRecord(
+        model_id=model_id, name="Scoped Fixture", provider="scoped-fixture",
+        provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(),
+        cost_per_million_input_tokens=1.0,
+        cost_per_million_output_tokens=1.0,
+    ))
+    calls = []
+
+    class ExternalProvider:
+        provider_name = "scoped-fixture"
+        execution_scope = "external"
+
+        async def is_available(self):
+            return True
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return {"model": model_id, "response": "must not run"}
+
+    manager = ProviderManager()
+    manager.register(ExternalProvider())
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+    policy.update_policy(enabled=True, max_spend_usd=1.0, actor_role="operator")
+    policy.configure_budget(scope_type="model", scope_id=model_id, max_spend_usd=0.000001,
+                            actor_role="operator")
+    try:
+        with pytest.raises(ProviderExecutionNotAuthorized, match="model spending budget"):
+            asyncio.run(manager.generate(
+                "scoped-fixture", model_id, "mock-only request", paid_execution_authorized=True,
+            ))
+        assert calls == []
+        assert policy.list_reservations() == []
+    finally:
+        engine.dispose()
+
+
 def test_financial_reservations_are_serialized_across_repository_instances(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'financial-race.sqlite'}", connect_args={"timeout": 10})
     Base.metadata.create_all(engine)

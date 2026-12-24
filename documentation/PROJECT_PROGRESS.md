@@ -78,7 +78,7 @@ Persistent provider/model/project financial scopes are verified on top of the pe
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
 - Latest full regression: **349 passed, 10 expected skips**.
-- Scoped financial milestone targeted tests: **59 passed**. Full regression at the milestone: **351 passed, 10 expected skips**; the subsequent scoped overrun-status adjustment passed the same 59 targeted tests. Frontend JavaScript syntax check passed.
+- Scoped financial/workspace/artifact/task-executor targeted tests: **59 passed**; a focused `ProviderManager` denial test verifies an exhausted model scope blocks adapter dispatch before a provider call. Latest full regression: **352 passed, 10 expected skips**. Frontend JavaScript syntax check passed.
 - Live integration in this milestone: none run. `node --check frontend/app.js` passed. No paid provider requests or downloads were made.
 - Local Docker/Ollama live verification: not repeated for this checkpoint.
 
