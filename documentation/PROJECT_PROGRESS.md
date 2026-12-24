@@ -134,9 +134,8 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 - Latest implementation checkpoint: `9db841a Serialize local inference across NADS processes`.
 - Latest full regression: **440 passed, 10 expected skips**; latest targeted cross-process lease/provider tests: **25 passed**.
-- Latest documentation checkpoint: `b36467d Record host-wide inference admission checkpoint`.
+- Latest documentation checkpoint: `5704763 Update host inference recovery pointers`.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
-- Latest documentation pointer: `0e3467a Record orchestration ownership checkpoint`.
 
 ## Known limitations and blockers
 
