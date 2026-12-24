@@ -58,11 +58,19 @@ class ProviderManager:
         self._active_streams: dict[str, BaseProvider] = {}
         self._stream_cancel_events: dict[str, asyncio.Event] = {}
 
-    def register(self, provider: BaseProvider) -> None:
+    def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
 
         if not name or name == "unknown":
             raise ValueError("Provider must have a valid provider_name.")
+
+        current = self._providers.get(name)
+        if current is provider:
+            return
+        if current is not None and not replace:
+            raise ValueError(
+                f"Provider adapter '{name}' is already registered; pass replace=True to replace it explicitly."
+            )
 
         self._providers[name] = provider
         self._availability.pop(name, None)

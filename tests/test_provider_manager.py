@@ -23,6 +23,22 @@ class MockProvider:
         return self.result
 
 
+def test_provider_registry_requires_explicit_collision_replacement():
+    manager = ProviderManager()
+    first = MockProvider("private-shared-wire", {"response": "first"})
+    second = MockProvider("PRIVATE-SHARED-WIRE", {"response": "second"})
+
+    manager.register(first)
+    manager.register(first)
+    assert manager.get_provider("private-shared-wire") is first
+    with pytest.raises(ValueError, match="replace=True"):
+        manager.register(second)
+    assert manager.get_provider("private-shared-wire") is first
+
+    manager.register(second, replace=True)
+    assert manager.get_provider("private-shared-wire") is second
+
+
 def run_generation(manager, provider_name, model, authorized=None):
     if authorized is None:
         authorized = provider_name != "ollama"
