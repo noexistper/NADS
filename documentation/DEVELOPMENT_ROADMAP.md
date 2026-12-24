@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Typed JSON artifact dispatch (2026-12-24)
+
+- Workspace artifact dispatch accepts an explicit `output_format` and supports only declared `text/plain` and `application/json` formats. JSON input is validated and compactly serialized for text provider transport; JSON output must parse before storage as a typed artifact.
+- Artifact-backed JSON input requires explicit data-sharing authorization, matching workspace scope and verified content metadata. Unsupported formats and JSON Schema declarations fail closed; binary conversion and full schema validation are not claimed.
+- Artifact/I/O/API targeted tests: **15 passed**. Full regression: **377 passed, 10 expected skips**. Frontend syntax and `git diff --check` passed. No live inference or paid provider call was made.
+- Implementation checkpoint: `e55bed0`. Weighted completion: **60.50%** (previous **59.88%**); the score change closes the existing text dispatch acceptance criterion, while JSON dispatch is additional evidence and capability.
+
 ## Collaboration authorization propagation (2026-12-24)
 
 - Fixed staged collaboration dispatch so explicit paid-provider authorization reaches task decomposition, every agent call, and synthesis. Project budget scope is retained alongside that authorization at each stage.
