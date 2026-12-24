@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Collaboration authorization propagation (2026-12-24)
+
+- Fixed staged collaboration dispatch so explicit paid-provider authorization reaches task decomposition, every agent call, and synthesis. Project budget scope is retained alongside that authorization at each stage.
+- Targeted orchestration/job checks: **34 passed**. Full regression: **375 passed, 10 expected skips**. No live or paid provider request was made.
+- This closes an authorization propagation defect in the collaboration path; it does not change authorization defaults or global/scoped financial gates.
+
 ## Generic collaboration project-budget attribution (2026-12-24)
 
 - Added optional `budget_scope_id` to multi-model collaboration requests. Decomposition/planning, each agent, and synthesis pass this scope to the existing financial reservation path; queued jobs retain it in their durable payload and collaboration history stores it.

@@ -19,6 +19,8 @@ NADS is a general-purpose AI model management and orchestration platform. Local 
 
 Multi-model collaboration requests can include an optional `budget_scope_id`. NADS passes it to the planning/decomposition call, each agent, and synthesis so all external reservations are charged against the same project budget in addition to provider, model, and credential-owner scopes. Queued collaboration jobs retain this identifier in their durable payload, and collaboration run history records it. Existing callers may omit it; workspace-bound workflows continue to use the workspace ID.
 
+The same per-request paid-execution authorization is forwarded through the collaboration planner, each agent, and the synthesizer. A paid collaboration therefore cannot authorize only its initial stage and then run downstream stages without that request authorization. Local calls omit the external authorization flag.
+
 ## Requirements
 
 - Python 3.10 or later.
