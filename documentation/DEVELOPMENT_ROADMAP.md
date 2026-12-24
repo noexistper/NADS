@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Project-scope propagation for benchmarks and objective execution (2026-12-24)
+
+- Added optional project budget scope propagation through deterministic benchmark task calls and generic objective execution, including text, embedding and video paths. Central reservations remain the enforcement point.
+- The scope is an operator-configured accounting label; project membership and ownership binding for generic requests is not yet implemented. Existing credential/global/provider/model ceilings continue to apply.
+- Targeted benchmark/objective tests: **14 passed**. Full regression: **382 passed, 10 expected skips**. Implementation checkpoint: `1f21e43`. Weighted completion remains **61.13%**.
+
 ## Persistent collaboration stage recovery (2026-12-24)
 
 - Successful agent results are written as each parallel stage completes. Resume reuses validated successful results, retries unfinished or failed stages, then synthesizes the available team output. Decomposition output is retained when it completed.
