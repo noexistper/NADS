@@ -6,6 +6,7 @@
 - ModelAllocator now prioritizes an eligible Ollama/runtime-resident model when user preferences and confirmed capability fit are otherwise equal, reducing avoidable model reloads. Existing RAM/VRAM/context admission and explicit operator unload remain in force.
 - Verification: focused resource/provider suite **38 passed**; full regression **433 passed, 10 expected skips**.
 - Progress moved from **68.50%** to **69.50%**: single-inference admission advanced from 75% to 100%, and provider residency/reuse from 50% to 75%. Cross-process admission, automatic safe idle unloading, and adaptive multi-provider concurrency remain incomplete. No live model unload or paid provider call occurred.
+- Implementation checkpoint: `98cc5b0 Enforce local inference admission and model reuse`.
 
 ## Trusted extension and runtime onboarding (2026-12-24)
 

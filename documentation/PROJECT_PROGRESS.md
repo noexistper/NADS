@@ -101,7 +101,7 @@ Overall completion then increased by 0.375 points because the dashboard workflow
 
 ## Current milestone
 
-Resource-aware scheduling and residency is the current milestone. Local execution families now share one observable single-flight admission gate, and selection reuses resident eligible models. Full regression: **433 passed, 10 expected skips**; resource/provider suite: **38 passed**. Latest prior implementation checkpoint: `0903923`; resource changes are not yet committed. Current/previous weighted progress: **69.50% / 68.50%**. Next closure targets: safe residency/idle policy and resource history, followed by typed multimodal artifact transfer, ownership/policies, dashboard acceptance, and integrated security/recovery validation.
+Resource-aware scheduling and residency is the current milestone. Local execution families now share one observable single-flight admission gate, and selection reuses resident eligible models. Full regression: **433 passed, 10 expected skips**; resource/provider suite: **38 passed**. Latest implementation checkpoint: `98cc5b0 Enforce local inference admission and model reuse`; latest progress pointer is updated in this documentation commit. Current/previous weighted progress: **69.50% / 68.50%**. Next closure targets: safe residency/idle policy and resource history, followed by typed multimodal artifact transfer, ownership/policies, dashboard acceptance, and integrated security/recovery validation.
 
 
 ## Earlier milestone snapshot
@@ -124,7 +124,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `0903923 Add trusted extension and runtime onboarding`; latest progress pointer is updated in this documentation commit.
+- Latest implementation checkpoint: `98cc5b0 Enforce local inference admission and model reuse`; latest progress pointer is updated in this documentation commit.
 - Latest full regression: **421 passed, 10 expected skips**. Latest deterministic integrated workflow acceptance: `bab0880`; latest isolated FastAPI startup acceptance: `58e60e4`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
