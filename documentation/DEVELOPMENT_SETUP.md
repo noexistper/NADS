@@ -1,5 +1,19 @@
 # NADS Development Setup
 
+## Isolated local data locations
+
+By default, SQLite data lives at `backend/nads.db` and generated workspaces live at `backend/workspaces`. Operators can set `NADS_DATABASE_PATH` and `NADS_WORKSPACE_ROOT` in the process environment before starting NADS to use different locations. The database path is read at process startup; the workspace root is selected when the workspace service is created. Relative configured paths resolve from the process working directory for the database and workspace service respectively. Keep both locations on storage with appropriate access controls and backups. These settings do not migrate or copy existing data; an empty database is initialized at a new path, while an existing database at that path is opened and upgraded through the normal additive migrations.
+
+For example, in PowerShell:
+
+```powershell
+$env:NADS_DATABASE_PATH = 'D:\NADS-data\nads.db'
+$env:NADS_WORKSPACE_ROOT = 'D:\NADS-data\workspaces'
+./backend/venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+Use these overrides to isolate development or acceptance runs. Do not point a test run at the production database or workspace directory.
+
 ## Provider adapter extension contract
 
 Trusted adapters can extend `BaseProvider` and register through `ProviderManager.register`. The base contract includes discovery, connectivity, generation, optional embeddings and media operations, plus optional stream, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` reports optional features only if the adapter both declares and implements the corresponding method; a claim without an override is reported in `contract_warnings`. This prevents the registry/dashboard from treating a declaration as verified execution support. NADS does not auto-import or execute third-party plugins. Provider IDs are case-normalized; duplicate registration fails unless trusted application code explicitly requests `replace=True`. Re-registering the same adapter object is idempotent. Ollama, OpenAI Responses and Anthropic Messages implement normalized streaming; other optional interfaces are available when an adapter implements them.

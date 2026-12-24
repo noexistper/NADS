@@ -1,5 +1,14 @@
 # NADS Development Roadmap and Progress
 
+## Isolated application startup and data roots (2026-12-24)
+
+- Code checkpoint: `58e60e4 Configure isolated NADS data roots`.
+- Added `NADS_DATABASE_PATH` and `NADS_WORKSPACE_ROOT` while retaining the existing backend-local defaults. Database parent directories are created before normal additive initialization; workspace root selection remains overridable by explicit service injection.
+- Subprocess acceptance started the application lifespan against temporary storage and checked health, dashboard, and workspace creation. Focused tests: **27 passed**; full regression: **412 passed, 10 expected skips**. No existing database/workspace was used by this acceptance.
+- Weighted completion remains **65.13%** (previous **65.13%**). This isolates test/development instances but does not close persistence recovery or deployment acceptance criteria.
+
+The next release batch remains integration-led: close high-impact auth/policy gaps, verify dashboard controls against real app routes, and advance security/recovery acceptance. Current platform remains not production-ready, with multimodal artifact handling, cross-workflow ownership/policies, comprehensive resource scheduling, dynamic plugin onboarding, and live dashboard acceptance outstanding.
+
 ## Integrated artifact failure and recovery acceptance (2026-12-24)
 
 - Test/documentation checkpoint: `bab0880 Verify artifact DAG failure recovery end to end`.
