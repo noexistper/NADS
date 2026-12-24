@@ -16,7 +16,7 @@ Updated: 2026-12-24
 - Code checkpoint: `4bda8ed Generalize multimodal provider selection`.
 - Image, audio transcription, speech and video APIs can select across arbitrary registered provider identities. An optional exact provider restriction is supported. Legacy explicit model requests without a provider keep the Hugging Face fallback; known registered model IDs resolve to their recorded provider.
 - Automatic selection requires confirmed capability evidence, a registered adapter, and support for the relevant adapter operation. Dashboard provider and model suggestions are generated from current registry/provider records; custom names remain accepted.
-- Deterministic synthetic unknown-provider API and allocator tests cover all four modalities. Targeted suite: **22 passed**; full regression: **415 passed, 10 expected skips**; `node --check frontend/app.js` and `git diff --check` passed. No live inference or paid call was made.
+- Deterministic synthetic unknown-provider API and allocator tests cover all four modalities. Targeted suite: **22 passed**; full regression: **415 passed, 10 expected skips**; `node --check frontend/app.js` and `git diff --check` passed. Live Docker checks passed **5** (egress restriction and four offline language runtime checks); Ollama availability/discovery succeeded with **1 model**. No live inference or paid call was made.
 - Weighted completion remains **65.13%** (previous **65.13%**). Multimodal artifact transfer/conversion, broad live workflow acceptance, and complete provider optional-operation parity remain outstanding.
 
 ## Verified checkpoint

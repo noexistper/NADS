@@ -5,7 +5,7 @@
 - Code checkpoint: `4bda8ed Generalize multimodal provider selection`.
 - Image analysis, audio transcription, speech generation and video generation no longer constrain provider identity to a fixed provider literal. Explicit provider restrictions use the allocator's open provider-name filter; blank provider/model fields allow policy-constrained capability allocation across registered adapters.
 - Allocation checks both evidence-backed model capabilities and adapter implementation of the requested operation. The dashboard lists registered models and providers dynamically and supports custom values.
-- Synthetic unseen provider/model tests cover each modality and operation routing. Targeted tests: **22 passed**; full regression: **415 passed, 10 expected skips**; JS syntax/whitespace checks passed. No live inference or paid provider calls were used.
+- Synthetic unseen provider/model tests cover each modality and operation routing. Targeted tests: **22 passed**; full regression: **415 passed, 10 expected skips**; JS syntax/whitespace checks passed. Live restricted Docker integration was rechecked: **5 passed** for egress restriction and offline Python/JavaScript/TypeScript/Rust runtimes. Ollama availability/discovery returned available with one model. No model inference or paid provider calls were used.
 - Weighted completion remains **65.13%** (previous **65.13%**) because general-purpose multimodal workflow, artifact transfer, and provider feature completeness remain open.
 
 ## Isolated application startup and data roots (2026-12-24)
