@@ -395,6 +395,7 @@ class ProviderManager:
             "resources": ("get_resource_report", "resource_reporting"),
             "usage": ("get_usage_report", "usage_reporting"),
             "pricing": ("get_pricing_report", "pricing_reporting"),
+            "rate_limits": ("get_rate_limit_report", "rate_limit_reporting"),
         }
         if report_type not in methods:
             raise ValueError("Unsupported provider report type.")

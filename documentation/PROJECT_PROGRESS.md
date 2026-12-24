@@ -4,7 +4,7 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 58.00% (last verified before this milestone)
+**Previous checkpoint estimate:** 58.00% (before provider dispatch)
 **Current verified estimate:** 59.88% (59.875 weighted points)
 **Remaining:** 40.13% (40.125 weighted points)
 
@@ -72,19 +72,19 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 
 ## Current milestone
 
-The provider stream/cancel/report dispatch milestone is verified. Synthetic adapters and API checks verify normalized event flow, cancellation, reports, authorization, redaction, and dashboard controls. Next: rate-limit contracts, trusted adapter/plugin onboarding, and per-user financial attribution. Built-in adapters do not currently implement the optional stream/report operations.
+Provider stream/cancel/resource/usage/pricing dispatch is verified. A follow-up rate-limit report interface is implemented but awaiting targeted pytest verification because this checkout has no pytest installation or cached wheel; no dependency was downloaded. Next verified work remains trusted adapter/plugin onboarding and per-user financial attribution.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security targeted tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. `node --check frontend/app.js` passed.
+- Provider dispatch/API/security targeted tests at the prior checkpoint: **47 passed**. Latest full regression at the prior checkpoint: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. For the new rate-limit report change, Python compilation, `node --check frontend/app.js` and `git diff --check` passed; targeted pytest could not start (`No module named pytest`).
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest source checkpoint: `212f35b Dispatch provider streaming and reports`; the normalized stream contract documentation and milestone record are being finalized in the current checkpoint.
+- Latest verified provider-dispatch checkpoint: `212f35b Dispatch provider streaming and reports`, documented by `7824c31 Record provider dispatch milestone`. A rate-limit report extension is pending pytest verification in the current source checkpoint.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
@@ -97,6 +97,7 @@ The provider stream/cancel/report dispatch milestone is verified. Synthetic adap
 - Generic content schemas do not yet support full JSON Schema validation or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
 - No external blocker prevents deterministic implementation. Live paid-provider validation, external downloads and deployment remain authorization-gated.
+- Local automated test execution is temporarily blocked because pytest is absent from the only installed Python 3.12 interpreter and no cached pytest wheel is available. Restoring the test environment requires an authorized dependency installation; no download was attempted.
 
 ## Production readiness
 

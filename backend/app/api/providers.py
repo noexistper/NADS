@@ -74,7 +74,7 @@ async def discover_individual_provider(provider_name: str):
 
 
 @router.get("/{provider_name}/reports/{report_type}", dependencies=[Depends(require_operator)])
-async def provider_report(provider_name: str, report_type: Literal["resources", "usage", "pricing"]):
+async def provider_report(provider_name: str, report_type: Literal["resources", "usage", "pricing", "rate_limits"]):
     try:
         return await provider_manager.provider_report(provider_name, report_type)
     except ValueError as error:

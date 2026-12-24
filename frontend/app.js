@@ -291,7 +291,7 @@ async function loadProviders() {
     const reportOutput = document.createElement("pre");
     reportOutput.className = "result-box compact-note";
     reportOutput.setAttribute("aria-live", "polite");
-    for (const reportType of ["resources", "usage", "pricing"]) {
+    for (const reportType of ["resources", "usage", "pricing", "rate_limits"]) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button secondary";

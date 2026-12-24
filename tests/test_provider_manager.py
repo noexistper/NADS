@@ -291,6 +291,7 @@ def test_provider_reports_are_capability_gated_and_redacted():
     class ReportingAdapter(BaseProvider):
         provider_name = "private-reporting"
         supports_usage_reporting = True
+        supports_rate_limit_reporting = True
 
         async def is_available(self):
             return True
@@ -304,14 +305,19 @@ def test_provider_reports_are_capability_gated_and_redacted():
         async def get_usage_report(self):
             return {"total_tokens": 12, "api_key": "must-not-escape", "nested": {"password": "hidden"}}
 
+        async def get_rate_limit_report(self):
+            return {"remaining_requests": 7, "reset_after_seconds": 30}
+
     manager = ProviderManager()
     manager.register(ReportingAdapter())
     report = asyncio.run(manager.provider_report("private-reporting", "usage"))
     unsupported = asyncio.run(manager.provider_report("private-reporting", "pricing"))
+    limits = asyncio.run(manager.provider_report("private-reporting", "rate_limits"))
     assert report["report"] == {
         "total_tokens": 12, "api_key": "[redacted]", "nested": {"password": "[redacted]"},
     }
     assert unsupported["state"] == "unsupported"
+    assert limits["report"] == {"remaining_requests": 7, "reset_after_seconds": 30}
 
 
 def test_stream_metadata_and_errors_do_not_echo_provider_secrets(monkeypatch):

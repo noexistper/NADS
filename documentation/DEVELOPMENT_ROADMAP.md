@@ -7,6 +7,11 @@
 - Synthetic adapter/API/security tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. `node --check frontend/app.js` passed. No paid request, inference, download, or deployment.
 - Limitation: current built-in adapters do not implement optional streaming/report methods. Provider rate-limit interfaces, trusted explicit plugin onboarding and external-agent interop remain. Active stream cancellation is process-local; restart recovery for an in-flight stream is not provided.
 
+## Rate-limit reporting extension (2026-12-24, verification pending)
+
+- Added an optional adapter rate-limit report method, capability detection, bounded/redacted ProviderManager dispatch, operator API route and dynamic dashboard control. Unsupported adapters return `unsupported`; this is provider-reported visibility only and does not claim local rate-limit enforcement or admission scheduling.
+- Python compilation, frontend syntax and `git diff --check` pass. Targeted tests were authored but could not run because pytest is absent from the only installed interpreter; no pytest wheel is cached. No package was downloaded. Do not count this extension toward completion until targeted and regression suites pass.
+
 ## Periodic scoped budget milestone (2026-12-24)
 
 - Provider, model, and project/workspace budget scopes now support recurring lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows. A later window is seeded from the latest configured cap automatically, while previous usage remains in history.

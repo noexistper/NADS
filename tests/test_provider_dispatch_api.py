@@ -14,6 +14,7 @@ class DispatchAdapter(BaseProvider):
     supports_cancellation = True
     supports_usage_reporting = True
     supports_pricing_reporting = True
+    supports_rate_limit_reporting = True
 
     async def is_available(self):
         return True
@@ -41,6 +42,9 @@ class DispatchAdapter(BaseProvider):
 
     async def get_pricing_report(self):
         return {"currency": "USD", "source": "synthetic"}
+
+    async def get_rate_limit_report(self):
+        return {"remaining_requests": 11, "reset_after_seconds": 45}
 
 
 def test_stream_and_provider_report_routes_are_operator_protected_and_normalized(monkeypatch):
@@ -82,3 +86,7 @@ def test_stream_and_provider_report_routes_are_operator_protected_and_normalized
     pricing = client.get("/api/v1/providers/synthetic-dispatch/reports/pricing",
                          headers=operator)
     assert pricing.json()["report"]["source"] == "synthetic"
+    limits = client.get("/api/v1/providers/synthetic-dispatch/reports/rate_limits",
+                        headers=operator)
+    assert limits.status_code == 200
+    assert limits.json()["report"]["remaining_requests"] == 11

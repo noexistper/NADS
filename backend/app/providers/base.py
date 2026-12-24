@@ -26,6 +26,7 @@ class BaseProvider(ABC):
     supports_resource_reporting: bool = False
     supports_usage_reporting: bool = False
     supports_pricing_reporting: bool = False
+    supports_rate_limit_reporting: bool = False
 
     @abstractmethod
     async def is_available(self) -> bool:
@@ -49,6 +50,7 @@ class BaseProvider(ABC):
             "resource_reporting": ("get_resource_report", self.supports_resource_reporting),
             "usage_reporting": ("get_usage_report", self.supports_usage_reporting),
             "pricing_reporting": ("get_pricing_report", self.supports_pricing_reporting),
+            "rate_limit_reporting": ("get_rate_limit_report", self.supports_rate_limit_reporting),
         }
         warnings = []
         feature_support = {}
@@ -103,6 +105,10 @@ class BaseProvider(ABC):
     async def get_pricing_report(self) -> dict[str, Any]:
         """Return provider-reported pricing metadata where the protocol exposes it."""
         raise NotImplementedError(f"Provider {self.provider_name} does not report pricing.")
+
+    async def get_rate_limit_report(self) -> dict[str, Any]:
+        """Return provider-reported rate-limit state where the protocol exposes it."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not report rate limits.")
 
     @abstractmethod
     async def discover_models(self) -> list[dict[str, Any]]:
