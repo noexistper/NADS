@@ -287,6 +287,40 @@ def test_stream_cancel_dispatches_to_active_adapter_and_cleans_up(monkeypatch):
     }
 
 
+def test_stream_cancellation_works_without_provider_side_cancel_interface(monkeypatch):
+    class StreamOnlyAdapter(BaseProvider):
+        provider_name = "private-stream-only"
+        execution_scope = "local"
+        supports_streaming = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def stream_generate(self, model, prompt, **kwargs):
+            yield {"type": "delta", "text": "partial"}
+            await asyncio.Event().wait()
+
+    manager = ProviderManager()
+    manager.register(StreamOnlyAdapter())
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+
+    async def cancel_active():
+        iterator = manager.stream_generate("private-stream-only", "model-x", "prompt")
+        started = await anext(iterator)
+        await anext(iterator)
+        cancelled = await manager.cancel_stream(started["execution_id"])
+        await iterator.aclose()
+        return cancelled
+
+    assert asyncio.run(cancel_active())["state"] == "cancellation_requested"
+
+
 def test_provider_reports_are_capability_gated_and_redacted():
     class ReportingAdapter(BaseProvider):
         provider_name = "private-reporting"

@@ -1,6 +1,7 @@
 
 import httpx
 import os
+import json
 from typing import Any
 
 from app.providers.base import BaseProvider
@@ -26,6 +27,7 @@ class OllamaProvider(BaseProvider):
     provider_name = "ollama"
     provider_protocol = "ollama-rest"
     execution_scope = "local"
+    supports_streaming = True
 
     def authentication_status(self) -> str:
         return "not_required"
@@ -116,3 +118,75 @@ class OllamaProvider(BaseProvider):
             )
             response.raise_for_status()
             return response.json()
+
+    async def stream_generate(
+        self,
+        model: str,
+        prompt: str,
+        **kwargs: Any,
+    ):
+        """Stream Ollama's newline-delimited generate response as common events."""
+        if model.startswith("ollama:"):
+            model = model.removeprefix("ollama:")
+
+        options = dict(kwargs.get("options") or {})
+        context_limit = _configured_context_limit()
+        requested_context = options.get("num_ctx", context_limit)
+        if isinstance(requested_context, bool) or not isinstance(requested_context, int) or requested_context < 1:
+            raise ValueError("Ollama options.num_ctx must be a positive integer.")
+        options["num_ctx"] = min(requested_context, context_limit)
+        if kwargs.get("max_output_tokens") is not None:
+            options["num_predict"] = kwargs["max_output_tokens"]
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "prompt": prompt,
+            "stream": True,
+            "think": kwargs.get("think", False),
+            "options": options,
+        }
+        if kwargs.get("format") is not None:
+            payload["format"] = kwargs["format"]
+        if kwargs.get("instructions"):
+            payload["system"] = kwargs["instructions"]
+
+        async with httpx.AsyncClient(timeout=180.0, trust_env=False) as client:
+            async with client.stream(
+                "POST", f"{OLLAMA_URL}/api/generate", json=payload,
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line:
+                        continue
+                    if len(line) > 1_000_000:
+                        raise ValueError("Ollama stream event exceeded the 1 MB limit.")
+                    try:
+                        chunk = json.loads(line)
+                    except (TypeError, json.JSONDecodeError) as error:
+                        raise ValueError("Ollama stream returned invalid JSON.") from error
+                    if not isinstance(chunk, dict):
+                        raise ValueError("Ollama stream returned a non-object event.")
+                    text = chunk.get("response", "")
+                    if text:
+                        if not isinstance(text, str):
+                            raise ValueError("Ollama stream response delta must be text.")
+                        yield {"type": "delta", "text": text}
+                    if chunk.get("done") is True:
+                        usage = {
+                            "input_tokens": chunk.get("prompt_eval_count"),
+                            "output_tokens": chunk.get("eval_count"),
+                        }
+                        usage = {key: value for key, value in usage.items() if value is not None}
+                        yield {
+                            "type": "completed",
+                            "usage": usage,
+                            "finish_reason": chunk.get("done_reason"),
+                            "provider_metadata": {
+                                key: chunk[key]
+                                for key in (
+                                    "total_duration", "load_duration",
+                                    "prompt_eval_duration", "eval_duration",
+                                )
+                                if key in chunk
+                            },
+                        }

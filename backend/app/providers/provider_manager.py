@@ -332,6 +332,17 @@ class ProviderManager:
                 execution_time_ms=(time.perf_counter() - started) * 1000,
                 metadata=self._normalize_metadata(raw_result),
             )
+            stream_metadata = raw_result.get("provider_metadata")
+            if isinstance(stream_metadata, dict) and stream_metadata:
+                result.metadata["provider_metadata"] = stream_metadata
+                for source, target in (
+                    ("total_duration", "total_duration_ns"),
+                    ("load_duration", "load_duration_ns"),
+                    ("prompt_eval_duration", "prompt_eval_duration_ns"),
+                    ("eval_duration", "eval_duration_ns"),
+                ):
+                    if source in stream_metadata:
+                        result.metadata[target] = stream_metadata[source]
             self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
             self._settle_paid_execution(reservation_id, result)
             settled = True
@@ -381,16 +392,15 @@ class ProviderManager:
         provider = self._active_streams.get(execution_id)
         if provider is None:
             return {"execution_id": execution_id, "state": "not_active"}
-        if not provider.adapter_contract().get("cancellation"):
-            return {"execution_id": execution_id, "state": "unsupported"}
-        try:
-            cancelled = await provider.cancel_execution(execution_id)
-        except Exception as error:
-            return {"execution_id": execution_id, "state": "failed",
-                    "error": f"Provider cancellation failed ({type(error).__name__})."}
-        if cancelled:
-            self._stream_cancel_events[execution_id].set()
-        return {"execution_id": execution_id, "state": "cancellation_requested" if cancelled else "not_cancelled"}
+        # The manager can always stop consuming and close its adapter stream.
+        # Provider-side cancellation is an optional best-effort optimization.
+        self._stream_cancel_events[execution_id].set()
+        if provider.adapter_contract().get("cancellation"):
+            try:
+                await asyncio.wait_for(provider.cancel_execution(execution_id), timeout=2.0)
+            except (Exception, asyncio.TimeoutError):
+                logger.info("Provider-side cancellation was unavailable; closing the local stream.")
+        return {"execution_id": execution_id, "state": "cancellation_requested"}
 
     async def provider_report(self, provider_name: str, report_type: str) -> dict[str, Any]:
         methods = {

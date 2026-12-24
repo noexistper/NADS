@@ -78,6 +78,61 @@ def test_ollama_generation_accepts_inventory_model_id(monkeypatch):
     }
 
 
+def test_ollama_streaming_normalizes_deltas_usage_and_metadata(monkeypatch):
+    calls = []
+
+    class StreamResponse:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield '{"response":"hello ","done":false}'
+            yield '{"response":"world","done":true,"done_reason":"stop","prompt_eval_count":7,"eval_count":3,"total_duration":1000}'
+
+    class StreamClient:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            return FakeResponse({"models": []})
+
+        def stream(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return StreamResponse()
+
+    monkeypatch.setattr("app.providers.ollama.httpx.AsyncClient", StreamClient)
+    manager = ProviderManager()
+    manager.register(OllamaProvider())
+
+    async def consume():
+        return [event async for event in manager.stream_generate(
+            "ollama", "ollama:private-r42", "prompt", paid_execution_authorized=True,
+            record_history=False,
+        )]
+
+    events = asyncio.run(consume())
+    assert [event["type"] for event in events] == ["started", "delta", "delta", "completed"]
+    result = events[-1]["result"]
+    assert result["response"] == "hello world"
+    assert result["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+    assert result["finish_reason"] == "stop"
+    assert result["metadata"]["provider_metadata"]["total_duration"] == 1000
+    assert calls[0][2]["json"]["model"] == "private-r42"
+    assert calls[0][2]["json"]["stream"] is True
+
+
 def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
     calls = []
 
