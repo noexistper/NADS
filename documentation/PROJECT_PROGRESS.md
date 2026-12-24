@@ -5,8 +5,8 @@ Updated: 2026-12-24
 ## Overall completion
 
 **Previous checkpoint estimate:** 52%
-**Current verified estimate:** 52% (51.63 weighted points)
-**Remaining:** 48% (48.37 weighted points)
+**Current verified estimate:** 53% (52.88 weighted points)
+**Remaining:** 47% (47.12 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`.
 
@@ -20,13 +20,13 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted global external-execution/spend policy with audit history 25% | 56.25% | 4.50 |
 | General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% | 50% | 5.00 |
 | Resource management | 8 | host/container monitoring/history 75%; resource admission/single inference 75%; provider limits/reservations/residency 25%; adaptive resource-aware concurrency 0% | 43.75% | 3.50 |
-| Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persisted global spend policy, reservations and reconciliation 75% | 81.25% | 8.13 |
+| Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persisted global spend policy, reservations, reconciliation and cross-connection SQLite serialization 100% | 87.5% | 8.75 |
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary and partial audit visibility 50% | 50% | 3.00 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **51.63%** |
+| **Total** | **100** |  |  | **52.88%** |
 
-Rounded project estimate: **52%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
+Rounded project estimate: **53%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
 
 ## Completed
 
@@ -38,6 +38,7 @@ Rounded project estimate: **52%**. The criterion scores are a consistent estimat
 - Persistent workspace-scoped artifact storage enforces per-artifact/workspace byte limits, SHA-256 and length checks on retrieval, operator-gated API access, opaque references and no delete route. A text/plain dispatch path negotiates declared input/output formats, requires explicit artifact data-sharing consent, verifies reference scope/hash and stores model output as an opaque artifact.
 - Provider execution defaults to denying external providers unless explicitly authorized. Text, embeddings, image/audio/video, benchmarks, collaboration and workspace entry points carry the opt-in, and a persistent global external-call policy plus spend ceiling is also required. Reservations are made before dispatch, costs settle against them, and unknown costs hold reservations until operator reconciliation. Policy changes are durably attributed to the operator role. Background project automation remains local-only by default.
 - The dashboard exposes a distinct operator-only, one-request external execution authorization control. The authorization is cleared as soon as an execution request is composed, and recommendation-only requests do not carry it.
+- Persistent financial reservations use SQLite `BEGIN IMMEDIATE` around budget read/modify/write operations, so separate server connections cannot reserve against the same stale remaining balance. A two-repository concurrent reservation test verifies the spending ceiling.
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 
@@ -62,20 +63,20 @@ Rounded project estimate: **52%**. The criterion scores are a consistent estimat
 
 ## Current milestone
 
-Persistent financial controls and dashboard authorization are verified. The dashboard can configure the global ceiling and enable policy, then authorize one inference request separately. Per-project/provider budgets, operator reconciliation UI and cross-process reservation coordination remain.
+Persistent financial controls and dashboard authorization are verified. The dashboard can configure the global ceiling and enable policy, then authorize one inference request separately. SQLite budget reservations are serialized across connections. Per-project/provider budgets and dashboard reconciliation UI remain.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
-- Latest targeted financial policy/accounting/provider/API/workspace/orchestration regression: **91 passed**.
+- Latest targeted financial repository/API regression: **7 passed**, including concurrent reservation serialization. The prior targeted financial/provider/API/workspace/orchestration run had **91 passed**.
 - Latest targeted artifact dispatch/storage/I/O/accounting regression: **15 passed**.
-- Latest full regression: **337 passed, 10 expected skips**.
+- Latest full regression: **338 passed, 10 expected skips**.
 - Live integration in this milestone: none run. `node --check frontend/app.js` passed. No paid provider requests or downloads were made.
 - Local Docker/Ollama live verification: not repeated for this checkpoint.
 
 ## Latest Git checkpoint
 
-- Current committed checkpoint before this milestone: `92c02b8 Record cost dashboard checkpoint`; persistent financial policy and one-request dashboard authorization are verified locally and pending checkpointing.
+- Current committed checkpoint before this milestone: `29246af Enforce persistent provider spending authorization`; cross-connection reservation serialization is verified locally and pending checkpointing.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

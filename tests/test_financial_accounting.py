@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 
 from fastapi import FastAPI
@@ -197,6 +198,31 @@ def test_provider_manager_requires_both_explicit_approval_and_persistent_budget(
         assert len(calls) == 1
         assert result.metadata["financial_policy"]["reservation_status"] == "settled"
         assert policy.get_policy()["spent_usd"] == 0.000008
+    finally:
+        engine.dispose()
+
+
+def test_financial_reservations_are_serialized_across_repository_instances(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'financial-race.sqlite'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    first = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    second = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    first.update_policy(enabled=True, max_spend_usd=1.0, actor_role="operator")
+
+    def reserve(repository):
+        try:
+            return repository.reserve(provider="custom", model_id="race:model", amount_usd=0.7)
+        except FinancialPolicyError:
+            return None
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            reservations = list(workers.map(reserve, (first, second)))
+        assert sum(reservation is not None for reservation in reservations) == 1
+        policy = first.get_policy()
+        assert policy["reserved_usd"] == pytest.approx(0.7)
+        assert policy["remaining_usd"] == pytest.approx(0.3)
     finally:
         engine.dispose()
 

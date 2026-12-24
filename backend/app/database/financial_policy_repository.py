@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from contextlib import contextmanager
 import math
 from threading import RLock
 from uuid import uuid4
@@ -27,6 +28,24 @@ class FinancialPolicyRepository:
         if not self._initialized:
             self.initializer()
             self._initialized = True
+
+    @contextmanager
+    def _write_transaction(self):
+        """Serialize budget mutations across SQLite connections and workers."""
+        with self._lock, self.sessions() as db:
+            if db.get_bind().dialect.name == "sqlite":
+                # SQLite's deferred transaction can let two workers read the same
+                # remaining budget before either obtains the write lock.
+                db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                try:
+                    yield db
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+            else:
+                with db.begin():
+                    yield db
 
     @staticmethod
     def _snapshot(row: FinancialPolicy) -> dict:
@@ -68,7 +87,7 @@ class FinancialPolicyRepository:
             or max_spend_usd > 1_000_000
         ):
             raise ValueError("Financial policy values are invalid.")
-        with self._lock, self.sessions.begin() as db:
+        with self._write_transaction() as db:
             row = db.get(FinancialPolicy, "global")
             if row is None:
                 row = FinancialPolicy(policy_id="global")
@@ -93,7 +112,7 @@ class FinancialPolicyRepository:
             or not math.isfinite(float(amount_usd)) or amount_usd < 0
         ):
             raise FinancialPolicyError("A non-negative cost reservation is required for external execution.")
-        with self._lock, self.sessions.begin() as db:
+        with self._write_transaction() as db:
             row = db.get(FinancialPolicy, "global")
             if row is None or not row.external_execution_enabled:
                 raise FinancialPolicyError("External execution is disabled by the persistent financial policy.")
@@ -112,7 +131,7 @@ class FinancialPolicyRepository:
 
     def settle(self, reservation_id: str, amount_usd: float | None, basis: str) -> dict:
         self._ensure()
-        with self._lock, self.sessions.begin() as db:
+        with self._write_transaction() as db:
             reservation = db.get(FinancialReservation, reservation_id)
             if reservation is None or reservation.status != "reserved":
                 raise FinancialPolicyError("Financial reservation is not active.")
@@ -187,7 +206,7 @@ class FinancialPolicyRepository:
             or not math.isfinite(float(amount_usd)) or amount_usd < 0
         ):
             raise ValueError("Reconciled cost must be a finite non-negative USD amount.")
-        with self._lock, self.sessions.begin() as db:
+        with self._write_transaction() as db:
             reservation = db.get(FinancialReservation, reservation_id)
             if reservation is None or reservation.status not in {"reserved", "unknown_held"}:
                 raise ValueError("Reservation is missing or is not awaiting reconciliation.")
