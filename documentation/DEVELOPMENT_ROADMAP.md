@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Audited collaboration reassignment and dashboard control (2026-12-24)
+
+- Operators can replace provider/model assignments for paused/interrupted collaborations, with fixed role slots and count. Optional synthesizer reassignment is accepted only as a complete provider/model pair. A bounded persistent history records actor ID, timestamp and prior/new assignments.
+- Resume reuses successful stage checkpoints and rejects any attempt to replace a completed stage; incomplete/failed stages can use the new assignment. Current provider/model policy and fresh paid authorization are checked on resume.
+- Dashboard forms expose participant and synthesizer assignments. Targeted job/orchestration/dashboard suite: **54 passed**. Full regression: **383 passed, 10 expected skips**. Implementation checkpoint: `da1f543`. Weighted completion: **61.75%** (previous **61.13%**).
+
 ## Project-scope propagation for benchmarks and objective execution (2026-12-24)
 
 - Added optional project budget scope propagation through deterministic benchmark task calls and generic objective execution, including text, embedding and video paths. Central reservations remain the enforcement point.
