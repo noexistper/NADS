@@ -1,5 +1,19 @@
 # NADS Development Roadmap and Progress
 
+## Workspace-scoped workflow visibility (2026-12-24)
+
+- Added database-level filters to persistent job listing for a specific workspace or for general workflows without a workspace. The two filters are mutually exclusive and run before pagination.
+- Added a dynamic dashboard selector for all workflows, each discovered workspace, or unscoped general workflows.
+- Targeted job/dashboard tests: **41 passed**; full regression: **394 passed, 10 expected skips**; JavaScript syntax check passed.
+- Weighted completion remains **63.63%** (previous **63.63%**). The selector improves project monitoring, but dependency graph visualization and full controls across workflow types remain incomplete.
+
+## Audited pipeline model reassignment (2026-12-24)
+
+- Added operator-only reassignment for unfinished stages of paused/interrupted persistent artifact pipelines. Completed stage assignments cannot be changed; duplicate indices and unregistered provider/model pairs are rejected.
+- Persisted a bounded audit history for reassignment and exposed the controls in the pipeline dashboard. Resume continues to recheck compatibility and all execution authorization gates.
+- Verification: pipeline/job/API/dashboard targeted suite **59 passed**; full regression **393 passed, 10 expected skips**; frontend syntax and whitespace checks passed.
+- Weighted completion remains **63.63%** (previous **63.63%**); this evidence is within the already-scored dashboard workflow criterion. Remaining scope includes general dependency DAGs, multi-project controls, broader multimodal/provider coverage, resource residency, and final acceptance/security audit.
+
 ## Dashboard pipeline and artifact controls (2026-12-24)
 
 - Added a workspace workflow form that stores the initial text as an artifact, requires explicit inter-model sharing consent, asks before authorizing external execution, and queues two ordered registered model stages using the persistent pipeline API.
@@ -621,4 +635,4 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Fresh Rust acceptance in `%TEMP%\pytest-of-noexi\pytest-440\test_natural_language_to_proje0` reached requirements, architecture, implementation, isolated test, debugger repair and two bounded repair cycles. Four reviewable proposal groups were applied by the harness. The deterministic requirement validator left R1-R7 unvalidated, exhausted its two attempts and blocked. There was no final delivery record or manual implementation. This run exercised the newer bounded missing-file context path but still did not produce a successful Rust delivery.
 - Post-reboot live environment check: Docker Engine 29.10.2, Ollama 0.40.25 with qwen3.5:9b installed, and GPU memory at 0/8188 MiB. The live registered JavaScript, TypeScript and Rust Docker runtime smoke suite passed (**3 passed, 6 deselected**) using only the locally pinned images. The complete regression remains **295 passed, 10 skipped**; targeted repair suite **38 passed**. There are no successful JavaScript, TypeScript or Rust natural-language delivery acceptances yet. Do not keep repeating the full acceptance runs until a focused repair improvement is verified.
 - Added structured Node test-failure details to repair diagnosis: failing case name, allowlisted test path and line, and scalar actual/expected values when TAP output provides them. The debugger prompt receives these fields and is instructed to use them instead of guessing from assertion wording. A mocked regression covers two simultaneous assertion failures. Targeted repair suite: **39 passed**; full regression: **296 passed, 10 expected skips**. This diagnostic change is not yet live-accepted. The 3-language restricted Docker runtime smoke remains green. Next: verify the structured diagnosis path with one bounded mock/persisted repair regression, then plan fresh language acceptance only after targeted behavior is confirmed; approval-gated npm/Cargo acquisition, cloud pricing/spend authorization, multi-model collaboration and other roadmap items remain open.
-- Final temporary-database sweep found two older expired leases (`pytest-389`, `pytest-395`) in addition to the Rust crash lease already recovered in `pytest-426`. Both were passed through `AgentJobWorker.run_next()`; their job rows and session tasks are now explicitly interrupted with the original retry counts and completed-task history preserved. No queued job was launched and no remaining temp acceptance DB has a running job.
+ - Final temporary-database sweep found two older expired leases (`pytest-389`, `pytest-395`) in addition to the Rust crash lease already recovered in `pytest-426`. Both were passed through `AgentJobWorker.run_next()`; their job rows and session tasks are now explicitly interrupted with the original retry counts and completed-task history preserved. No queued job was launched and no remaining temp acceptance DB has a running job.
