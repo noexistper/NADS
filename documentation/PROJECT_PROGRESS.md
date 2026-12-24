@@ -5,10 +5,10 @@ Updated: 2026-12-24
 ## Overall completion
 
 **Previous checkpoint estimate:** 65.13% (verified `ff97c99` checkpoint)
-**Current verified estimate:** 66.63% (66.625 weighted points)
-**Remaining:** 33.38% (33.375 weighted points)
+**Current verified estimate:** 68.50% (68.500 weighted points)
+**Remaining:** 31.50% (31.500 weighted points)
 
-Progress summary for this checkpoint: previous **65.13%**, current **66.63%**, remaining **33.38%**. The capability-evaluation component now accepts operator-managed, persisted open-vocabulary benchmark definitions with bounded deterministic scoring, measures unknown model/provider identities, and persists token and cost provenance per run. Full regression: **421 passed, 10 expected skips**; focused benchmark/API/database suite: **29 passed**. The score increase is solely the custom measured-evaluation-history criterion advancing from 25% to 100%; multimodal/resource/cost evaluation remains unimplemented.
+Progress summary for this checkpoint: previous **66.63%**, current **68.50%**, remaining **31.50%**. Trusted extensions now have persistent manifest, exact-digest operator approval/revocation history, and activation checks. Unknown data-only language runtimes participate in project target inference and isolated test execution with digest-pinned preloaded images and bounded no-network container commands. Provider packages still require a trusted deployment loader; no plugin is downloaded or auto-imported. Full regression: **430 passed, 10 expected skips**; focused extension/runtime/workspace/provider/artifact suite: **93 passed, 4 expected Docker skips**. The score increase is solely trusted plugin/external-agent onboarding advancing from 0% to 75%; automatic package discovery/loading and complete external-agent interoperability remain unverified.
 
 Latest verified batch: database and workspace roots can be isolated with `NADS_DATABASE_PATH` and `NADS_WORKSPACE_ROOT`, retaining their original defaults. A subprocess starts the real FastAPI lifespan against a temporary SQLite file and workspace root, then verifies health and dashboard responses. Full regression: **412 passed, 10 expected skips**; focused startup/storage tests: **27 passed**. The score remains unchanged because this improves safe deployment and acceptance setup but does not complete a weighted Version 1.0 criterion. Code checkpoint: `58e60e4`.
 
@@ -21,7 +21,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Major component | Weight | Criterion scores (four equally weighted) | Component | Weighted points |
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 75% (custom model endpoint records can be added, updated/replaced, soft-retired, and reactivated with tests; broader provider configuration remains); provenance/duplicate deployment handling 25% | 75% | 9.00 |
-| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; stream/cancel/resource/usage/pricing dispatch 75% (reported request limits are enforced when an adapter can provide verified remaining capacity; built-in usage/pricing implementations remain) | 50% | 5.00 |
+| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 75% (persistent operator trust/revocation, source digest binding, adapter contract matching, generic unknown runtimes, isolated command execution; no package auto-discovery/import); stream/cancel/resource/usage/pricing dispatch 75% (reported request limits are enforced when an adapter can provide verified remaining capacity; built-in usage/pricing implementations remain) | 68.75% | 6.88 |
 | Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable lifecycle/evaluation history with deduplication and paging 75%; model-specific capability/authorization/resource readiness 25% | 62.5% | 5.00 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 75% (trusted injectable format adapters verified against an unknown synthetic type; external plugin onboarding remains); compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text dispatch with consent, opaque refs and bounded schema/byte validation 100% | 81.25% | 8.13 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 100% (operator-managed definitions, deterministic bounded scoring, dynamic categories, persistence and unknown identity acceptance); authorized multimodal/resource/cost evaluation 0% | 62.5% | 5.00 |
@@ -32,9 +32,11 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 50% (workspace pipeline submission, ordered stage/provider/model state, durable-job controls, and artifact inspection are connected; full dependency graph and project filtering remain); financial cost summary, reservation visibility and operator reconciliation 75% | 62.5% | 3.75 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose deterministic acceptance 50% (an unseen-provider/model team is recommended without calls, explicitly queued, paused, audited/reassigned, resumed, executed by synthetic adapters, and inspected from persistent history; multimodal and final security acceptance remain) | 62.5% | 2.50 |
-| **Total** | **100** |  |  | **66.63%** |
+| **Total** | **100** |  |  | **68.50%** |
 
 The capability-evaluation milestone adds a persistent operator-managed benchmark-definition registry. New category and capability identifiers are accepted without model/provider name rules; custom prompts are validated into a data-only allowlist and can use only exact-numeric, bounded rubric, or static-AST code-contract scoring. Generated code is never executed. Benchmark runs continue through ProviderManager authorization, financial reservation and project-scope paths. Per-case sanitized cost basis/source and aggregate input/output token counts and cost totals are stored with durable benchmark results. This closes custom measured evaluation history; it does not claim execution or measurement for image, audio, video, resource, or other non-text capabilities.
+
+Trusted onboarding now stores provider, external-agent, runtime and artifact-adapter manifests with a package source digest, protocol/operation claims and operator review state. Provider/agent activation checks the live trusted state, hashes the loaded source file, and matches provider identity, protocol and operations before registration; revocation blocks subsequent execution. Artifact adapters similarly match their declared kind/format/media type and check revocation at dispatch. Unknown runtime manifests add a language without editing core runtime names; image IDs, file suffixes, command arguments, manifest names, memory, scratch and deadlines are validated. They enter project language inference only after trust and run with `--pull=never`, no network, read-only root, non-root user, dropped capabilities, no-new-privileges and bounded resources. Package installation/import remains an explicit trusted deployment operation and is not automated.
 
 Overall completion increased by 0.625 points because general dependency/artifact workflow evidence advanced from 50% to 75%. The operator-only text/JSON pipeline is now a persistent leased job: it accepts artifact-backed initial input, checkpoints each completed stage, verifies artifact integrity on resume, preserves completed work across interruption, and applies a bounded two-resume limit. This is not general dependency-graph scheduling, multimodal transfer, or a production-readiness claim. The deterministic recommend/confirm/queue/pause/reassign/resume acceptance remains at 25%. This score change is based on implementation and acceptance evidence, not test count.
 
@@ -97,7 +99,7 @@ Overall completion then increased by 0.375 points because the dashboard workflow
 
 ## Current milestone
 
-Capability evaluation and benchmarking is the current milestone. Persistent open-vocabulary benchmark definitions and measured custom runs now work through existing guarded execution and history paths. Latest verified checkpoint before this milestone: `ff97c99`; this change is not yet committed. Full regression: **421 passed, 10 expected skips**; targeted benchmark/evaluator suite: **16 passed**. No live inference, paid provider request, download or deployment was performed. Current/previous weighted progress: **66.63% / 65.13%**. Next closure target: trusted provider/runtime/plugin onboarding, followed by adaptive resource scheduling and residency, multimodal artifact transfer, ownership/policies, and dashboard/security acceptance.
+Trusted provider/runtime/plugin onboarding is the current milestone. Latest verified implementation: operator-reviewed persisted manifests, source digest validation, revocation enforcement, unknown custom runtime planning, and bounded isolated execution; full regression is **430 passed, 10 expected skips** and focused suite is **93 passed, 4 expected Docker skips**. Latest implementation checkpoint: `0903923`; latest progress documentation checkpoint pending. Current/previous weighted progress: **68.50% / 66.63%**. Next closure target: complete the remaining onboarding automation/interop evidence, then adaptive resource scheduling and residency, typed multimodal artifact transfer, ownership/policies, and dashboard/security acceptance.
 
 
 ## Earlier milestone snapshot
@@ -106,7 +108,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Test and integration status
 
-- Current verified regression: **421 passed, 10 expected skips**. Current targeted benchmark/API/database suite: **29 passed**. Prior credential-history/security/database/provider suite: **63 passed**; multimodal API/allocator/dashboard: **22 passed**; isolated startup/storage: **27 passed**. Live Docker egress/runtime acceptance: **5 passed**; Ollama discovery: available, one model, no inference. No paid provider calls or downloads were made.
+- Current verified regression: **430 passed, 10 expected skips**. Current targeted extension/runtime/workspace/provider/artifact suite: **93 passed, 4 expected Docker skips**; benchmark/API/database suite: **29 passed**. Prior credential-history/security/database/provider suite: **63 passed**; multimodal API/allocator/dashboard: **22 passed**; isolated startup/storage: **27 passed**. Live Docker egress/runtime acceptance from prior checkpoint: **5 passed**; this custom runtime was verified with deterministic container-command mocks, not a live image. Ollama discovery: available, one model, no inference. No paid provider calls or downloads were made.
 
 ### Historical targeted checkpoint results
 
@@ -120,7 +122,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Latest Git checkpoint
 
-- Latest implementation and progress checkpoint: `68f589e Complete extensible measured benchmark history`.
+- Latest implementation checkpoint: `0903923 Add trusted extension and runtime onboarding`; latest progress pointer is updated in this documentation commit.
 - Latest full regression: **421 passed, 10 expected skips**. Latest deterministic integrated workflow acceptance: `bab0880`; latest isolated FastAPI startup acceptance: `58e60e4`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.

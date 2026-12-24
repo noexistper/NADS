@@ -1,8 +1,17 @@
 # NADS Development Roadmap and Progress
 
+## Trusted extension and runtime onboarding (2026-12-24)
+
+- Includes provider, external-agent, runtime, and artifact-adapter manifest kinds. Manifests persist in SQLite and require an operator trust action against the submitted SHA-256 package-source digest. Submission, trust and revocation are audited by credential identity. Revoked manifests fail closed during provider execution and artifact adapter dispatch.
+- Provider activation verifies the actual loaded source-file digest and exact provider name/protocol/operation contract. No untrusted package is dynamically imported or downloaded; installation/loading remains an explicit trusted deployment operation.
+- Unknown data-only runtime definitions are available after trust. The runtime image must be preloaded and SHA-256 identified. File suffixes, manifests, test argv, memory, scratch and timeout limits are validated. Lifecycle inference, task path selection and isolated execution accept unknown language names through the runtime registry.
+- Custom runtimes continue using `--pull=never`, `--network=none`, read-only root, non-root uid, dropped capabilities, no-new-privileges, bounded memory/CPU/pids/tmpfs, and bounded timeout. Their test command is passed as individually shell-quoted arguments inside the container.
+- Verification: full regression **430 passed, 10 expected skips**; focused onboarding/runtime/workspace/provider/artifact suite **93 passed, 4 expected live-Docker skips**. Custom container invocation and isolation flags were tested with mocks; no live custom runtime was run.
+- Overall progress: previous **66.63%**, current **68.50%**, remaining **31.50%**. The provider/runtime trusted-plugin criterion is 75%, not complete: automated package discovery/loading and broader external-agent interoperability remain.
+
 ## Open-vocabulary measured capability evaluation (2026-12-24)
 
-- Recovery checkpoint: `68f589e Complete extensible measured benchmark history`; implementation is committed and the full regression rerun is green.
+- Implementation checkpoint: `0903923 Add trusted extension and runtime onboarding`; the full regression rerun is green.
 - Added an operator-managed SQLite registry for custom benchmark definitions. Categories and capability identifiers are extensible and are not tied to model/provider identities. Definitions accept only bounded deterministic methods (exact numeric, text rubric, and static-AST code contract); unsupported methods and malformed scoring input fail closed.
 - The existing benchmark engine loads custom definitions, executes through central ProviderManager authorization/budget paths, and stores per-case results. Comparison and trend accept open category IDs. Unknown synthetic provider/model/capability tests verify identity agnosticism.
 - Benchmark records retain sanitized pricing basis/source per test and expose aggregate input/output token counts and reported/estimated/unknown cost summaries after database reload.
