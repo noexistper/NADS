@@ -114,6 +114,9 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert calls == []
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
     assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
+    assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=viewer).status_code == 403
+    assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=admin).json()["status"] == "paused"
+    assert client.post(f"/api/v1/agents/jobs/{job_id}/resume", headers=admin).json()["status"] == "queued"
 
     engine = CollaborationEngine(agents_api.provider_manager, runs)
     worker = AgentJobWorker(AgentJobRepository(sessions), engine)
@@ -128,6 +131,83 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     run = client.get(f"/api/v1/agents/collaborations/{job_id}", headers=viewer)
     assert run.json()["status"] == "completed"
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=admin).status_code == 409
+
+
+def test_running_agent_job_can_be_paused_and_resumed_without_losing_payload(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({
+        "task": "Synthetic long-running work",
+        "agents": [],
+        "job_type": "collaboration",
+    })
+    started = asyncio.Event()
+
+    class BlockingEngine:
+        async def run(self, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+    worker = AgentJobWorker(repo, BlockingEngine())
+
+    async def exercise():
+        running = asyncio.create_task(worker.run_next())
+        await started.wait()
+        assert await worker.control_running_job(job["job_id"], "pause")
+        assert await running is True
+
+    asyncio.run(exercise())
+    paused = repo.get(job["job_id"])
+    assert paused["status"] == "interrupted"
+    assert repo.resume(job["job_id"]) is True
+    assert repo.get(job["job_id"])["status"] == "queued"
+    assert repo.active_payloads()[0]["task"] == "Synthetic long-running work"
+
+
+def test_agent_job_pause_and_resume_are_persistent_repository_transitions(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({"task": "Queued work", "job_type": "collaboration"})
+    assert repo.pause(job["job_id"]) is True
+    assert repo.get(job["job_id"])["status"] == "paused"
+    assert repo.resume(job["job_id"]) is True
+    assert repo.claim_next(60)[0] == job["job_id"]
+
+
+def test_resuming_external_job_requires_fresh_paid_authorization(sessions, monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    jobs = AgentJobRepository(sessions)
+    job = jobs.enqueue({
+        "job_type": "collaboration",
+        "task": "External workflow",
+        "agents": [{"provider": "custom-remote", "model": "private-model"}],
+        "synthesizer_provider": "custom-remote",
+        "synthesizer_model": "private-model",
+        "paid_execution_authorized": True,
+    })
+    assert jobs.pause(job["job_id"])
+    approvals = []
+
+    def authorize(provider, approved):
+        approvals.append((provider, approved))
+        if not approved:
+            raise agents_api.ProviderExecutionNotAuthorized("fresh authorization required")
+
+    monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(agents_api.provider_manager, "authorize_execution", authorize)
+    app = FastAPI()
+    app.include_router(agents_api.router)
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer test-admin"}
+
+    denied = client.post(f"/api/v1/agents/jobs/{job['job_id']}/resume", headers=admin)
+    assert denied.status_code == 403
+    assert jobs.get(job["job_id"])["status"] == "paused"
+    resumed = client.post(
+        f"/api/v1/agents/jobs/{job['job_id']}/resume", headers=admin,
+        json={"paid_execution_authorized": True},
+    )
+    assert resumed.status_code == 200
+    assert jobs.get_payload(job["job_id"])["paid_execution_authorized"] is True
+    assert approvals == [("custom-remote", False), ("custom-remote", True)]
 
 
 def test_main_lifespan_processes_job_with_offline_dependencies(sessions, monkeypatch):

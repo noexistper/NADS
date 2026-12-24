@@ -12,6 +12,12 @@
 - Added an optional adapter rate-limit report method, capability detection, bounded/redacted ProviderManager dispatch, operator API route and dynamic dashboard control. Unsupported adapters return `unsupported`; this is provider-reported visibility only and does not claim local rate-limit enforcement or admission scheduling.
 - Targeted provider manager/API tests: **16 passed**. Full regression: **362 passed, 10 expected skips**. The first full run had one transient Windows Git subprocess timeout; its focused test passed on retry and the full suite passed on rerun. No package was downloaded.
 
+## Persistent agent job controls (2026-12-24)
+
+- Added operator-gated pause, resume, and cancel controls for persistent collaboration jobs, including running-task cancellation through the registered worker and queue pause/resume records.
+- Resume requeues from the beginning, not from an in-flight inference checkpoint. The previous external authorization is never reused: a resume API request must preflight every known provider and stores only the authorization explicitly supplied for that new dispatch. Local models can resume without paid authorization. Workspace/session tasks retain their existing task-specific recovery and approval paths.
+- Dashboard controls call the API. Targeted job/control tests: **31 passed**; full regression: **365 passed, 10 expected skips**. No provider calls or downloads were made.
+
 ## Periodic scoped budget milestone (2026-12-24)
 
 - Provider, model, and project/workspace budget scopes now support recurring lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows. A later window is seeded from the latest configured cap automatically, while previous usage remains in history.

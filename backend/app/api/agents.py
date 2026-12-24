@@ -18,6 +18,7 @@ from app.database.model_selection_policy_repository import model_selection_polic
 
 
 AgentRole = Annotated[str, Field(min_length=1, max_length=100)]
+agent_job_worker = None
 
 
 router = APIRouter(
@@ -58,6 +59,10 @@ class CollaborationRequest(BaseModel):
     max_output_tokens: int = Field(default=2048, ge=1, le=4096)
     record_history: bool = True
     decompose_task: bool = False
+    paid_execution_authorized: bool = False
+
+
+class AgentJobControlRequest(BaseModel):
     paid_execution_authorized: bool = False
 
 
@@ -242,7 +247,7 @@ def queue_collaboration(request: CollaborationRequest):
     return agent_job_repository.enqueue(prepared)
 
 
-JobStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "interrupted"]
+JobStatus = Literal["queued", "running", "paused", "completed", "partial", "failed", "cancelled", "interrupted"]
 
 
 @router.get("/jobs")
@@ -263,12 +268,49 @@ def get_agent_job(job_id: str):
     return job
 
 
-@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_operator)])
-def cancel_agent_job(job_id: str):
-    if agent_job_repository.cancel(job_id):
-        return get_agent_job(job_id)
-    get_agent_job(job_id)
-    raise HTTPException(status_code=409, detail="Only queued agent jobs can be cancelled.")
+@router.post("/jobs/{job_id}/{action}", dependencies=[Depends(require_operator)])
+async def control_agent_job(
+    job_id: str,
+    action: Literal["pause", "resume", "cancel"],
+    request: AgentJobControlRequest | None = None,
+):
+    job = agent_job_repository.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Agent job not found.")
+    changed = False
+    if action == "pause":
+        changed = await agent_job_worker.control_running_job(job_id, action) if (
+            job["status"] == "running" and agent_job_worker is not None
+        ) else agent_job_repository.pause(job_id)
+    elif action == "cancel":
+        changed = await agent_job_worker.control_running_job(job_id, action) if (
+            job["status"] == "running" and agent_job_worker is not None
+        ) else agent_job_repository.cancel(job_id)
+    else:
+        payload = agent_job_repository.get_payload(job_id) or {}
+        providers = {
+            str(participant.get("provider"))
+            for participant in payload.get("agents", [])
+            if isinstance(participant, dict) and participant.get("provider")
+        }
+        for key in ("provider", "synthesizer_provider"):
+            if payload.get(key):
+                providers.add(str(payload[key]))
+        request_data = request or AgentJobControlRequest()
+        try:
+            for provider_name in sorted(providers):
+                provider_manager.authorize_execution(
+                    provider_name, request_data.paid_execution_authorized,
+                )
+        except ProviderExecutionNotAuthorized as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        changed = agent_job_repository.resume(
+            job_id, paid_execution_authorized=request_data.paid_execution_authorized,
+        )
+    if not changed:
+        operation = {"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[action]
+        raise HTTPException(status_code=409, detail=f"Job cannot be {operation} from its current state.")
+    return get_agent_job(job_id)
 
 
 @router.get("/collaborations")

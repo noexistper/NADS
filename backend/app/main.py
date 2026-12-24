@@ -24,6 +24,7 @@ from app.api.workspaces import (
     run_queued_workspace_repair,
 )
 from app.api import workspaces as workspaces_api
+from app.api import agents as agents_api
 from app.api.agents import collaboration_engine, router as agents_router
 from app.api.dashboard import register_dashboard
 from app.api.access import router as access_router
@@ -100,6 +101,7 @@ async def lifespan(app: FastAPI):
         workspace_task_handler=development_task_executor.execute,
     )
     workspaces_api.agent_job_worker = worker
+    agents_api.agent_job_worker = worker
     worker_task = asyncio.create_task(worker.run_forever())
     try:
         yield

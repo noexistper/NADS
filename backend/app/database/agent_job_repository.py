@@ -51,6 +51,11 @@ class AgentJobRepository:
             job = db.get(AgentJob, job_id)
             return self._summary(job) if job is not None else None
 
+    def get_payload(self, job_id: str) -> dict | None:
+        with self.sessions() as db:
+            job = db.get(AgentJob, job_id)
+            return dict(job.payload) if job is not None else None
+
     def list_all(self, limit: int, offset: int, status: str | None) -> list[dict]:
         query = select(AgentJob)
         if status is not None:
@@ -133,6 +138,38 @@ class AgentJobRepository:
                     status="cancelled",
                     payload=payload,
                     finished_at=utc_now().isoformat(),
+                )
+            )
+            return result.rowcount == 1
+
+    def pause(self, job_id: str) -> bool:
+        """Pause a not-yet-claimed job without discarding its payload."""
+        with self.sessions.begin() as db:
+            result = db.execute(
+                update(AgentJob)
+                .where(AgentJob.job_id == job_id, AgentJob.status == "queued")
+                .values(status="paused", finished_at=utc_now().isoformat())
+            )
+            return result.rowcount == 1
+
+    def resume(self, job_id: str, *, paid_execution_authorized: bool = False) -> bool:
+        """Requeue a paused job or an interrupted collaboration with its payload."""
+        with self.sessions.begin() as db:
+            job = db.get(AgentJob, job_id)
+            if job is None or job.status not in {"paused", "interrupted"}:
+                return False
+            if job.status == "interrupted" and job.payload.get("job_type") not in {None, "collaboration"}:
+                return False
+            payload = dict(job.payload)
+            # Authorization belongs to a single resumed dispatch, never to the
+            # durable job's historical payload.
+            payload["paid_execution_authorized"] = bool(paid_execution_authorized)
+            result = db.execute(
+                update(AgentJob)
+                .where(AgentJob.job_id == job_id, AgentJob.status == job.status)
+                .values(
+                    status="queued", started_at=None, finished_at=None, expires_at=None,
+                    run_id=None, error=None, result=None, payload=payload,
                 )
             )
             return result.rowcount == 1

@@ -1900,25 +1900,36 @@ async function loadAgentJobs() {
       result.type = "button";
       result.addEventListener("click", () => showResult("workspaceTestResult", job.result));
     }
-    if (job.status === "queued" && canOperate) {
-      const cancel = appendText(item, "button", "Cancel queued job", "button secondary");
-      cancel.type = "button";
-      cancel.addEventListener("click", async () => {
-        cancel.disabled = true;
-        try {
-          await api(`/api/v1/agents/jobs/${encodeURIComponent(job.job_id)}/cancel`, {
-            method: "POST",
-          });
-          if (session === dashboardSession) {
-            cancel.blur();
-            await loadAgentJobs();
+    const jobActions = job.status === "queued" || job.status === "running"
+      ? ["pause", "cancel"]
+      : job.status === "paused" || (job.status === "interrupted" && job.job_type === "collaboration")
+        ? ["resume"] : [];
+    if (canOperate) {
+      for (const action of jobActions) {
+        const control = appendText(item, "button", `${action[0].toUpperCase()}${action.slice(1)} job`, "button secondary");
+        control.type = "button";
+        control.addEventListener("click", async () => {
+          control.disabled = true;
+          try {
+            let request = { method: "POST" };
+            if (action === "resume") {
+              const authorizeExternal = window.confirm(
+                "A resumed workflow may call external providers and incur charges. Authorize external calls for this resume?",
+              );
+              request = { ...request, body: JSON.stringify({ paid_execution_authorized: authorizeExternal }) };
+            }
+            await api(`/api/v1/agents/jobs/${encodeURIComponent(job.job_id)}/${action}`, request);
+            if (session === dashboardSession) {
+              control.blur();
+              await loadAgentJobs();
+            }
+          } catch (error) {
+            if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+          } finally {
+            control.disabled = false;
           }
-        } catch (error) {
-          if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
-        } finally {
-          cancel.disabled = false;
-        }
-      });
+        });
+      }
     }
     if (job.run_id && job.job_type !== "workspace_repair") {
       const view = appendText(item, "button", "View collaboration", "button secondary");

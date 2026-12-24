@@ -44,6 +44,18 @@ class AgentJobWorker:
         await asyncio.gather(task, return_exceptions=True)
         return True
 
+    async def control_running_job(self, job_id: str, action: str) -> bool:
+        """Pause or cancel an active durable job at its async task boundary."""
+        if action not in {"pause", "cancel"}:
+            raise ValueError("Running jobs can only be paused or cancelled.")
+        task = self._running_tasks.get(job_id)
+        if task is None or task.done():
+            return False
+        self._cancel_reasons[job_id] = action
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return True
+
     async def run_next(self) -> bool:
         for expired_id, expired_payload in self.repository.recover_expired():
             if self.development_sessions is not None and expired_payload.get("session_id"):

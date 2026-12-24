@@ -4,7 +4,7 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 58.00% (before provider dispatch)
+**Previous checkpoint estimate:** 59.88% (provider dispatch and rate-limit reports)
 **Current verified estimate:** 59.88% (59.875 weighted points)
 **Remaining:** 40.13% (40.125 weighted points)
 
@@ -18,7 +18,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text/plain dispatch with consent, opaque refs and bounded schema/byte validation 75% | 68.75% | 6.88 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted selection and external-execution/spend policies with audit history 75% | 68.75% | 5.50 |
-| General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% | 50% | 5.00 |
+| General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% (basic job pause/resume/cancel exists; replacement, reassignment, checkpoints and cross-modal conflict/verification remain) | 50% | 5.00 |
 | Resource management | 8 | host/container monitoring/history 75%; resource admission/single inference 75%; provider limits/reservations/residency 25%; adaptive resource-aware concurrency 0% | 43.75% | 3.50 |
 | Financial controls | 10 | token/rate metadata 50%; reported/estimated/unknown cost ledger with persistent per-execution records and bounded aggregate summary 100%; central explicit authorization on provider execution paths 100%; persistent global/provider/model/workspace lifetime, daily, and monthly ceilings, atomic reservations, reconciliation and history 75% (user attribution and non-workspace project identity remain) | 81.25% | 8.13 |
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate: **59.88%**. The prior component-weighted estimate was 58.00%; provider stream/cancel/report dispatch and operator dashboard report controls add verified capability. The estimate still excludes enforceable provider rate-limit admission, trusted plugins, and live built-in adapter feature support. This is not a claim of production readiness.
+Rounded project estimate remains **59.88%** because this checkpoint added verified basic job controls without satisfying another complete weighted acceptance criterion. Since the prior scored checkpoint at 58.00%, provider stream/cancel/report dispatch and operator dashboard report controls added verified capability. Enforceable provider rate-limit admission, trusted plugins, and live built-in adapter feature support remain excluded. This is not a claim of production readiness.
 
 ## Completed
 
@@ -49,6 +49,7 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 - `BaseProvider` exposes optional streaming, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` warns when an adapter declares a capability without implementing its interface; third-party plugins are not automatically loaded.
 - ProviderManager dispatches normalized streaming start/delta/completed/failed events, enforces the existing external authorization and financial reservation gates, caps stream event and output size, persists a final execution record, and routes operator cancellation to active provider streams. Operator-only provider resource/usage/pricing report routes verify declared adapter support and bound/redact returned data. Provider cards expose report controls. No built-in provider currently implements these optional methods; synthetic adapters verify the dispatch paths.
+- General persistent agent jobs now expose operator-gated pause, resume, and cancel controls in the API and dashboard. Running pause/cancel reaches the worker task boundary. Resume requeues from the beginning rather than claiming a mid-inference checkpoint; external-provider resume requires fresh explicit authorization and does not reuse the previous job's authorization bit.
 
 ## Partially implemented
 
@@ -72,19 +73,19 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 
 ## Current milestone
 
-Provider stream/cancel/resource/usage/pricing dispatch and the informational rate-limit report extension are verified. Targeted provider/API tests passed 16; full regression passed 362 with 10 expected skips. The report exposes adapter-reported limits but does not enforce provider request admission. Next work remains trusted adapter/plugin onboarding and per-user financial attribution.
+Provider report dispatch is verified, then basic persistent collaboration-job controls were added. The report exposes adapter-reported limits but does not enforce provider request admission. Job controls are verified with targeted job/API tests (31 passed) and full regression (365 passed, 10 expected skips). Pause/resume is a restart from the beginning, not a continuation checkpoint. Next work remains trusted adapter/plugin onboarding, per-user financial attribution, and broader team/artifact orchestration.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests after the rate-limit report extension: **16 passed**. Latest full regression: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. Python compilation, `node --check frontend/app.js`, and `git diff --check` passed.
+- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests after the rate-limit report extension: **16 passed**; targeted persistent job/control tests: **31 passed**. Latest full regression: **365 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint; no live inference was run in these batches. Python compilation, `node --check frontend/app.js`, and `git diff --check` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest verified provider-dispatch checkpoint: `212f35b Dispatch provider streaming and reports`, documented by `7824c31 Record provider dispatch milestone`. The rate-limit reporting extension and tests are verified at `e626572 Add provider rate limit reporting`.
+- Latest provider checkpoints: `e626572 Add provider rate limit reporting`, verified by `246ede5 Verify provider rate limit reporting`. Persistent job-control source is pending its checkpoint commit; latest full regression is 365 passed, 10 expected skips.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
