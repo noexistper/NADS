@@ -1,5 +1,18 @@
 # NADS Development Roadmap and Progress
 
+## Normalized Anthropic streaming (2026-12-24)
+
+- Added Anthropic Messages SSE translation to the existing provider stream contract: bounded event parsing, text deltas, cache-aware input/output tokens, stop reason and provider metadata. Malformed and unterminated streams fail closed.
+- Regression uses mocked HTTP streams only. Provider adapter/manager/dispatch suite: **48 passed**; full regression: **401 passed, 10 expected skips**. No live cloud call was made.
+- Weighted completion remains **65.13%** (previous **65.13%**). Provider streaming/report parity and broader acceptance remain incomplete.
+
+## Dependency-aware persistent collaboration (2026-12-24)
+
+- Added optional role dependency edges to direct and queued collaborations. The engine validates role references, duplicate/self edges and cycles before dispatch, runs ready roles concurrently and hands at most 3,000 characters of predecessor output to each dependent role as untrusted evidence.
+- The dependency graph is persisted with collaboration history and must match on resume. Failed prerequisite stages block dependent stages without making a model call. The dashboard accepts dependency JSON and shows edges on workflow cards.
+- Orchestration/job DAG suite: **58 passed**; full regression: **400 passed, 10 expected skips**; frontend syntax check passed.
+- Weighted completion remains **65.13%** (previous **65.13%**). Typed artifact pipelines are still sequential; branch/merge artifact DAGs, broader recovery acceptance and multimodal handover remain.
+
 ## Active-call fencing for model unloading (2026-12-24)
 
 - ProviderManager now tracks active generation, streaming, embedding, transcription, speech and video calls per provider/model. An unload conflicts with an active call; new NADS calls are held off while unload is in progress.
