@@ -116,13 +116,38 @@
             <button class="button secondary" type="submit">Register custom model</button>
           </form>
           <pre id="customProviderResult" class="result-box" aria-live="polite">No custom model registered.</pre>
+          <details>
+            <summary>Define a benchmark</summary>
+            <form id="benchmarkDefinitionForm" class="stack-form">
+              <label>Category ID <input id="definitionId" required pattern="[a-z][a-z0-9_.\-]{0,119}"></label>
+              <label>Name <input id="definitionName" maxlength="160" required></label>
+              <label>Capability <input id="definitionCapability" maxlength="80" required></label>
+              <label>Operation <select id="definitionOperation">
+                <option value="">Text generation</option><option value="image_input">Image analysis</option>
+                <option value="audio_transcription">Audio transcription</option>
+                <option value="speech_generation">Speech generation</option><option value="video_generation">Video generation</option>
+              </select></label>
+              <label>Output format <select id="definitionOutput"></select></label>
+              <label id="definitionVoiceLabel" hidden>Voice <input id="definitionVoice" maxlength="128"></label>
+              <label>Prompt or transcription case label <textarea id="definitionPrompt" maxlength="10000" required></textarea></label>
+              <label>Measurement <select id="definitionMetric"></select></label>
+              <label id="definitionLimitLabel">Expected phrase or maximum <input id="definitionLimit" required></label>
+              <p class="muted">Definitions are shared. Keep private material in workspace fixtures. Media contracts check the format, signature and byte limit.</p>
+              <button type="submit" class="button secondary">Save definition</button>
+            </form>
+          </details>
           <form id="benchmarkForm" class="stack-form">
             <label for="benchmarkModel">Benchmark model</label>
             <select id="benchmarkModel" required></select>
             <label for="benchmarkCategory">Benchmark category</label>
             <select id="benchmarkCategory">
-              <option value="all">All categories</option>
+              <option value="all">All text categories</option>
             </select>
+            <div id="benchmarkMedia" hidden>
+              <p id="benchmarkMediaScope"></p>
+              <label id="benchmarkFixtureLabel">Media fixture <select id="benchmarkFixture"></select></label>
+              <label class="inline-check"><input type="checkbox" id="benchmarkConsent"> Share these inputs with this model for this run</label>
+            </div>
             <label for="benchmarkBudgetScope">Project budget scope (optional)</label>
             <input id="benchmarkBudgetScope" maxlength="512" placeholder="Must match an operator-configured budget scope">
             <button class="button secondary" type="submit">Run benchmark</button>
@@ -359,23 +384,37 @@
           </form>
           <div id="workspaceList" class="item-list"></div>
           <h3 class="subheading">Persistent multi-model pipeline</h3>
-          <p class="muted compact-note">Queue two ordered model stages in the selected workspace. The input is stored as a workspace artifact; review data sharing and external-provider authorization before queueing.</p>
+          <p class="muted compact-note">Connect 2 to 8 model stages. Each stage reads the selected input or up to three earlier results. For image input, use the stage instructions as the question.</p>
           <form id="artifactPipelineForm" class="stack-form">
+            <label>Stored input <select id="pipelineFixture"></select></label>
             <label for="artifactPipelineInput">Pipeline input</label>
-            <textarea id="artifactPipelineInput" rows="3" maxlength="100000" required placeholder="Describe the objective or provide context for stage one."></textarea>
-            <label for="artifactPipelineModelOne">Stage 1 model</label>
+            <textarea id="artifactPipelineInput" rows="3" maxlength="100000" placeholder="Describe the objective or provide context for stage one."></textarea>
+            <div id="pipelineStages">
+            <fieldset class="stack-form"><label for="artifactPipelineModelOne">Stage 1 model</label>
             <select id="artifactPipelineModelOne" required></select>
             <label for="artifactPipelineInstructionsOne">Stage 1 instructions</label>
             <input id="artifactPipelineInstructionsOne" maxlength="2000" placeholder="Analyze and produce a concise result">
-            <label for="artifactPipelineModelTwo">Stage 2 model</label>
+            </fieldset>
+            <fieldset class="stack-form"><label for="artifactPipelineModelTwo">Stage 2 model</label>
             <select id="artifactPipelineModelTwo" required></select>
             <label for="artifactPipelineInstructionsTwo">Stage 2 instructions</label>
             <input id="artifactPipelineInstructionsTwo" maxlength="2000" placeholder="Review and improve the previous result">
+            </fieldset>
+            </div>
+            <div class="inline-controls">
+              <button class="button secondary" type="button" id="addPipelineStage">Add stage</button>
+              <button class="button secondary" type="button" id="removePipelineStage">Remove last stage</button>
+            </div>
+            <div id="pipelineGraph" class="item-list" aria-live="polite"></div>
             <label class="inline-check"><input id="artifactPipelineDataConsent" type="checkbox" required> Allow the stored input and each stage output to be shared with the selected downstream model</label>
             <button class="button secondary" type="submit">Queue persistent pipeline</button>
           </form>
           <p id="artifactPipelineStatus" class="status-line" role="status"></p>
           <h3 class="subheading">Workspace artifacts</h3>
+          <form id="uploadMediaForm" class="stack-form">
+            <label>Image or audio file up to 5 MB <input type="file" id="uploadMedia" required accept="image/png,image/jpeg,image/webp,audio/*"></label>
+            <button type="submit" class="button secondary">Store in selected workspace</button>
+          </form>
           <button id="workspaceArtifactRefreshButton" class="button secondary" type="button">Refresh artifacts</button>
           <div id="workspaceArtifacts" class="item-list"></div>
           <div class="divider"></div>

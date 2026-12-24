@@ -44,7 +44,10 @@ from app.workspaces.service import (
 )
 from app.workspaces.test_runner import TestRunnerUnavailable, workspace_test_runner
 from app.workspaces.runtime_registry import RuntimeRegistry
-from app.schemas.content import UniversalInputEnvelope
+from app.schemas.content import UniversalInputEnvelope, ArtifactReference
+from app.benchmarking.media import run_media_benchmark
+from app.database.benchmark_definition_repository import benchmark_definition_repository
+from app.database.benchmark_repository import benchmark_repository
 from app.schemas.model import ModelRecord
 
 
@@ -113,7 +116,38 @@ class WorkspaceArtifactUploadRequest(BaseModel):
         return value
 
 
+class WorkspaceBenchmarkRequest(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+
+    category: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,119}$")
+    model_id: str = Field(min_length=1, max_length=512)
+    fixture: ArtifactReference | None = None
+    data_sharing_authorized: bool = False
+    paid_execution_authorized: bool = False
+
+
+@router.post("/{workspace_id}/benchmarks", dependencies=[Depends(require_operator)])
+async def workspace_benchmark(workspace_id: str, request: WorkspaceBenchmarkRequest):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(404, "Workspace not found.") from error
+    definition = benchmark_definition_repository.get(request.category)
+    stored = model_repository.get(request.model_id)
+    if not definition or not stored:
+        raise HTTPException(404, "Unknown benchmark or model.")
+    try:
+        run = await run_media_benchmark(artifact_dispatch_service, workspace_id,
+                                        ModelRecord.model_validate(stored), definition, request)
+    except (ArtifactDataSharingDenied, ProviderExecutionNotAuthorized) as error:
+        raise HTTPException(error.http_status_code, str(error)) from error
+    except (ArtifactDispatchError, ArtifactIntegrityError) as error:
+        raise HTTPException(422, str(error)) from error
+    return benchmark_repository.create(run)
+
+
 class WorkspaceArtifactDispatchRequest(BaseModel):
+    voice: str | None = Field(default=None, min_length=1, max_length=128)
     model_config = {"extra": "forbid"}
 
     model_id: str = Field(min_length=1, max_length=512)
@@ -126,6 +160,7 @@ class WorkspaceArtifactDispatchRequest(BaseModel):
 
 
 class WorkspaceArtifactPipelineStage(BaseModel):
+    voice: str | None = Field(default=None, min_length=1, max_length=128)
     model_config = {"extra": "forbid"}
 
     model_id: str = Field(min_length=1, max_length=512)
@@ -1959,7 +1994,7 @@ async def dispatch_workspace_artifact(
             envelope=request.input,
             instructions=request.instructions,
             max_output_tokens=request.max_output_tokens,
-            output_format=request.output_format,
+            output_format=request.output_format, voice=request.voice,
             data_sharing_authorized=request.data_sharing_authorized,
             paid_execution_authorized=request.paid_execution_authorized,
         )
@@ -2003,6 +2038,7 @@ async def dispatch_workspace_artifact_pipeline(
             models=models,
             envelope=request.input,
             instructions=[stage.instructions for stage in request.stages],
+            voices=[stage.voice for stage in request.stages],
             output_formats=[stage.output_format for stage in request.stages],
             output_content_kinds=[stage.output_content_kind or "" for stage in request.stages],
             stage_dependencies=stage_dependencies,
@@ -2099,7 +2135,10 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         stored = model_repository.get(stage.get("model_id"))
         if stored is None:
             raise ArtifactDispatchError("A pipeline model is no longer registered.")
-        models.append(ModelRecord.model_validate(stored))
+        model = ModelRecord.model_validate(stored)
+        if stage.get("provider") and stage["provider"] != model.provider:
+            raise ArtifactDispatchError("Pipeline provider changed since approval.")
+        models.append(model)
 
     async def checkpoint(stage_result: dict):
         if not agent_job_repository.checkpoint_pipeline_stage(
@@ -2112,6 +2151,7 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         models=models,
         envelope=UniversalInputEnvelope.model_validate(payload["input"]),
         instructions=[stage.get("instructions") for stage in payload["stages"]],
+        voices=[stage.get("voice") for stage in payload["stages"]],
         output_formats=[stage.get("output_format", "text/plain") for stage in payload["stages"]],
         output_content_kinds=[stage.get("output_content_kind") or "" for stage in payload["stages"]],
         stage_dependencies=payload.get("stage_dependencies"),

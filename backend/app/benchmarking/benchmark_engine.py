@@ -1,6 +1,8 @@
 
 from datetime import datetime, timezone
 import math
+import hashlib
+import json
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -44,6 +46,7 @@ class BenchmarkEngine:
         categories: Optional[list[str]] = None,
         paid_execution_authorized: bool = False,
         budget_scope_id: str | None = None,
+        media_dispatch=None,
     ) -> dict[str, Any]:
 
         tasks = dict(BENCHMARK_TASKS)
@@ -51,7 +54,7 @@ class BenchmarkEngine:
             tasks.update(self.task_loader())
         selected_categories = list(dict.fromkeys(
             categories if categories is not None
-            else tasks.keys()
+            else (key for key, task in tasks.items() if not task.get("operation"))
         ))
 
         if not selected_categories:
@@ -68,6 +71,11 @@ class BenchmarkEngine:
                 f"Unknown benchmark categories: {unknown_categories}"
             )
 
+        if len(selected_categories) > 20 or sum(len(tasks[k]["prompts"]) for k in selected_categories) > 100:
+            raise ValueError("Select up to 20 categories and 100 total cases per run.")
+        for key in selected_categories:
+            if tasks[key].get("operation") and media_dispatch is None:
+                raise ValueError("Media benchmarks require an explicit workspace and sharing approval.")
         benchmark_id = f"bench_{uuid4().hex}"
 
         started_at = datetime.now(timezone.utc)
@@ -81,6 +89,11 @@ class BenchmarkEngine:
                     "test_id": test["id"],
                     "category": category,
                     "test_name": task["name"],
+                    "capability": task.get("capability"),
+                    "operation": task.get("operation", "generation"),
+                    "definition_sha256": hashlib.sha256(json.dumps(
+                        task, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                    ).encode()).hexdigest(),
                     "evaluation_method": test["evaluation_method"],
                     "weight": test["weight"],
                     "success": False,
@@ -96,14 +109,18 @@ class BenchmarkEngine:
                 }
 
                 try:
-                    execution = await self.provider_manager.generate(
-                        provider,
-                        model_id,
-                        test["prompt"],
-                        record_history=False,
-                        **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
-                        **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
-                    )
+                    if task.get("operation"):
+                        execution = await media_dispatch(test)
+                        test_result["metadata"]["measurement"] = execution["measurement"]
+                    else:
+                        execution = await self.provider_manager.generate(
+                            provider,
+                            model_id,
+                            test["prompt"],
+                            record_history=False,
+                            **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
+                            **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
+                        )
 
                     test_result["success"] = bool(
                         self._get_value(execution, "success", False)
@@ -170,9 +187,14 @@ class BenchmarkEngine:
                     test_result["score"] = evaluation["score"]
                     test_result["passed"] = evaluation["passed"]
                     test_result["evaluation"] = evaluation["details"]
+                    if task.get("operation"):
+                        # The owner can inspect the result via the scoped artifact endpoint.
+                        test_result["response"] = None
 
-                except Exception as exc:
-                    test_result["error"] = str(exc)
+                except PermissionError:
+                    raise
+                except Exception:
+                    test_result.update(success=False, response=None, error="Benchmark execution failed.")
                     test_result["evaluation"] = {
                         "reason": "benchmark_execution_error",
                     }
@@ -223,7 +245,7 @@ class BenchmarkEngine:
         cost_rows = [result["metadata"]["cost"] for result in results if "cost" in result["metadata"]]
         known_costs = [
             row for row in cost_rows
-            if isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
+            if row.get("currency") == "USD" and row.get("basis") != "unknown" and isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
         ]
         cost_bases = sorted({row["basis"] for row in cost_rows})
 

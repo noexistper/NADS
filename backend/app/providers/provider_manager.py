@@ -1548,7 +1548,7 @@ class ProviderManager:
                 raise ValueError("Provider returned an invalid audio MIME type.")
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             result = SpeechGenerationResult(
-                success=True,
+                success=True, usage=self._normalize_usage(raw_result),
                 provider=provider.provider_name,
                 model_id=raw_result.get("model", model),
                 audio_base64=base64.b64encode(audio).decode("ascii"),
@@ -1586,6 +1586,7 @@ class ProviderManager:
                 success=result.success,
                 provider=result.provider,
                 model_id=result.model_id,
+                usage=result.usage,
                 response=(
                     f"Generated speech audio ({result.mime_type}, "
                     f"{result.audio_bytes} bytes)."
@@ -1691,7 +1692,7 @@ class ProviderManager:
                 raise ValueError("Provider returned an invalid video MIME type.")
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             result = VideoGenerationResult(
-                success=True,
+                success=True, usage=self._normalize_usage(raw_result),
                 provider=provider.provider_name,
                 model_id=raw_result.get("model", model),
                 video_base64=base64.b64encode(video).decode("ascii"),
@@ -1729,6 +1730,7 @@ class ProviderManager:
                 success=result.success,
                 provider=result.provider,
                 model_id=result.model_id,
+                usage=result.usage,
                 response=(
                     f"Generated video ({result.mime_type}, "
                     f"{result.video_bytes} bytes)."

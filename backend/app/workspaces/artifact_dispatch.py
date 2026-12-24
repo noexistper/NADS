@@ -17,7 +17,7 @@ class ArtifactDispatchError(ValueError):
 
 
 class ArtifactDataSharingDenied(PermissionError):
-    pass
+    http_status_code = 403
 
 
 class ArtifactFormatAdapter(Protocol):
@@ -78,6 +78,10 @@ class JsonArtifactAdapter:
         return raw
 
 
+SPEECH_FORMATS = {"audio/wav": "wav", "audio/mpeg": "mp3", "audio/flac": "flac", "audio/ogg": "opus"}
+VIDEO_FORMATS = {"video/mp4", "video/webm"}
+
+
 class _BinaryMediaArtifactAdapter:
     """Resolve only integrity-checked artifacts; never accept inline binary."""
 
@@ -85,7 +89,7 @@ class _BinaryMediaArtifactAdapter:
         self.content_kind = content_kind
         self.format = format_name
         self.media_type = media_type
-        self.supports_output = False
+        self.supports_output = media_type in SPEECH_FORMATS or media_type in VIDEO_FORMATS
 
     def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
         raw = service._load_referenced_artifact(
@@ -102,7 +106,29 @@ class _BinaryMediaArtifactAdapter:
             raise ArtifactDispatchError(f"Binary {label.lower()} media type does not match the adapter.")
 
     def serialize_output(self, service, response, contract):
-        raise ArtifactDispatchError("This binary input adapter does not serialize model output.")
+        from app.database.artifact_repository import MAX_ARTIFACT_BYTES
+
+        data = getattr(response, f"{self.content_kind}_base64", "")
+        size = getattr(response, f"{self.content_kind}_bytes", 0)
+        limit = min(MAX_ARTIFACT_BYTES, contract.max_bytes if contract and contract.max_bytes else MAX_ARTIFACT_BYTES)
+        if (response.mime_type != self.media_type or not isinstance(data, str)
+                or not 0 < size <= limit or len(data) != 4 * ((size + 2) // 3)):
+            raise ArtifactDispatchError("Generated media violates the declared format or size limit.")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError:
+            raise ArtifactDispatchError("Invalid encoded media output.") from None
+        signatures = {
+            "audio/wav": raw.startswith(b"RIFF") and raw[8:12] == b"WAVE",
+            "audio/mpeg": raw.startswith(b"ID3") or (len(raw) >= 2 and raw[0] == 255 and raw[1] & 224 == 224),
+            "audio/flac": raw.startswith(b"fLaC"),
+            "audio/ogg": raw.startswith(b"OggS"),
+            "video/mp4": raw[4:8] == b"ftyp" and len(raw) >= 12,
+            "video/webm": raw.startswith(b"\x1aE\xdf\xa3"),
+        }
+        if len(raw) != size or not signatures.get(self.media_type):
+            raise ArtifactDispatchError("Generated media length or signature mismatch.")
+        return raw
 
 
 class ArtifactDispatchService:
@@ -123,6 +149,7 @@ class ArtifactDispatchService:
                 _BinaryMediaArtifactAdapter("audio", media, media)
                 for media in ("audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm")
             )
+            built_ins.extend(_BinaryMediaArtifactAdapter("video", media, media) for media in VIDEO_FORMATS)
         for adapter in adapters if adapters is not None else built_ins:
             self.register_adapter(adapter)
 
@@ -371,6 +398,37 @@ class ArtifactDispatchService:
             raise ArtifactDispatchError("Inline input exceeds the model contract byte limit.")
         return encoded
 
+    def check_operation(self, model, input_kinds, output_kind, output_format, voice=None):
+        provider = self.providers.get_provider(model.provider)
+        if provider is None:
+            raise ArtifactDispatchError("Model provider has no registered execution adapter.")
+        if "video" in input_kinds:
+            raise ArtifactDispatchError("No video input operation is registered.")
+        if output_kind in {"audio", "video"}:
+            if input_kinds != ["text"]:
+                raise ArtifactDispatchError("Media generation requires exactly one text input.")
+            operation = "speech_generation" if output_kind == "audio" else "video_generation"
+            if output_kind == "audio" and (output_format not in SPEECH_FORMATS or not voice or not voice.strip()):
+                raise ArtifactDispatchError("Speech generation requires a supported output format and explicit voice.")
+            if (not getattr(model.capabilities, operation, False)
+                    or model.capability_evidence.get(operation, "declared") not in {"declared", "verified"}
+                    or operation not in provider.adapter_contract().get("operations", [])):
+                raise ArtifactDispatchError(f"Model and provider must declare {operation}.")
+        elif voice is not None:
+            raise ArtifactDispatchError("Voice applies only to speech generation.")
+        if "audio" in input_kinds:
+            if input_kinds != ["audio"] or output_kind != "text":
+                raise ArtifactDispatchError("Audio transcription requires a single audio input and text output.")
+            if not model.capabilities.audio or model.capability_evidence.get("audio", "declared") not in {"declared", "verified"}:
+                raise ArtifactDispatchError("Audio transcription requires a declared or verified audio capability.")
+            if "audio_transcription" not in provider.adapter_contract().get("operations", []):
+                raise ArtifactDispatchError("Model provider adapter does not implement audio transcription.")
+        if "image" in input_kinds:
+            if not model.capabilities.vision or model.capability_evidence.get("vision", "declared") not in {"declared", "verified"}:
+                raise ArtifactDispatchError("Image input requires a declared or verified vision capability.")
+            if not provider.adapter_contract().get("image_input"):
+                raise ArtifactDispatchError("Model provider adapter does not implement image input.")
+
     async def dispatch(
         self,
         *,
@@ -383,6 +441,9 @@ class ArtifactDispatchService:
         paid_execution_authorized: bool = False,
         output_format: str = "text/plain",
         output_content_kind: str | None = None,
+        voice: str | None = None,
+        record_history: bool = True,
+        preflight: bool = False,
     ) -> dict[str, Any]:
         requested_formats = [part.format for part in envelope.parts]
         output_adapters = [
@@ -392,7 +453,7 @@ class ArtifactDispatchService:
         ]
         if len(output_adapters) != 1:
             raise ArtifactDispatchError(f"Output format {output_format} has no unique registered dispatch adapter.")
-        output_adapter = output_adapters[0]
+        output_adapter = self._adapter_for(output_adapters[0].content_kind, output_format)
         compatibility = io_compatibility_evaluator.evaluate(model, requested_formats, [output_format])
         if compatibility["state"] != "compatible":
             raise ArtifactDispatchError(
@@ -429,44 +490,42 @@ class ArtifactDispatchService:
         prompt = "\n\n".join(prompt_parts)
         if audio_parts and (len(audio_parts) != 1 or image_data_urls or prompt_parts):
             raise ArtifactDispatchError("Audio transcription requires one audio artifact without mixed input parts.")
+        if image_data_urls and not prompt and instructions:
+            prompt, instructions = instructions, None
         if not audio_parts and not prompt.strip():
             raise ArtifactDispatchError("Dispatch input must contain non-whitespace text.")
-        provider = self.providers.get_provider(model.provider)
-        if provider is None:
-            raise ArtifactDispatchError("Model provider has no registered execution adapter.")
-        if image_data_urls:
-            if model.capabilities.vision is not True or model.capability_evidence.get("vision") == "inferred":
-                raise ArtifactDispatchError("Image input requires a declared or verified vision capability.")
-            if not provider.adapter_contract().get("image_input"):
-                raise ArtifactDispatchError("Model provider adapter does not implement image input.")
-        if audio_parts and (model.capabilities.audio is not True or model.capability_evidence.get("audio") == "inferred"):
-            raise ArtifactDispatchError("Audio transcription requires a declared or verified audio capability.")
-        if audio_parts:
-            if "audio_transcription" not in provider.adapter_contract().get("operations", []):
-                raise ArtifactDispatchError("Model provider adapter does not implement audio transcription.")
+        kind = output_adapter.content_kind
+        self.check_operation(model, [part.content_kind for part in envelope.parts], kind, output_format, voice)
+        if kind in {"audio", "video"} and (len(prompt) > 10000 or instructions):
+            raise ArtifactDispatchError("Media generation takes up to 10,000 text characters without extra instructions.")
+        if preflight:
+            return compatibility
+        common = dict(provider_name=model.provider, model=model.model_id, record_history=record_history,
+                      paid_execution_authorized=paid_execution_authorized, budget_scope_id=workspace_id)
+        if kind == "audio":
+            execution = await self.providers.synthesize_speech(
+                **common, text=prompt, voice=voice, response_format=SPEECH_FORMATS[output_format],
+            )
+        elif kind == "video":
+            execution = await self.providers.generate_video(**common, prompt=prompt)
+        elif audio_parts:
             audio_adapter, audio = audio_parts[0]
             execution = await self.providers.transcribe_audio(
-                provider_name=model.provider, model=model.model_id,
-                audio=audio, mime_type=audio_adapter.media_type,
-                record_history=True, paid_execution_authorized=paid_execution_authorized,
-                budget_scope_id=workspace_id,
+                **common, audio=audio, mime_type=audio_adapter.media_type,
             )
         else:
             execution = await self.providers.generate(
-                provider_name=model.provider,
-                model=model.model_id,
-                prompt=prompt,
-                instructions=instructions,
-                max_output_tokens=max_output_tokens,
+                **common, prompt=prompt, instructions=instructions, max_output_tokens=max_output_tokens,
                 **({"image_data_urls": image_data_urls} if image_data_urls else {}),
-                paid_execution_authorized=paid_execution_authorized,
-                budget_scope_id=workspace_id,
             )
         if not execution.success:
             raise ArtifactDispatchError("Provider execution did not produce a successful result.")
         output_media_type = expected_output_media
         output_content_kind = output_adapter.content_kind
-        response = output_adapter.serialize_output(self, execution.response, output_contract)
+        output_adapter = self._adapter_for(kind, output_format)
+        response = output_adapter.serialize_output(
+            self, execution if kind in {"audio", "video"} else execution.response, output_contract,
+        )
         reference = self.artifacts.create(
             workspace_id,
             response,
@@ -489,7 +548,8 @@ class ArtifactDispatchService:
         }])
         return {
             "provider": execution.provider,
-            "model_id": execution.model_id,
+            "model_id": model.model_id,
+            "reported_model_id": execution.model_id,
             "success": execution.success,
             "usage": execution.usage.model_dump(mode="json"),
             "cost": execution.metadata.get("cost"),
@@ -505,6 +565,7 @@ class ArtifactDispatchService:
         models: list[ModelRecord],
         envelope: UniversalInputEnvelope,
         instructions: list[str | None] | None = None,
+        voices: list[str | None] | None = None,
         output_formats: list[str] | None = None,
         output_content_kinds: list[str] | None = None,
         stage_dependencies: list[list[int]] | None = None,
@@ -522,11 +583,12 @@ class ArtifactDispatchService:
             raise ArtifactDataSharingDenied(
                 "Model-to-model handover requires explicit data-sharing authorization."
             )
+        voices = voices or [None] * count
         instructions = instructions or [None] * count
         output_formats = output_formats or ["text/plain"] * count
         if output_content_kinds is None:
             output_content_kinds = [""] * count
-        if not all(len(values) == count for values in (instructions, output_formats, output_content_kinds)):
+        if not all(len(values) == count for values in (instructions, voices, output_formats, output_content_kinds)):
             raise ArtifactDispatchError("Every pipeline stage requires matching output and instruction settings.")
         normalized_dependencies = self.validate_stage_dependencies(count, stage_dependencies)
         resolved_kinds = []
@@ -569,6 +631,24 @@ class ArtifactDispatchService:
                     raise ArtifactDispatchError(
                         f"Pipeline stage {index + 1} cannot accept the previous stage media type."
                     )
+
+            target = self._adapter_for(output_content_kinds[index], output_formats[index])
+            if not getattr(target, "supports_output", True):
+                raise ArtifactDispatchError("Unsupported pipeline output type.")
+            target.validate_contract(self, self._contract(models[index], "output", target.format), "Model output")
+            if dependencies:
+                for dependency in dependencies:
+                    parent = self._adapter_for(output_content_kinds[dependency], output_formats[dependency])
+                    parent.validate_contract(self, self._contract(models[index], "input", parent.format), "Model input")
+                self.check_operation(models[index], [output_content_kinds[d] for d in dependencies],
+                                     target.content_kind, target.format, voices[index])
+                if target.content_kind in {"audio", "video"} and instructions[index]:
+                    raise ArtifactDispatchError("Media generation does not accept extra instructions.")
+            else:
+                await self.dispatch(workspace_id=workspace_id, model=models[index], envelope=envelope,
+                                    instructions=instructions[index], output_format=target.format,
+                                    output_content_kind=target.content_kind, voice=voices[index],
+                                    data_sharing_authorized=data_sharing_authorized, preflight=True)
 
         completed_stages = completed_stages or []
         if len(completed_stages) > count:
@@ -634,7 +714,7 @@ class ArtifactDispatchService:
                 workspace_id=workspace_id,
                 model=model,
                 envelope=stage_input,
-                instructions=instructions[index],
+                instructions=instructions[index], voice=voices[index],
                 max_output_tokens=max_output_tokens,
                 data_sharing_authorized=data_sharing_authorized,
                 paid_execution_authorized=paid_execution_authorized,

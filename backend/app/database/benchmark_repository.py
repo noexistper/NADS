@@ -214,7 +214,7 @@ class BenchmarkRepository:
         ]
         known_costs = [
             row for row in cost_rows
-            if isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
+            if row.get("currency") == "USD" and row.get("basis") != "unknown" and isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
         ]
         cost_bases = sorted({str(row.get("basis", "unknown")) for row in cost_rows})
         return {

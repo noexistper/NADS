@@ -176,7 +176,7 @@ function setOperatorAccess(allowed) {
     "taskForm",
     "collaborationForm",
     "customProviderForm",
-    "benchmarkForm",
+    "benchmarkForm", "uploadMediaForm", "benchmarkDefinitionForm",
     "workspaceForm",
     "artifactPipelineForm",
     "workspaceTestForm",
@@ -449,6 +449,10 @@ async function loadModels() {
   ]) {
     populateModelSelector(selectorId, modelInventory);
   }
+  for (const select of document.querySelectorAll('#pipelineStages select[id^="pipelineModel"]')) {
+    populateModelSelector(select.id, modelInventory);
+  }
+  renderStageGraph();
   const providerFilter = byId("modelProviderFilter");
   const selectedProvider = providerFilter.value;
   providerFilter.replaceChildren();
@@ -547,7 +551,9 @@ async function loadWorkspaces() {
 }
 
 async function loadWorkspaceArtifacts() {
+  const session = dashboardSession;
   const container = byId("workspaceArtifacts");
+  updateFixtures([]);
   const workspaceId = byId("proposalWorkspace").value;
   container.replaceChildren();
   if (!canOperate) {
@@ -559,6 +565,8 @@ async function loadWorkspaceArtifacts() {
     return;
   }
   const data = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`);
+  if (session !== dashboardSession || byId("proposalWorkspace").value !== workspaceId) return;
+  updateFixtures(data.artifacts || []);
   for (const artifact of data.artifacts || []) {
     const item = document.createElement("article");
     item.className = "list-item";
@@ -1133,9 +1141,118 @@ async function loadBenchmarks() {
   }
 }
 
+let benchmarkCatalog = new Map();
+let workspaceFixtures = new Map();
+const speechFormats = ["audio/wav", "audio/flac", "audio/mpeg", "audio/ogg"];
+const videoFormats = ["video/mp4", "video/webm"];
+const fixtureFormats = ["image/png", "image/jpeg", "image/webp", ...speechFormats, "audio/mp4", "audio/webm"];
+
+function contentKind(format) {
+  return format === "application/json" ? "structured_data" : format.split("/")[0];
+}
+
+function currentFixture(id) {
+  const entry = workspaceFixtures.get(byId(id).value);
+  if (!entry || entry.workspace_id !== byId("proposalWorkspace").value) return null;
+  const {artifact_id, sha256, byte_length, media_type, format} = entry;
+  return {artifact_id, sha256, byte_length, media_type, format};
+}
+
+function updateFixtures(rows) {
+  workspaceFixtures = new Map(rows.map(row => [row.artifact_id, row]));
+  const select = byId("pipelineFixture");
+  select.replaceChildren(new Option("Use the text below", ""));
+  for (const row of rows) {
+    if (["text/plain", "application/json", ...fixtureFormats].includes(row.format)) {
+      select.add(new Option(row.format + " / " + row.artifact_id, row.artifact_id));
+    }
+  }
+  byId("artifactPipelineInput").disabled = false;
+  byId("artifactPipelineDataConsent").checked = false;
+  updateBenchmarkScope();
+}
+
+function updateBenchmarkScope() {
+  const definition = benchmarkCatalog.get(byId("benchmarkCategory").value);
+  const operation = definition?.operation;
+  byId("benchmarkMedia").hidden = !operation;
+  byId("benchmarkBudgetScope").disabled = !!operation;
+  byId("benchmarkConsent").checked = false;
+  const select = byId("benchmarkFixture");
+  select.replaceChildren(new Option("Choose a stored file", ""));
+  const kind = operation === "image_input" ? "image" : operation === "audio_transcription" ? "audio" : null;
+  byId("benchmarkFixtureLabel").hidden = !kind;
+  if (!operation) return;
+  for (const row of workspaceFixtures.values()) {
+    if (contentKind(row.format) === kind) select.add(new Option(row.format + " / " + row.artifact_id, row.artifact_id));
+  }
+  byId("benchmarkMediaScope").textContent = [operation, definition.prompts.length + " calls",
+    byId("proposalWorkspace").selectedOptions[0]?.textContent || "Select a workspace below",
+    definition.prompts.map(test => test.prompt).join(" / ")].join(" / ");
+}
+
+function updateDefinition() {
+  const operation = byId("definitionOperation").value;
+  const speech = operation === "speech_generation";
+  const binary = speech || operation === "video_generation";
+  byId("definitionVoiceLabel").hidden = !speech;
+  byId("definitionVoice").required = speech;
+  const formats = speech ? speechFormats : binary ? videoFormats : ["text/plain"];
+  byId("definitionOutput").replaceChildren(...formats.map(value => new Option(value, value)));
+  const choices = [binary ? ["media_contract", "Maximum output bytes"] : ["rubric", "Expected phrase"],
+    ["latency_slo", "Maximum milliseconds"], ["token_budget", "Maximum input tokens"], ["cost_ceiling", "Maximum USD"]];
+  byId("definitionMetric").replaceChildren(...choices.map(([id, label]) => new Option(label, id)));
+}
+
+byId("definitionOperation").addEventListener("change", updateDefinition);
+byId("benchmarkCategory").addEventListener("change", updateBenchmarkScope);
+byId("benchmarkModel").addEventListener("change", updateBenchmarkScope);
+byId("benchmarkFixture").addEventListener("change", () => { byId("benchmarkConsent").checked = false; });
+updateDefinition();
+
+byId("benchmarkDefinitionForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const id = byId("definitionId").value;
+  if (benchmarkCatalog.has(id) && !window.confirm("Replace the shared definition for " + id + "?")) return;
+  const method = byId("definitionMetric").value;
+  const operation = byId("definitionOperation").value;
+  const raw = byId("definitionLimit").value.trim();
+  const test = {prompt: byId("definitionPrompt").value, evaluation_method: method};
+  if (method === "rubric") test.rubric = [{any_of: [raw]}];
+  else test[({media_contract: "max_bytes", latency_slo: "maximum_execution_time_ms",
+    token_budget: "maximum_input_tokens", cost_ceiling: "maximum_cost"})[method]] = Number(raw);
+  const body = {name: byId("definitionName").value, capability: byId("definitionCapability").value, prompts: [test]};
+  if (operation) Object.assign(body, {operation, output_format: byId("definitionOutput").value});
+  if (operation === "speech_generation") body.voice = byId("definitionVoice").value;
+  try {
+    await api("/api/v1/benchmarks/definitions/" + encodeURIComponent(id), {method: "PUT", body: JSON.stringify(body)});
+    await loadBenchmarkDefinitions();
+    byId("benchmarkCategory").value = id;
+    updateBenchmarkScope();
+    showResult("benchmarkResult", "Saved " + id);
+  } catch (error) { showResult("benchmarkResult", error.message); }
+});
+
+byId("uploadMediaForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const session = dashboardSession;
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!canOperate || !workspaceId) return;
+  try {
+    const encoded = await encodeFileBase64(byId("uploadMedia").files[0], 5000000, fixtureFormats);
+    if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
+    await api("/api/v1/workspaces/" + encodeURIComponent(workspaceId) + "/artifacts", {
+      method: "POST", body: JSON.stringify({format: encoded.mimeType, media_type: encoded.mimeType, content_base64: encoded.data}),
+    });
+    await loadWorkspaceArtifacts();
+  } catch (error) { showResult("artifactPipelineStatus", error.message); }
+});
+
 async function loadBenchmarkDefinitions() {
   const data = await api("/api/v1/benchmarks/definitions");
   const definitions = data.custom || {};
+  benchmarkCatalog = new Map(Object.entries(definitions));
   const categories = [
     ...(data.built_in_categories || []).map((category) => [category, category]),
     ...Object.entries(definitions).map(([category, definition]) => [
@@ -1151,7 +1268,7 @@ async function loadBenchmarkDefinitions() {
     if (includeAll) {
       const all = document.createElement("option");
       all.value = "all";
-      all.textContent = "All categories";
+      all.textContent = id === "benchmarkCategory" ? "All text categories" : "All categories";
       select.append(all);
     }
     for (const [category, label] of categories) {
@@ -1164,6 +1281,7 @@ async function loadBenchmarkDefinitions() {
       select.value = previous;
     }
   }
+  updateBenchmarkScope();
 }
 
 async function loadAlerts(append = false) {
@@ -1433,6 +1551,10 @@ byId("disconnectButton").addEventListener("click", () => {
   byId("disconnectButton").disabled = true;
   setOperatorAccess(false);
   modelInventory = [];
+  benchmarkCatalog.clear();
+  updateFixtures([]);
+  byId("workspaceArtifacts").replaceChildren();
+  for (const id of ["benchmarkDefinitionForm", "benchmarkForm", "artifactPipelineForm", "uploadMediaForm"]) byId(id).reset();
   for (const elementId of [
     "providerStatus",
     "modelRows",
@@ -2041,11 +2163,27 @@ byId("benchmarkForm").addEventListener("submit", async (event) => {
   const benchmarkBudgetScope = byId("benchmarkBudgetScope").value.trim();
   if (benchmarkBudgetScope) payload.budget_scope_id = benchmarkBudgetScope;
   try {
-    showResult("benchmarkResult", await api("/api/v1/benchmarks/run", {
+    let path = "/api/v1/benchmarks/run";
+    const definition = benchmarkCatalog.get(category);
+    if (definition?.operation) {
+      const workspaceId = byId("proposalWorkspace").value;
+      const fixture = currentFixture("benchmarkFixture");
+      if (!workspaceId || !byId("benchmarkConsent").checked) throw new Error("Select a workspace and approve sharing.");
+      if (["image_input", "audio_transcription"].includes(definition.operation) && !fixture) {
+        throw new Error("Select a stored fixture from this workspace.");
+      }
+      path = '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/benchmarks';
+      delete payload.categories;
+      delete payload.budget_scope_id;
+      delete payload.provider;
+      Object.assign(payload, { category, fixture, data_sharing_authorized: true });
+      byId("benchmarkConsent").checked = false;
+    }
+    showResult("benchmarkResult", await api(path, {
       method: "POST",
       body: JSON.stringify(payload),
     }));
-    await loadBenchmarks();
+    await Promise.all([loadBenchmarks(), loadWorkspaceArtifacts()]);
     await loadFinancialPolicy();
   } catch (error) {
     showResult("benchmarkResult", error.message);
@@ -2501,18 +2639,109 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
   }
 });
 
+const stageContainer = byId("pipelineStages");
+function configureStage(group, index) {
+  const label = appendText(group, "label", "Output");
+  const format = document.createElement("select");
+  format.className = "output-format";
+  for (const value of ["text/plain", "application/json", ...speechFormats, ...videoFormats]) {
+    format.add(new Option(value, value));
+  }
+  label.append(format);
+  const voice = appendText(group, "label", "Voice");
+  const input = document.createElement("input");
+  input.className = "stage-voice";
+  input.maxLength = 128;
+  voice.append(input);
+  voice.hidden = true;
+  format.addEventListener("change", () => {
+    voice.hidden = !speechFormats.includes(format.value);
+    input.required = !voice.hidden;
+  });
+  if (index) {
+    const parents = appendText(group, "div", "Read from up to three stages. Leave blank to read the original input.");
+    for (let i = 0; i < index; i++) {
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = i;
+      check.defaultChecked = i === index - 1;
+      appendText(parents, "label", " Stage " + (i + 1), "inline-check").prepend(check);
+    }
+  }
+}
+
+function pipelineStages() {
+  return Array.from(stageContainer.children, group => {
+    const format = group.querySelector(".output-format").value;
+    return {
+      model_id: group.querySelector("select").value,
+      instructions: group.querySelector("input:not(.stage-voice)").value.trim() || null,
+      output_format: format, output_content_kind: contentKind(format),
+      voice: speechFormats.includes(format) ? group.querySelector(".stage-voice").value.trim() : null,
+      depends_on: Array.from(group.querySelectorAll("input[type=checkbox]:checked"), node => Number(node.value)),
+    };
+  });
+}
+
+function renderStageGraph() {
+  const stages = pipelineStages();
+  const graph = byId("pipelineGraph");
+  graph.replaceChildren();
+  byId("addPipelineStage").disabled = stages.length >= 8;
+  byId("removePipelineStage").disabled = stages.length <= 2;
+  for (const [index, stage] of stages.entries()) {
+    const parents = stage.depends_on.map(i => i + 1).join(" + ") || "Input";
+    appendText(graph, "small", parents + " \u2192 " + (index + 1) + " \u2192 " + (stage.model_id || "Select model") + " \u2192 " + stage.output_format);
+  }
+  byId("artifactPipelineDataConsent").checked = false;
+}
+
+Array.from(stageContainer.children).forEach(configureStage);
+byId("addPipelineStage").addEventListener("click", () => {
+  const index = stageContainer.children.length;
+  if (index >= 8) return;
+  const group = document.createElement("fieldset");
+  group.className = "stack-form";
+  const select = document.createElement("select");
+  select.id = "pipelineModel" + index;
+  select.required = true;
+  appendText(group, "label", "Stage " + (index + 1) + " model").append(select);
+  const instruction = document.createElement("input");
+  instruction.maxLength = 2000;
+  appendText(group, "label", "Instructions").append(instruction);
+  stageContainer.append(group);
+  populateModelSelector(select.id, modelInventory);
+  configureStage(group, index);
+  renderStageGraph();
+});
+byId("removePipelineStage").addEventListener("click", () => {
+  if (stageContainer.children.length > 2) stageContainer.lastElementChild.remove();
+  renderStageGraph();
+});
+byId("pipelineFixture").addEventListener("change", () => {
+  byId("artifactPipelineInput").disabled = !!currentFixture("pipelineFixture");
+  renderStageGraph();
+});
+stageContainer.addEventListener("change", renderStageGraph);
+byId("artifactPipelineForm").addEventListener("reset", () => queueMicrotask(() => {
+  for (const group of stageContainer.children) group.querySelector(".output-format").dispatchEvent(new Event("change"));
+  byId("artifactPipelineInput").disabled = false;
+  renderStageGraph();
+}));
+renderStageGraph();
+
 byId("artifactPipelineForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!canOperate) return;
   const session = dashboardSession;
   const workspaceId = byId("proposalWorkspace").value;
   const input = byId("artifactPipelineInput").value.trim();
-  const first = byId("artifactPipelineModelOne").selectedOptions[0];
-  const second = byId("artifactPipelineModelTwo").selectedOptions[0];
+  const fixture = currentFixture("pipelineFixture");
+  const stages = pipelineStages();
   const status = byId("artifactPipelineStatus");
   const button = event.submitter;
-  if (!workspaceId || !input || !first?.value || !second?.value || !byId("artifactPipelineDataConsent").checked) {
-    status.textContent = "Select a workspace and two models, enter input, and approve model-to-model sharing.";
+  if (!workspaceId || (!input && !fixture) || stages.some((stage) => !stage.model_id || stage.depends_on.length > 3) || !byId("artifactPipelineDataConsent").checked) {
+    status.textContent = "Choose the workspace, input and models, limit each stage to three parents and approve sharing.";
     return;
   }
   const paidExecutionAuthorized = window.confirm(
@@ -2521,7 +2750,7 @@ byId("artifactPipelineForm").addEventListener("submit", async (event) => {
   button.disabled = true;
   status.textContent = "Saving the input artifact and queueing the pipeline...";
   try {
-    const uploaded = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`, {
+    const uploaded = fixture ? { artifact: fixture } : await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`, {
       method: "POST",
       body: JSON.stringify({
         content_base64: encodeTextBase64(input),
@@ -2530,31 +2759,19 @@ byId("artifactPipelineForm").addEventListener("submit", async (event) => {
         provenance: { source: "dashboard-model-pipeline" },
       }),
     });
+    if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
     const queued = await api(
-      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts/dispatch-pipeline/jobs`,
+      '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/artifacts/dispatch-pipeline/jobs',
       {
         method: "POST",
         body: JSON.stringify({
           input: { parts: [{
-            content_kind: "text",
-            format: "text/plain",
-            media_type: "text/plain",
+            content_kind: contentKind(uploaded.artifact.format),
+            format: uploaded.artifact.format,
+            media_type: uploaded.artifact.media_type,
             artifact: uploaded.artifact,
           }] },
-          stages: [
-            {
-              model_id: first.value,
-              instructions: byId("artifactPipelineInstructionsOne").value.trim() || null,
-              output_format: "text/plain",
-              output_content_kind: "text",
-            },
-            {
-              model_id: second.value,
-              instructions: byId("artifactPipelineInstructionsTwo").value.trim() || null,
-              output_format: "text/plain",
-              output_content_kind: "text",
-            },
-          ],
+          stages,
           data_sharing_authorized: true,
           paid_execution_authorized: paidExecutionAuthorized,
         }),
@@ -2562,7 +2779,7 @@ byId("artifactPipelineForm").addEventListener("submit", async (event) => {
     );
     if (session !== dashboardSession) return;
     byId("artifactPipelineForm").reset();
-    status.textContent = `Pipeline ${queued.job_id} queued with two model stages.`;
+    status.textContent = `Pipeline ${queued.job_id} queued with ${stages.length} model stages.`;
     await loadAgentJobs();
   } catch (error) {
     if (session === dashboardSession) status.textContent = error.message;

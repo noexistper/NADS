@@ -57,6 +57,7 @@ class EmbeddingResult(BaseModel):
 
 
 class SpeechGenerationResult(BaseModel):
+    usage: ExecutionUsage = Field(default_factory=ExecutionUsage)
     success: bool = True
     provider: str
     model_id: str
@@ -69,6 +70,7 @@ class SpeechGenerationResult(BaseModel):
 
 
 class VideoGenerationResult(BaseModel):
+    usage: ExecutionUsage = Field(default_factory=ExecutionUsage)
     success: bool = True
     provider: str
     model_id: str

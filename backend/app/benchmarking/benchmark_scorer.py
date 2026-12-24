@@ -210,6 +210,16 @@ class BenchmarkScorer:
         response = response or ""
         method = test.get("evaluation_method")
 
+        if method == "media_contract":
+            measurement = self._value(execution, "measurement", {})
+            output = measurement.get("output", {})
+            matched = bool(self._value(execution, "success", False)
+                           and output.get("format") == test["output_format"]
+                           and test["min_bytes"] <= output.get("byte_length", 0) <= test["max_bytes"]
+                           and ("expected_sha256" not in test or test["expected_sha256"] == output.get("sha256")))
+            return {"score": float(matched), "passed": matched,
+                    "details": {"metric": "media_contract", "digest_checked": "expected_sha256" in test,
+                                "byte_length": output.get("byte_length")}}
         if method in {"latency_slo", "token_budget", "cost_ceiling"}:
             return self._score_execution_metric(test, execution, method)
 
@@ -244,7 +254,7 @@ class BenchmarkScorer:
         if method == "latency_slo":
             actual = self._value(execution, "execution_time_ms")
             maximum = test["maximum_execution_time_ms"]
-            passed = isinstance(actual, (int, float)) and not isinstance(actual, bool) and math.isfinite(actual) and actual <= maximum
+            passed = isinstance(actual, (int, float)) and not isinstance(actual, bool) and math.isfinite(actual) and 0 <= actual <= maximum
             return {"score": 1.0 if passed else 0.0, "passed": passed,
                     "details": {"metric": "execution_time_ms",
                                 "actual": actual if isinstance(actual, (int, float)) and not isinstance(actual, bool) and math.isfinite(actual) else None,
@@ -267,7 +277,7 @@ class BenchmarkScorer:
         amount = cost.get("amount") if isinstance(cost, dict) else None
         basis = cost.get("basis") if isinstance(cost, dict) else None
         maximum = test["maximum_cost"]
-        known = basis in {"provider_reported", "pricing_estimate", "known_local_api_fee"}
+        known = isinstance(cost, dict) and cost.get("currency", "USD") == "USD" and basis in {"provider_reported", "pricing_estimate", "known_local_api_fee"}
         passed = (known and isinstance(amount, (int, float)) and not isinstance(amount, bool)
                   and math.isfinite(amount) and 0 <= amount <= maximum)
         safe_amount = amount if known and isinstance(amount, (int, float)) and not isinstance(amount, bool) and math.isfinite(amount) and amount >= 0 else None

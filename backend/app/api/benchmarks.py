@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.benchmarking.benchmark_engine import BenchmarkEngine
+from app.benchmarking.benchmark_tasks import BENCHMARK_TASKS
+from app.workspaces.artifact_dispatch import SPEECH_FORMATS, VIDEO_FORMATS
 from app.database.benchmark_repository import benchmark_repository
 from app.database.benchmark_definition_repository import benchmark_definition_repository
 from app.providers import provider_manager
@@ -31,14 +33,30 @@ class BenchmarkDefinitionRequest(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str = Field(default="", max_length=1000)
     capability: str | None = Field(default=None, min_length=1, max_length=80)
+    operation: str | None = None
+    output_format: str | None = None
+    voice: str | None = Field(default=None, min_length=1, max_length=128)
     prompts: list[dict] = Field(min_length=1, max_length=50)
 
 
 def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dict:
-    if not re.fullmatch(r"[a-z][a-z0-9_.-]{0,119}", category) or category in {"reasoning", "coding", "summarisation"}:
+    if not re.fullmatch(r"[a-z][a-z0-9_.-]{0,119}", category) or category in BENCHMARK_TASKS or category == "all":
         raise HTTPException(status_code=400, detail="Use a new bounded lowercase category identifier.")
     if body.capability and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,80}", body.capability):
         raise HTTPException(status_code=400, detail="Capability identifier is invalid.")
+    media = {}
+    if body.operation is not None:
+        formats = {"image_input": {"text/plain"}, "audio_transcription": {"text/plain"},
+                   "speech_generation": set(SPEECH_FORMATS), "video_generation": VIDEO_FORMATS}
+        if body.output_format not in formats.get(body.operation, set()):
+            raise HTTPException(400, "Select a supported operation and output format.")
+        if (body.operation == "speech_generation") != bool(body.voice and body.voice.strip()):
+            raise HTTPException(400, "Supply a voice for speech generation only.")
+        if len(body.prompts) > 8:
+            raise HTTPException(400, "A media benchmark supports at most eight cases.")
+        media = {"operation": body.operation, "output_format": body.output_format, "voice": body.voice}
+    elif body.output_format or body.voice:
+        raise HTTPException(400, "A media operation is required.")
     prompts = []
     for index, raw in enumerate(body.prompts):
         if not isinstance(raw, dict):
@@ -48,7 +66,9 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
         weight = raw.get("weight", 1.0)
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 10_000:
             raise HTTPException(status_code=400, detail="Benchmark prompts must contain 1 to 10,000 characters.")
-        if method not in {"exact_numeric", "rubric", "code_contract", "latency_slo", "token_budget", "cost_ceiling"}:
+        if not isinstance(method, str) or method not in {
+            "exact_numeric", "rubric", "code_contract", "latency_slo", "token_budget", "cost_ceiling", "media_contract",
+        }:
             raise HTTPException(status_code=400, detail="Unsupported deterministic scoring method.")
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight) or not 0 < weight <= 100:
             raise HTTPException(status_code=400, detail="Case weights must be finite and between 0 and 100.")
@@ -89,7 +109,23 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
             "evaluation_method": method,
             "weight": float(weight),
         }
-        if method == "exact_numeric":
+        if any(item["id"] == case["id"] for item in prompts):
+            raise HTTPException(400, "Benchmark case identifiers must be unique.")
+        if body.operation in {"speech_generation", "video_generation"} and method not in {
+            "latency_slo", "token_budget", "cost_ceiling", "media_contract",
+        }:
+            raise HTTPException(400, "Generated binary media requires a media or execution metric.")
+        if method == "media_contract":
+            low, high = raw.get("min_bytes", 1), raw.get("max_bytes", 10_000_000)
+            if (body.operation not in {"speech_generation", "video_generation"}
+                    or type(low) is not int or type(high) is not int or not 1 <= low <= high <= 10_000_000):
+                raise HTTPException(400, "Invalid media contract bounds or operation.")
+            case.update(min_bytes=low, max_bytes=high, output_format=body.output_format)
+            if "expected_sha256" in raw:
+                if not re.fullmatch(r"[0-9a-f]{64}", str(raw["expected_sha256"])):
+                    raise HTTPException(400, "Invalid reference digest.")
+                case["expected_sha256"] = raw["expected_sha256"]
+        elif method == "exact_numeric":
             expected = raw["expected_answer"]
             if isinstance(expected, float) and not math.isfinite(expected):
                 raise HTTPException(status_code=400, detail="Reference answer must be finite.")
@@ -119,7 +155,7 @@ def _validate_definition(category: str, body: BenchmarkDefinitionRequest) -> dic
             case["function_name"] = raw["function_name"]
             case["argument_name"] = raw["argument_name"]
         prompts.append(case)
-    return {"name": body.name, "description": body.description, "capability": body.capability, "prompts": prompts}
+    return {**media, "name": body.name, "description": body.description, "capability": body.capability, "prompts": prompts}
 
 
 benchmark_engine = BenchmarkEngine(provider_manager, task_loader=benchmark_definition_repository.list_all)
@@ -134,7 +170,7 @@ def upsert_benchmark_definition(category: str, request: BenchmarkDefinitionReque
 @router.get("/definitions")
 def list_benchmark_definitions():
     definitions = benchmark_definition_repository.list_all()
-    return {"built_in_categories": ["reasoning", "coding", "summarisation"], "custom": definitions}
+    return {"built_in_categories": list(BENCHMARK_TASKS), "custom": definitions}
 
 
 @router.post("/run", dependencies=[Depends(require_operator)])
