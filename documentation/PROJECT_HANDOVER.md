@@ -1,5 +1,12 @@
 # NADS Project Handover
 
+## Verified release work at 90d8751
+
+Workspace benchmarks and model pipelines now share checked media dispatch. An operator can define, select and run image, transcription, speech and video cases, bind a private fixture and inspect persistent measurements. Benchmarks record host memory before and after, time, reported tokens and cost where available. Binary scores verify signatures, byte limits and optional reference digests. They do not measure perceptual quality. Tests exercised all four paths with synthetic adapters, denied cross-owner and unapproved external execution, and resumed a speech handover through a new repository instance with a fresh lease. Dashboard acceptance remains open.
+
+Previous **70.000%**, verified **71.500%**, remaining **28.500%**. Implementation `90d8751`. Isolated regression passed 454 with 10 opt-in skips. Six new media acceptance cases passed. Five Docker smokes were verified separately at the prior checkpoint.
+
+
 Updated: 2026-12-24
 
 ## Current capability benchmark metrics
