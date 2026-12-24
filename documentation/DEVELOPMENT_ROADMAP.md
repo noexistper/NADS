@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Integrated artifact failure and recovery acceptance (2026-12-24)
+
+- Test/documentation checkpoint: `bab0880 Verify artifact DAG failure recovery end to end`.
+- Extended the synthetic persistent-DAG acceptance through queue, worker execution, injected branch failure, operator reassignment, bounded resume with fresh authorization, reuse of completed stages, parent artifact join and persistent delivery inspection.
+- The same test verifies the failed stage and dependent wait states before intervention; no generated project file or artifact was manually repaired. It uses a deterministic synthetic local provider and is not live inference or browser automation.
+- The latest local Docker acceptance separately passed **5** restricted checks (dependency egress, isolated Python, and Python/JavaScript/TypeScript/Rust runtime checks). Ollama availability and discovery returned available with one model; inference was not started.
+- Full regression: **411 passed, 10 expected skips**. Overall weighted completion remains **65.13%** (previous **65.13%**); live resource policy, multimodal acceptance and final dashboard/security acceptance remain.
+
 ## NADS-observed model call state (2026-12-24)
 
 - Implementation checkpoint: `ceaaf55 Report observed provider model call states`.
