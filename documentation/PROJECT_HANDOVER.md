@@ -5,7 +5,7 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `7dfc00d` (secure artifact storage and provider authorization); lifecycle history implementation is pending checkpointing. Parent handover checkpoint: `928f405`.
+- Latest committed source checkpoint: `febf5b9` (durable model lifecycle transition history). Parent handover checkpoint: `928f405`; artifact and authorization milestone is `7dfc00d`.
 - Latest full regression: **325 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history now has deduplicated persistent events and paged retrieval; targeted lifecycle/database tests passed 60. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.

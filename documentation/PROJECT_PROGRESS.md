@@ -72,7 +72,7 @@ Durable lifecycle history and user-policy history. Model lifecycle transition re
 
 ## Latest Git checkpoint
 
-- Current verified checkpoint: `7dfc00d Add secure artifact storage and provider authorization`; lifecycle history changes are pending their checkpoint commit.
+- Current verified checkpoint: `febf5b9 Persist model lifecycle transition history`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; working tree was clean after checkpoint creation.
 - No remote push or deployment was performed.
