@@ -38,6 +38,7 @@ class FinancialReservation(Base):
     reservation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     model_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     actual_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)

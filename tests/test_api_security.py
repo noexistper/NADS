@@ -1,3 +1,5 @@
+import hashlib
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastapi.routing import APIRoute
@@ -123,6 +125,7 @@ def test_read_only_key_can_inspect_but_cannot_execute_or_sync(monkeypatch):
     assert session.status_code == 200
     assert session.json() == {
         "role": "read_only",
+        "principal_id": "credential_" + hashlib.sha256(b"viewer-key").hexdigest(),
         "can_read": True,
         "can_operate": False,
     }

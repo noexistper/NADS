@@ -145,12 +145,14 @@ class FinancialPolicyRepository:
             if row.updated_at.tzinfo is None else row.updated_at.isoformat(),
         }
 
-    def list_budgets(self) -> list[dict]:
+    def list_budgets(self, *, user_id: str | None = None, include_all_users: bool = True) -> list[dict]:
         self._ensure()
         with self.sessions() as db:
             rows = db.scalars(select(FinancialScopedBudget).order_by(
                 FinancialScopedBudget.scope_type, FinancialScopedBudget.scope_id,
             )).all()
+            if not include_all_users:
+                rows = [row for row in rows if row.scope_type != "user" or row.scope_id == user_id]
             return [self._scope_snapshot(row) for row in rows]
 
     def configure_budget(
@@ -162,8 +164,8 @@ class FinancialPolicyRepository:
         scope_id = scope_id.strip() if isinstance(scope_id, str) else ""
         if scope_type == "provider":
             scope_id = scope_id.lower()
-        if scope_type not in {"provider", "model", "project"} or not scope_id or len(scope_id) > 512:
-            raise ValueError("Budget scope must be provider, model, or project with a bounded identifier.")
+        if scope_type not in {"provider", "model", "project", "user"} or not scope_id or len(scope_id) > 512:
+            raise ValueError("Budget scope must be provider, model, project, or user with a bounded identifier.")
         period = period.strip().lower() if isinstance(period, str) else ""
         if period not in {"lifetime", "daily", "monthly"}:
             raise ValueError("Budget period must be lifetime, daily, or monthly.")
@@ -196,7 +198,10 @@ class FinancialPolicyRepository:
             db.flush()
             return snapshot
 
-    def reserve(self, *, provider: str, model_id: str, amount_usd: float, project_id: str | None = None) -> str:
+    def reserve(
+        self, *, provider: str, model_id: str, amount_usd: float,
+        project_id: str | None = None, user_id: str | None = None,
+    ) -> str:
         self._ensure()
         if (
             isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float))
@@ -212,6 +217,10 @@ class FinancialPolicyRepository:
             scopes = [("provider", provider), ("model", model_id)]
             if project_id:
                 scopes.append(("project", project_id))
+            if user_id:
+                if len(user_id) > 512:
+                    raise FinancialPolicyError("User budget identity is invalid.")
+                scopes.append(("user", user_id))
             scope_keys = []
             now = self._now()
             for scope_type, scope_id in scopes:
@@ -255,6 +264,7 @@ class FinancialPolicyRepository:
                 reservation_id=reservation_id,
                 provider=provider,
                 model_id=model_id,
+                user_id=user_id,
                 amount_usd=float(amount_usd),
                 status="reserved",
             ))
@@ -333,11 +343,16 @@ class FinancialPolicyRepository:
                 for row in rows
             ]
 
-    def list_reservations(self, limit: int = 100) -> list[dict]:
+    def list_reservations(
+        self, limit: int = 100, *, user_id: str | None = None, include_all_users: bool = True,
+    ) -> list[dict]:
         self._ensure()
         with self.sessions() as db:
+            query = select(FinancialReservation)
+            if not include_all_users:
+                query = query.where(FinancialReservation.user_id == user_id)
             rows = db.scalars(
-                select(FinancialReservation)
+                query
                 .order_by(FinancialReservation.created_at.desc())
                 .limit(limit)
             ).all()
@@ -346,6 +361,7 @@ class FinancialPolicyRepository:
                     "reservation_id": row.reservation_id,
                     "provider": row.provider,
                     "model_id": row.model_id,
+                    "user_id": row.user_id,
                     "reserved_usd": row.amount_usd,
                     "actual_cost_usd": row.actual_cost_usd,
                     "cost_basis": row.cost_basis,

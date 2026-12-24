@@ -55,6 +55,7 @@ def create_database():
     upgrade_model_record_schema(engine)
     upgrade_agent_job_schema(engine)
     upgrade_financial_scope_schema(engine)
+    upgrade_development_session_schema(engine)
 
 
 def upgrade_agent_job_schema(target_engine):
@@ -68,14 +69,49 @@ def upgrade_agent_job_schema(target_engine):
             connection.exec_driver_sql("ALTER TABLE agent_jobs ADD COLUMN result JSON")
 
 
+def upgrade_development_session_schema(target_engine):
+    """Add nullable credential-owner attribution without rewriting sessions."""
+    inspector = inspect(target_engine)
+    if "development_sessions" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("development_sessions")}
+    with target_engine.begin() as connection:
+        if "owner_id" not in columns:
+            connection.exec_driver_sql("ALTER TABLE development_sessions ADD COLUMN owner_id VARCHAR(80)")
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_development_sessions_owner_id "
+            "ON development_sessions (owner_id)"
+        )
+
+
 def upgrade_financial_scope_schema(target_engine):
     """Add period metadata to existing scoped budget rows without replacing data."""
     inspector = inspect(target_engine)
-    if "financial_scoped_budgets" not in inspector.get_table_names():
+    table_names = set(inspector.get_table_names())
+    reservation_columns = (
+        {column["name"] for column in inspector.get_columns("financial_reservations")}
+        if "financial_reservations" in table_names else set()
+    )
+    if "financial_scoped_budgets" not in table_names:
+        if "financial_reservations" in table_names:
+            with target_engine.begin() as connection:
+                if "user_id" not in reservation_columns:
+                    connection.exec_driver_sql("ALTER TABLE financial_reservations ADD COLUMN user_id VARCHAR(80)")
+                connection.exec_driver_sql(
+                    "CREATE INDEX IF NOT EXISTS ix_financial_reservations_user_id "
+                    "ON financial_reservations (user_id)"
+                )
         return
     has_reservation_scopes = "financial_reservation_scopes" in inspector.get_table_names()
     columns = {column["name"] for column in inspector.get_columns("financial_scoped_budgets")}
     with target_engine.begin() as connection:
+        if "financial_reservations" in table_names and "user_id" not in reservation_columns:
+            connection.exec_driver_sql("ALTER TABLE financial_reservations ADD COLUMN user_id VARCHAR(80)")
+        if "financial_reservations" in table_names:
+            connection.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_financial_reservations_user_id "
+                "ON financial_reservations (user_id)"
+            )
         if "period" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE financial_scoped_budgets ADD COLUMN period VARCHAR(12) NOT NULL DEFAULT 'lifetime'"

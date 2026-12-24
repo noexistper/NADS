@@ -5,6 +5,7 @@ from sqlalchemy import select, update
 
 from app.database.connection import SessionLocal
 from app.database.models.agent_job import AgentJob
+from app.security.api_key import get_current_principal_id
 
 
 def utc_now() -> datetime:
@@ -36,6 +37,10 @@ class AgentJobRepository:
         }
 
     def enqueue(self, payload: dict) -> dict:
+        payload = dict(payload)
+        principal_id = get_current_principal_id()
+        if principal_id:
+            payload["budget_user_id"] = principal_id
         with self.sessions.begin() as db:
             job = AgentJob(
                 job_id=uuid4().hex,

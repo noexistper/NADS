@@ -18,6 +18,13 @@
 - Resume requeues from the beginning, not from an in-flight inference checkpoint. The previous external authorization is never reused: a resume API request must preflight every known provider and stores only the authorization explicitly supplied for that new dispatch. Local models can resume without paid authorization. Workspace/session tasks retain their existing task-specific recovery and approval paths.
 - Dashboard controls call the API. Targeted job/control tests: **31 passed**; full regression: **365 passed, 10 expected skips**. No provider calls or downloads were made.
 
+## Credential-scoped financial attribution (2026-12-24)
+
+- Authenticated API keys map to opaque stable principal IDs (`credential_` plus SHA-256 digest). The bearer secret is never persisted or returned. Direct provider reservations carry the principal; agent jobs persist it and workers restore it; development sessions persist an additive nullable owner column so automatically scheduled tasks retain the principal after restarts.
+- Added user-credential spending scopes and reservation attribution with additive SQLite columns/indexes. Operators can configure/list all credential budgets; read-only API users see only their own user scope and reservations. Existing provider/model/project/global gates and reservation, settlement, and reconciliation semantics are unchanged.
+- Human account provisioning is not part of this change: sharing a key shares its owner and rotating a key creates a new owner ID. Generic project identity outside workspace sessions remains unavailable.
+- Targeted authentication/financial/job tests: **55 passed**. Full regression: **369 passed, 10 expected skips**. No paid provider calls or downloads.
+
 ## Periodic scoped budget milestone (2026-12-24)
 
 - Provider, model, and project/workspace budget scopes now support recurring lifetime, daily, and monthly windows using UTC boundaries. Each external request reserves against every matching configured scope within the same serialized transaction as the global ceiling; settlements and reconciliations update the linked windows. A later window is seeded from the latest configured cap automatically, while previous usage remains in history.

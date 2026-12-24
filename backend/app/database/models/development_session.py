@@ -10,6 +10,7 @@ class DevelopmentSession(Base):
 
     session_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    owner_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     requirements: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     tasks: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

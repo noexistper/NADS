@@ -3,6 +3,7 @@
 let apiKey = "";
 let pendingProposal = null;
 let accessRole = "";
+let accessPrincipalId = "";
 let modelInventory = [];
 let collaborationOffset = 0;
 let alertOffset = 0;
@@ -1195,6 +1196,7 @@ connectionForm.addEventListener("submit", async (event) => {
   try {
     const access = await api("/api/v1/access/session");
     accessRole = access.role;
+    accessPrincipalId = access.principal_id || "";
     dashboard.hidden = false;
     byId("refreshButton").disabled = false;
     byId("disconnectButton").disabled = false;
@@ -1203,6 +1205,7 @@ connectionForm.addEventListener("submit", async (event) => {
   } catch (error) {
     apiKey = "";
     accessRole = "";
+    accessPrincipalId = "";
     dashboard.hidden = true;
     byId("refreshButton").disabled = true;
     byId("disconnectButton").disabled = true;
@@ -1216,6 +1219,7 @@ byId("disconnectButton").addEventListener("click", () => {
   dashboardSession += 1;
   apiKey = "";
   accessRole = "";
+  accessPrincipalId = "";
   apiKeyInput.value = "";
   dashboard.hidden = true;
   byId("refreshButton").disabled = true;
@@ -1270,6 +1274,12 @@ byId("disconnectButton").addEventListener("click", () => {
   pendingProposal = null;
   byId("agentJobStatus").textContent = "";
   setConnectionStatus("Disconnected; the API key was cleared from page memory.");
+});
+
+byId("budgetScopeType").addEventListener("change", () => {
+  if (byId("budgetScopeType").value === "user") {
+    byId("budgetScopeId").value = accessPrincipalId;
+  }
 });
 
 byId("refreshButton").addEventListener("click", refreshAll);

@@ -30,6 +30,7 @@ class DevelopmentSessionRepository:
         return {
             "session_id": session.session_id,
             "workspace_id": session.workspace_id,
+            "owner_id": session.owner_id,
             "objective": session.objective,
             "requirements": session.requirements,
             "requirement_validation": validation,
@@ -120,11 +121,13 @@ class DevelopmentSessionRepository:
 
     def create(
         self, workspace_id: str, objective: str, requirements: list[str], tasks: list[dict],
+        owner_id: str | None = None,
     ) -> dict:
         now = _now()
         session = DevelopmentSession(
             session_id=uuid4().hex,
             workspace_id=workspace_id,
+            owner_id=owner_id,
             objective=objective,
             requirements=requirements,
             tasks=[{

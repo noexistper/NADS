@@ -15,13 +15,14 @@ from app.database.agent_job_repository import AgentJobRepository
 from app.database.collaboration_repository import CollaborationRepository
 from app.database.models.agent_job import AgentJob
 from app.database.models.collaboration_run import CollaborationRun
-from app.database.connection import upgrade_agent_job_schema
+from app.database.connection import upgrade_agent_job_schema, upgrade_development_session_schema
 from app.database.development_session_repository import DevelopmentSessionRepository
 from app.database.models.development_session import DevelopmentSession
 from app.orchestration.agent_job_worker import AgentJobWorker
 from app.orchestration.collaboration_engine import CollaborationEngine
 from app.schemas.execution import ExecutionResult
 from app.workspaces.service import WorkspaceService
+from app.security.api_key import principal_scope
 
 
 @pytest.fixture
@@ -71,6 +72,36 @@ def test_agent_job_result_column_migration_preserves_queued_rows(tmp_path):
     engine.dispose()
 
 
+def test_development_session_owner_migration_preserves_existing_session(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'old-sessions.db').as_posix()}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE development_sessions (session_id VARCHAR(32) PRIMARY KEY, "
+            "workspace_id VARCHAR(32) NOT NULL, objective TEXT NOT NULL, requirements JSON NOT NULL, "
+            "tasks JSON NOT NULL, status VARCHAR(20) NOT NULL, current_job_id VARCHAR(32), "
+            "logs JSON NOT NULL, created_at VARCHAR(40) NOT NULL, updated_at VARCHAR(40) NOT NULL, "
+            "completed_at VARCHAR(40), error VARCHAR(250))"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO development_sessions VALUES "
+            "('old-session', 'workspace-a', 'Keep this session', '[]', '[]', 'active', NULL, '[]', "
+            "'2026-12-24', '2026-12-24', NULL, NULL)"
+        )
+    upgrade_development_session_schema(engine)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT objective FROM development_sessions")) == "Keep this session"
+        assert connection.scalar(text("SELECT owner_id FROM development_sessions")) is None
+    engine.dispose()
+
+
+def test_agent_jobs_persist_only_opaque_principal_identity(sessions):
+    repository = AgentJobRepository(sessions)
+    principal_id = "credential_" + "d" * 64
+    with principal_scope(principal_id):
+        job = repository.enqueue({"task": "Bounded work"})
+    assert repository.get_payload(job["job_id"])["budget_user_id"] == principal_id
+
+
 def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "test-admin")
     monkeypatch.setenv("NADS_READONLY_API_KEY", "test-viewer")
@@ -112,6 +143,7 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert submitted.status_code == 202
     job_id = submitted.json()["job_id"]
     assert calls == []
+    assert jobs.get_payload(job_id)["budget_user_id"].startswith("credential_")
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
     assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
     assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=viewer).status_code == 403
@@ -354,6 +386,7 @@ def test_persistent_development_session_tracks_dependencies_pause_resume_and_rep
     )
     assert created.status_code == 201
     session_id = created.json()["session_id"]
+    assert created.json()["owner_id"].startswith("credential_")
     assert created.json()["status"] == "active"
     assert client.get(base_url, headers=viewer).json()["count"] == 1
     assert client.post(

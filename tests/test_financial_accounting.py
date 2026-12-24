@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.database.connection import Base, upgrade_financial_scope_schema
 from app.database.execution_history_repository import ExecutionHistoryRepository
+from app.security.api_key import principal_scope
 from app.database.financial_policy_repository import FinancialPolicyError, FinancialPolicyRepository
 from app.database.models.financial_policy import FinancialReservationScope, FinancialScopedBudget
 import app.api.financial as financial_api
@@ -242,13 +243,29 @@ def test_financial_scope_period_schema_upgrade_preserves_existing_rows(tmp_path)
             "INSERT INTO financial_scoped_budgets VALUES "
             "('provider:legacy', 'provider', 'legacy', 3.0, 0.5, 0.25, '2026-12-24')"
         )
+        connection.exec_driver_sql(
+            "CREATE TABLE financial_reservations (reservation_id VARCHAR(32) PRIMARY KEY, "
+            "provider VARCHAR(100) NOT NULL, model_id VARCHAR(512) NOT NULL, "
+            "amount_usd FLOAT NOT NULL, status VARCHAR(24) NOT NULL)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO financial_reservations VALUES ('legacy-reservation', 'provider-a', 'model-a', 0.2, 'reserved')"
+        )
     upgrade_financial_scope_schema(engine)
     with engine.connect() as connection:
         row = connection.exec_driver_sql(
             "SELECT scope_key, spent_usd, reserved_usd, period, window_key "
             "FROM financial_scoped_budgets"
         ).one()
+        reservation_id = connection.exec_driver_sql(
+            "SELECT reservation_id FROM financial_reservations"
+        ).scalar_one()
+        reservation_columns = {column[1] for column in connection.exec_driver_sql(
+            "PRAGMA table_info('financial_reservations')"
+        ).all()}
     assert tuple(row) == ("provider:legacy", 0.5, 0.25, "lifetime", "all")
+    assert reservation_id == "legacy-reservation"
+    assert "user_id" in reservation_columns
     engine.dispose()
 
 
@@ -286,8 +303,10 @@ def test_scoped_budget_api_is_operator_only_and_audited(monkeypatch):
     class FakePolicy:
         def __init__(self):
             self.saved = []
+            self.list_request = None
 
-        def list_budgets(self):
+        def list_budgets(self, **kwargs):
+            self.list_request = kwargs
             return [{"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2.0}]
 
         def configure_budget(self, **kwargs):
@@ -299,9 +318,12 @@ def test_scoped_budget_api_is_operator_only_and_audited(monkeypatch):
     app = FastAPI()
     app.include_router(financial_api.router)
     client = TestClient(app)
-    assert client.get("/api/v1/financial/budgets", headers={
+    reader_budgets = client.get("/api/v1/financial/budgets", headers={
         "Authorization": "Bearer finance-reader",
-    }).status_code == 200
+    })
+    assert reader_budgets.status_code == 200
+    assert repository.list_request["include_all_users"] is False
+    assert repository.list_request["user_id"].startswith("credential_")
     denied = client.put("/api/v1/financial/budgets", headers={
         "Authorization": "Bearer finance-reader",
     }, json={"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2})
@@ -311,6 +333,15 @@ def test_scoped_budget_api_is_operator_only_and_audited(monkeypatch):
     }, json={"scope_type": "provider", "scope_id": "gateway", "max_spend_usd": 2})
     assert saved.status_code == 200
     assert repository.saved[0]["actor_role"] == "admin"
+    user_saved = client.put("/api/v1/financial/budgets", headers={
+        "Authorization": "Bearer finance-admin",
+    }, json={"scope_type": "user", "scope_id": "credential_test", "max_spend_usd": 1})
+    assert user_saved.status_code == 200
+    assert repository.saved[1]["scope_type"] == "user"
+    assert client.get("/api/v1/financial/budgets", headers={
+        "Authorization": "Bearer finance-admin",
+    }).status_code == 200
+    assert repository.list_request["include_all_users"] is True
 
 
 def test_provider_manager_requires_both_explicit_approval_and_persistent_budget(monkeypatch):
@@ -409,6 +440,76 @@ def test_provider_manager_blocks_dispatch_when_model_scope_is_exhausted(monkeypa
         engine.dispose()
 
 
+def test_user_budget_is_atomic_and_visible_only_to_its_owner(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'user-budget.sqlite'}", connect_args={"timeout": 10})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    policy.update_policy(enabled=True, max_spend_usd=2.0, actor_role="operator")
+    owner = "credential_" + "a" * 64
+    other = "credential_" + "b" * 64
+    policy.configure_budget(scope_type="user", scope_id=owner, max_spend_usd=0.5,
+                            actor_role="operator", period="daily")
+    reservation = policy.reserve(
+        provider="synthetic", model_id="unknown-private-model", amount_usd=0.4, user_id=owner,
+    )
+    with pytest.raises(FinancialPolicyError, match="user spending budget"):
+        policy.reserve(provider="synthetic", model_id="unknown-private-model",
+                       amount_usd=0.2, user_id=owner)
+    assert policy.list_budgets(user_id=other, include_all_users=False) == []
+    visible = policy.list_budgets(user_id=owner, include_all_users=False)
+    assert visible[0]["scope_type"] == "user"
+    assert visible[0]["reserved_usd"] == pytest.approx(0.4)
+    policy.settle(reservation, 0.3, "provider_reported")
+    assert policy.list_budgets(user_id=owner, include_all_users=False)[0]["spent_usd"] == pytest.approx(0.3)
+    assert policy.list_reservations(user_id=owner, include_all_users=False)[0]["user_id"] == owner
+    assert policy.list_reservations(user_id=other, include_all_users=False) == []
+    engine.dispose()
+
+
+def test_provider_manager_applies_authenticated_user_budget(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    monkeypatch.setattr(provider_manager_module, "financial_policy_repository", policy)
+    model_id = "user-budget-fixture:unknown-r6"
+    model_registry.register(ModelRecord(
+        model_id=model_id, name="Unknown User Model", provider="user-budget-fixture",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        cost_per_million_input_tokens=1.0, cost_per_million_output_tokens=1.0,
+    ))
+    calls = []
+
+    class ExternalProvider:
+        provider_name = "user-budget-fixture"
+        execution_scope = "external"
+
+        async def is_available(self):
+            return True
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return {"response": "unexpected", "usage": {"prompt_tokens": 2, "completion_tokens": 2}}
+
+    manager = ProviderManager()
+    manager.register(ExternalProvider())
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+    policy.update_policy(enabled=True, max_spend_usd=1.0, actor_role="operator")
+    owner = "credential_" + "c" * 64
+    policy.configure_budget(scope_type="user", scope_id=owner, max_spend_usd=0.000001,
+                            actor_role="operator")
+    try:
+        with principal_scope(owner), pytest.raises(ProviderExecutionNotAuthorized, match="user spending budget"):
+            asyncio.run(manager.generate(
+                "user-budget-fixture", model_id, "mock-only", paid_execution_authorized=True,
+            ))
+        assert calls == []
+        assert policy.list_reservations() == []
+    finally:
+        engine.dispose()
+
+
 def test_financial_reservations_are_serialized_across_repository_instances(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'financial-race.sqlite'}", connect_args={"timeout": 10})
     Base.metadata.create_all(engine)
@@ -453,7 +554,7 @@ def test_financial_policy_api_requires_operator_and_returns_durable_policy_histo
         def list_history(self, limit):
             return [{"actor_role": "admin", "action": "policy_updated"}][:limit]
 
-        def list_reservations(self, limit):
+        def list_reservations(self, limit, **kwargs):
             return [{"reservation_id": "held-1", "status": "unknown_held"}][:limit]
 
         def reconcile(self, reservation_id, amount_usd, basis, actor_role):

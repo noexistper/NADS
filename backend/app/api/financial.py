@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
 from app.database.financial_policy_repository import financial_policy_repository
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 
 
 router = APIRouter(
@@ -37,7 +37,7 @@ class FinancialReservationReconciliationRequest(BaseModel):
 class FinancialScopedBudgetRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
-    scope_type: Literal["provider", "model", "project"]
+    scope_type: Literal["provider", "model", "project", "user"]
     scope_id: str = Field(min_length=1, max_length=512)
     max_spend_usd: float = Field(gt=0, le=1_000_000)
     period: Literal["lifetime", "daily", "monthly"] = "lifetime"
@@ -70,14 +70,20 @@ def get_financial_policy_history(limit: int = Query(default=100, ge=1, le=500)):
 
 
 @router.get("/reservations")
-def get_financial_reservations(limit: int = Query(default=100, ge=1, le=500)):
-    reservations = financial_policy_repository.list_reservations(limit)
+def get_financial_reservations(
+    limit: int = Query(default=100, ge=1, le=500), role: str = Depends(require_api_key),
+):
+    reservations = financial_policy_repository.list_reservations(
+        limit, user_id=get_current_principal_id(), include_all_users=role in {"admin", "operator"},
+    )
     return {"count": len(reservations), "reservations": reservations}
 
 
 @router.get("/budgets")
-def get_financial_budgets():
-    return {"budgets": financial_policy_repository.list_budgets()}
+def get_financial_budgets(role: str = Depends(require_api_key)):
+    return {"budgets": financial_policy_repository.list_budgets(
+        user_id=get_current_principal_id(), include_all_users=role in {"admin", "operator"},
+    )}
 
 
 @router.put("/budgets", dependencies=[Depends(require_operator)])

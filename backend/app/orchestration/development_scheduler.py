@@ -522,6 +522,7 @@ class DevelopmentTaskScheduler:
             "session_context_summary": summary_context,
             "allocation": allocation,
             "budgets": budgets,
+            "budget_user_id": session.get("owner_id"),
         }
         if task_type == "debug_repair":
             payload.update({

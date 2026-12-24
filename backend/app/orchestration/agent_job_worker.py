@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from app.database.agent_job_repository import AgentJobRepository
 from app.database.development_session_repository import DevelopmentSessionRepository
 from app.orchestration.collaboration_engine import CollaborationEngine
+from app.security.api_key import bind_principal_id, reset_principal_id
 
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ class AgentJobWorker:
         current_task = asyncio.current_task()
         if current_task is not None:
             self._running_tasks[job_id] = current_task
+        principal_token = bind_principal_id(payload.get("budget_user_id"))
         try:
             if payload.get("job_type") in {"workspace_repair", "workspace_development_task"}:
                 payload["job_id"] = job_id
@@ -145,7 +147,10 @@ class AgentJobWorker:
             else:
                 if payload.get("job_type") not in {None, "collaboration"}:
                     raise RuntimeError("Agent job type is unsupported.")
-                collaboration_payload = {key: value for key, value in payload.items() if key != "job_type"}
+                collaboration_payload = {
+                    key: value for key, value in payload.items()
+                    if key not in {"job_type", "budget_user_id"}
+                }
                 result = await asyncio.wait_for(
                     self.engine.run(run_id=job_id, **collaboration_payload),
                     job_timeout,
@@ -203,6 +208,7 @@ class AgentJobWorker:
         finally:
             self._running_tasks.pop(job_id, None)
             self._cancel_reasons.pop(job_id, None)
+            reset_principal_id(principal_token)
         return True
 
     @staticmethod

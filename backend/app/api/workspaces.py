@@ -26,7 +26,7 @@ from app.database.artifact_repository import (
 )
 from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 from app.workspaces.repair import propose_tested_repair
 from app.workspaces.delivery import build_delivery_report
 from app.workspaces.context import WorkspaceContextRetriever
@@ -564,6 +564,7 @@ def create_development_session(workspace_id: str, request: DevelopmentSessionCre
         request.objective,
         request.requirements,
         [task.model_dump() for task in request.tasks],
+        owner_id=get_current_principal_id(),
     )
 
 
@@ -1051,6 +1052,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
         plan.objective,
         plan.requirements,
         [task.model_dump() for task in plan.tasks],
+        owner_id=get_current_principal_id(),
     )
     if request.auto_run:
         execution = {"language": language, "test_paths": test_paths, "source_paths": source_paths,

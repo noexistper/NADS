@@ -28,6 +28,7 @@ from app.database.connection import SessionLocal
 from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
 )
+from app.security.api_key import get_current_principal_id
 
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,7 @@ class ProviderManager:
                 model_id=model,
                 amount_usd=reservation_amount,
                 project_id=budget_scope_id,
+                user_id=get_current_principal_id(),
             )
         except FinancialPolicyError as error:
             self._deny_paid_policy(provider, model, "provider execution", str(error))
