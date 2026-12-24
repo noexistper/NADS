@@ -1,5 +1,15 @@
 # NADS Development Roadmap and Progress
 
+## Durable typed model-pipeline recovery (2026-12-24)
+
+- Added operator-only persistent artifact-pipeline jobs to the existing agent-job queue. Initial content must already be stored as a workspace artifact; queue records contain references and bounded stage configuration, not inline file content.
+- Each completed stage is checkpointed with its provider/model identity and typed output reference. Resume validates checkpoint order, planned model identity, workspace artifact existence and content hash before skipping completed stages. A crash or operator pause can resume from the next stage; an in-flight provider call is retried because it has no completed checkpoint.
+- Every claim gets a unique lease ID. Stage checkpoint writes and worker completion updates require the current lease, so an expired worker cannot mutate a job after it has been reclaimed. The schema migration adds a nullable lease column without rewriting existing rows.
+- Resume clears paid-provider authorization, requires a fresh operator authorization when applicable, and is limited to two resumes. Pipeline jobs remain sequential and use existing provider admission, budget, cancellation, workspace and consent controls.
+- Targeted artifact pipeline/job/API suite: **54 passed**. Full regression: **391 passed, 10 expected skips**. Frontend syntax check and `git diff --check` passed. No live inference, paid API call, download or deployment occurred.
+- Weighted completion: **63.25%** (previous **62.63%**). General dependency/artifact workflow evidence advanced from 50% to 75%. General dependency graphs, failed-job correction flows, multimodal formats and dashboard graph composition remain.
+- Lease-fencing hardening does not change the weighted percentage; it strengthens duplicate-execution and stale-worker recovery evidence within the current orchestration criterion.
+
 ## Typed sequential model handover (2026-12-24)
 
 - Added operator-gated `POST /api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline` for 2–8 ordered model stages. Each stage uses the existing artifact dispatch and central provider manager; outputs are persisted as opaque workspace artifact references.
