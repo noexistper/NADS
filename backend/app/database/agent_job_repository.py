@@ -34,6 +34,14 @@ class AgentJobRepository:
             "run_id": job.run_id,
             "error": job.error,
             "result": job.result,
+            "agents": [
+                {key: item.get(key) for key in ("role", "provider", "model")}
+                for item in job.payload.get("agents", [])
+                if isinstance(item, dict)
+            ],
+            "synthesizer_provider": job.payload.get("synthesizer_provider"),
+            "synthesizer_model": job.payload.get("synthesizer_model"),
+            "reassignment_history": list(job.payload.get("reassignment_history", []))[-20:],
         }
 
     def enqueue(self, payload: dict) -> dict:
@@ -178,6 +186,62 @@ class AgentJobRepository:
                 )
             )
             return result.rowcount == 1
+
+    def reassign_collaboration(
+        self,
+        job_id: str,
+        agents: list[dict],
+        synthesizer_provider: str | None = None,
+        synthesizer_model: str | None = None,
+    ) -> bool:
+        """Replace model identities on a paused collaboration and audit the change."""
+        with self.sessions.begin() as db:
+            job = db.get(AgentJob, job_id)
+            if (
+                job is None
+                or job.status not in {"paused", "interrupted"}
+                or job.payload.get("job_type") not in {None, "collaboration"}
+            ):
+                return False
+            payload = dict(job.payload)
+            current_agents = payload.get("agents")
+            if not isinstance(current_agents, list) or len(current_agents) != len(agents):
+                return False
+            if [item.get("role") for item in current_agents] != [item["role"] for item in agents]:
+                return False
+            current_synth_provider = payload.get("synthesizer_provider")
+            current_synth_model = payload.get("synthesizer_model")
+            if (synthesizer_provider is None) != (synthesizer_model is None):
+                return False
+            if synthesizer_provider is not None and not current_synth_provider:
+                return False
+            old_assignments = {
+                "agents": [
+                    {key: item.get(key) for key in ("role", "provider", "model")}
+                    for item in current_agents
+                ],
+                "synthesizer_provider": current_synth_provider,
+                "synthesizer_model": current_synth_model,
+            }
+            payload["agents"] = [dict(item) for item in agents]
+            if synthesizer_provider is not None:
+                payload["synthesizer_provider"] = synthesizer_provider
+                payload["synthesizer_model"] = synthesizer_model
+            history = payload.get("reassignment_history")
+            history = list(history) if isinstance(history, list) else []
+            history.append({
+                "at": utc_now().isoformat(),
+                "actor_id": get_current_principal_id(),
+                "from": old_assignments,
+                "to": {
+                    "agents": [dict(item) for item in agents],
+                    "synthesizer_provider": payload.get("synthesizer_provider"),
+                    "synthesizer_model": payload.get("synthesizer_model"),
+                },
+            })
+            payload["reassignment_history"] = history[-19:]
+            job.payload = payload
+            return True
 
     def recover_expired(self) -> list[tuple[str, dict]]:
         now = utc_now().isoformat()

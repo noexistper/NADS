@@ -148,6 +148,17 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
     assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=viewer).status_code == 403
     assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=admin).json()["status"] == "paused"
+    reassigned = client.put(
+        f"/api/v1/agents/jobs/{job_id}/assignments",
+        headers=admin,
+        json={"agents": [
+            {"role": "designer", "provider": "ollama", "model": "replacement-a"},
+            {"role": "reviewer", "provider": "ollama", "model": "replacement-b"},
+        ]},
+    )
+    assert reassigned.status_code == 200
+    assert [agent["model"] for agent in reassigned.json()["agents"]] == ["replacement-a", "replacement-b"]
+    assert len(reassigned.json()["reassignment_history"]) == 1
     assert client.post(f"/api/v1/agents/jobs/{job_id}/resume", headers=admin).json()["status"] == "queued"
 
     engine = CollaborationEngine(agents_api.provider_manager, runs)
@@ -155,6 +166,7 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert asyncio.run(worker.run_next()) is True
     assert asyncio.run(worker.run_next()) is False
     assert len(calls) == 3
+    assert {call["model"] for call in calls} == {"replacement-a", "replacement-b", "test-a"}
     assert all(call["record_history"] is False for call in calls)
     job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
     assert job["status"] == "completed"

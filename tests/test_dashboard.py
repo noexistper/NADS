@@ -82,6 +82,8 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "/api/v1/executions/speech-generation" in script.text
     assert "/api/v1/executions/video-generation" in script.text
     assert "/api/v1/agents/jobs" in script.text
+    assert "/assignments" in script.text
+    assert "Save model assignments" in script.text
     assert "/test-runs" in script.text
     assert '/api/v1/models/custom' in script.text
     assert "/lifecycle" in script.text

@@ -54,24 +54,37 @@ class CollaborationEngine:
                 return existing_run
             if existing_run.get("status") == "running":
                 raise ValueError("A collaboration run with an active execution lease cannot be started twice.")
-            persisted_team = [
-                {key: agent.get(key) for key in ("role", "provider", "model")}
-                for agent in existing_run.get("agents", [])
-            ]
-            requested_team = [
-                {key: agent.get(key) for key in ("role", "provider", "model")}
-                for agent in agent_specs
-            ]
+            persisted_agents = existing_run.get("agents", [])
+            persisted_roles = [agent.get("role") for agent in persisted_agents]
+            requested_roles = [agent.get("role") for agent in agent_specs]
             if (
                 existing_run.get("task") != task
-                or persisted_team != requested_team
+                or len(persisted_agents) != len(agent_specs)
+                or persisted_roles != requested_roles
                 or existing_run.get("budget_scope_id") != budget_scope_id
             ):
                 raise ValueError("A persisted collaboration run cannot be resumed with different inputs or team members.")
-            # Keep delegated tasks and completed stage evidence from the prior
-            # attempt. Provider authorization is still checked above for this
-            # fresh dispatch and is never recovered from history.
-            agent_specs = [dict(agent) for agent in existing_run.get("agents", agent_specs)]
+            completed_stages = {
+                result.get("stage_index"): result
+                for result in existing_run.get("results", [])
+                if isinstance(result, dict)
+                and isinstance(result.get("stage_index"), int)
+                and not isinstance(result.get("stage_index"), bool)
+                and result.get("success") is True
+            }
+            for index, agent in enumerate(agent_specs):
+                persisted = persisted_agents[index]
+                previous = completed_stages.get(index)
+                if previous and any(
+                    previous.get(field) != agent.get(field)
+                    for field in ("role", "provider", "model")
+                ):
+                    raise ValueError("A completed collaboration stage cannot be reassigned.")
+                if persisted.get("delegation_status") == "planned":
+                    agent["delegation_status"] = "planned"
+                    agent["delegated_task"] = persisted.get("delegated_task")
+            # Provider authorization is checked above for this fresh dispatch
+            # and is never recovered from history.
             self.repository.update(run_id, status="running", completed_at=None, synthesis=None)
 
         try:

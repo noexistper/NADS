@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.database.agent_job_repository import agent_job_repository
 from app.database.collaboration_repository import collaboration_repository
@@ -65,6 +65,18 @@ class CollaborationRequest(BaseModel):
 
 class AgentJobControlRequest(BaseModel):
     paid_execution_authorized: bool = False
+
+
+class AgentJobReassignmentRequest(BaseModel):
+    agents: list[CollaborationAgentRequest] = Field(min_length=2, max_length=4)
+    synthesizer_provider: str | None = Field(default=None, min_length=1, max_length=100)
+    synthesizer_model: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def validate_synthesizer(self):
+        if (self.synthesizer_provider is None) != (self.synthesizer_model is None):
+            raise ValueError("synthesizer_provider and synthesizer_model must be supplied together.")
+        return self
 
 
 collaboration_engine = CollaborationEngine(
@@ -312,6 +324,30 @@ async def control_agent_job(
     if not changed:
         operation = {"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[action]
         raise HTTPException(status_code=409, detail=f"Job cannot be {operation} from its current state.")
+    return get_agent_job(job_id)
+
+
+@router.put("/jobs/{job_id}/assignments", dependencies=[Depends(require_operator)])
+def reassign_agent_job(job_id: str, request: AgentJobReassignmentRequest):
+    for assignment in request.agents:
+        if provider_manager.get_provider(assignment.provider) is None:
+            raise HTTPException(status_code=404, detail=f"Provider not registered: {assignment.provider}")
+    if request.synthesizer_provider and provider_manager.get_provider(request.synthesizer_provider) is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Provider not registered: {request.synthesizer_provider}",
+        )
+    changed = agent_job_repository.reassign_collaboration(
+        job_id,
+        [item.model_dump() for item in request.agents],
+        synthesizer_provider=request.synthesizer_provider,
+        synthesizer_model=request.synthesizer_model,
+    )
+    if not changed:
+        raise HTTPException(
+            status_code=409,
+            detail="Only a paused or interrupted collaboration can be reassigned; roles and participant count must remain unchanged.",
+        )
     return get_agent_job(job_id)
 
 

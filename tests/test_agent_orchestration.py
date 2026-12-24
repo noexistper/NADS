@@ -253,6 +253,9 @@ def test_interrupted_collaboration_resume_reuses_completed_agent_stage():
         except asyncio.CancelledError:
             pass
         assert [item["stage_index"] for item in repository.get(args["run_id"])["results"]] == [0]
+        args["agents"][1] = {
+            "role": "reviewer", "provider": "private-c", "model": "replacement-r4",
+        }
         providers.allow_reviewer = True
         return await engine.run(**args)
 
@@ -261,7 +264,39 @@ def test_interrupted_collaboration_resume_reuses_completed_agent_stage():
     assert [item["stage_index"] for item in result["results"]] == [0, 1]
     assert sum("Assigned role: architect" in prompt for prompt in providers.calls) == 1
     assert sum("Assigned role: reviewer" in prompt for prompt in providers.calls) == 2
+    assert any("replacement-r4" in prompt for prompt in providers.calls)
     assert sum(prompt.startswith("Synthesize") for prompt in providers.calls) == 1
+
+
+def test_collaboration_resume_cannot_replace_a_completed_stage():
+    repository = FakeRepository()
+    agents = [
+        {"role": "architect", "provider": "private-a", "model": "model-r1"},
+        {"role": "reviewer", "provider": "private-b", "model": "model-r2"},
+    ]
+    repository.create({
+        "run_id": "completed-stage-r5", "status": "interrupted",
+        "task": "Review a workflow.", "budget_scope_id": None,
+        "agent_count": 2, "agents": agents,
+        "results": [{
+            **agents[0], "stage_index": 0, "success": True,
+            "response": "Architecture evidence retained.",
+        }],
+        "synthesis": None, "started_at": "2026-12-24T00:00:00+00:00",
+        "completed_at": "2026-12-24T00:01:00+00:00",
+    })
+    engine = CollaborationEngine(FakeProviderManager(), repository)
+    agents[0] = {"role": "architect", "provider": "private-c", "model": "replacement-r5"}
+
+    try:
+        asyncio.run(engine.run(
+            run_id="completed-stage-r5", task="Review a workflow.", agents=agents,
+            synthesizer_provider="private-a", synthesizer_model="model-r3",
+        ))
+    except ValueError as error:
+        assert "completed collaboration stage cannot be reassigned" in str(error)
+    else:
+        raise AssertionError("A completed stage must not be replaced on resume.")
 
 
 def test_collaboration_decomposes_and_persists_role_specific_subtasks():

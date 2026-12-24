@@ -1976,6 +1976,77 @@ async function loadAgentJobs() {
         });
       }
     }
+    if (
+      canOperate && job.job_type === "collaboration" &&
+      ["paused", "interrupted"].includes(job.status) &&
+      Array.isArray(job.agents) && job.agents.length >= 2
+    ) {
+      const editor = document.createElement("div");
+      editor.className = "stack-form";
+      appendText(editor, "strong", "Reassign models for resume");
+      const assignments = [];
+      for (const agent of job.agents) {
+        appendText(editor, "span", `${agent.role} provider`);
+        const providerInput = document.createElement("input");
+        providerInput.value = agent.provider || "";
+        providerInput.maxLength = 100;
+        providerInput.autocomplete = "off";
+        providerInput.setAttribute("aria-label", `${agent.role} provider`);
+        appendText(editor, "span", `${agent.role} model ID`);
+        const modelInput = document.createElement("input");
+        modelInput.value = agent.model || "";
+        modelInput.maxLength = 512;
+        modelInput.autocomplete = "off";
+        modelInput.setAttribute("aria-label", `${agent.role} model ID`);
+        editor.append(providerInput, modelInput);
+        assignments.push({ role: agent.role, providerInput, modelInput });
+      }
+      let synthesisInputs = null;
+      if (job.synthesizer_provider && job.synthesizer_model) {
+        appendText(editor, "span", "Synthesizer provider");
+        const providerInput = document.createElement("input");
+        providerInput.value = job.synthesizer_provider;
+        providerInput.maxLength = 100;
+        providerInput.setAttribute("aria-label", "Synthesizer provider");
+        appendText(editor, "span", "Synthesizer model ID");
+        const modelInput = document.createElement("input");
+        modelInput.value = job.synthesizer_model;
+        modelInput.maxLength = 512;
+        modelInput.setAttribute("aria-label", "Synthesizer model ID");
+        editor.append(providerInput, modelInput);
+        synthesisInputs = { providerInput, modelInput };
+      }
+      const save = appendText(editor, "button", "Save model assignments", "button secondary");
+      save.type = "button";
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        try {
+          const payload = {
+            agents: assignments.map(({ role, providerInput, modelInput }) => ({
+              role, provider: providerInput.value.trim(), model: modelInput.value.trim(),
+            })),
+          };
+          if (synthesisInputs) {
+            payload.synthesizer_provider = synthesisInputs.providerInput.value.trim();
+            payload.synthesizer_model = synthesisInputs.modelInput.value.trim();
+          }
+          await api(`/api/v1/agents/jobs/${encodeURIComponent(job.job_id)}/assignments`, {
+            method: "PUT", body: JSON.stringify(payload),
+          });
+          if (session === dashboardSession) {
+            save.blur();
+            await loadAgentJobs();
+          }
+        } catch (error) {
+          if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+        } finally {
+          save.disabled = false;
+        }
+      });
+      item.append(editor);
+      const history = job.reassignment_history || [];
+      if (history.length) appendText(item, "small", `${history.length} audited reassignment change(s).`);
+    }
     if (job.run_id && job.job_type !== "workspace_repair") {
       const view = appendText(item, "button", "View collaboration", "button secondary");
       view.type = "button";

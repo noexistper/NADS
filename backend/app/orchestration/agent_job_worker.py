@@ -149,7 +149,7 @@ class AgentJobWorker:
                     raise RuntimeError("Agent job type is unsupported.")
                 collaboration_payload = {
                     key: value for key, value in payload.items()
-                    if key not in {"job_type", "budget_user_id"}
+                    if key not in {"job_type", "budget_user_id", "reassignment_history"}
                 }
                 result = await asyncio.wait_for(
                     self.engine.run(run_id=job_id, **collaboration_payload),
