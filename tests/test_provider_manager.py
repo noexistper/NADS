@@ -1,6 +1,7 @@
 import asyncio
+import pytest
 
-from app.providers.provider_manager import ProviderManager
+from app.providers.provider_manager import ProviderManager, ProviderRateLimitExceeded
 from app.providers.base import BaseProvider
 from app.intelligence.model_registry import model_registry
 from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
@@ -352,6 +353,46 @@ def test_provider_reports_are_capability_gated_and_redacted():
     }
     assert unsupported["state"] == "unsupported"
     assert limits["report"] == {"remaining_requests": 7, "reset_after_seconds": 30}
+
+
+@pytest.mark.parametrize(
+    "report, message",
+    [
+        ({"remaining_requests": 0, "reset_after_seconds": 15}, "exhausted"),
+        ({"state": "unknown"}, "unknown"),
+    ],
+)
+def test_reported_provider_rate_limit_blocks_execution_before_dispatch(report, message):
+    class LimitedProvider(BaseProvider):
+        provider_name = "private-limited-provider"
+        execution_scope = "local"
+        supports_rate_limit_reporting = True
+
+        def __init__(self):
+            self.generation_calls = 0
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            self.generation_calls += 1
+            return {"response": "must not run"}
+
+        async def get_rate_limit_report(self):
+            return report
+
+    manager = ProviderManager()
+    provider = LimitedProvider()
+    manager.register(provider)
+
+    with pytest.raises(ProviderRateLimitExceeded, match=message):
+        asyncio.run(manager.generate(
+            provider_name=provider.provider_name, model="private-model-z9", prompt="hello",
+        ))
+    assert provider.generation_calls == 0
 
 
 def test_stream_metadata_and_errors_do_not_echo_provider_secrets(monkeypatch):

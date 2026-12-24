@@ -107,7 +107,7 @@ class BaseProvider(ABC):
         raise NotImplementedError(f"Provider {self.provider_name} does not report pricing.")
 
     async def get_rate_limit_report(self) -> dict[str, Any]:
-        """Return provider-reported rate-limit state where the protocol exposes it."""
+        """Return provider limit state; admission adapters must report remaining_requests."""
         raise NotImplementedError(f"Provider {self.provider_name} does not report rate limits.")
 
     @abstractmethod

@@ -38,6 +38,10 @@ class ProviderExecutionNotAuthorized(PermissionError):
     pass
 
 
+class ProviderRateLimitExceeded(ProviderExecutionNotAuthorized):
+    pass
+
+
 class ProviderManager:
     """
     Central manager for all AI providers connected to NADS.
@@ -202,6 +206,33 @@ class ProviderManager:
         except FinancialPolicyError as error:
             self._deny_paid_policy(provider, model, "provider execution", str(error))
 
+    async def _admit_provider_rate_limit(self, provider, operation: str) -> None:
+        """Fail closed when a provider advertises limits but cannot prove capacity."""
+        contract_method = getattr(provider, "adapter_contract", None)
+        if not callable(contract_method) or not contract_method().get("rate_limit_reporting"):
+            return
+        try:
+            report = await provider.get_rate_limit_report()
+        except Exception as error:
+            raise ProviderRateLimitExceeded(
+                "Provider rate-limit state could not be verified; execution was not started."
+            ) from error
+        remaining = report.get("remaining_requests") if isinstance(report, dict) else None
+        if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining < 0:
+            raise ProviderRateLimitExceeded(
+                "Provider rate-limit state is unknown; execution was not started."
+            )
+        if remaining == 0:
+            reset = report.get("reset_after_seconds")
+            suffix = (
+                f" Retry after {reset} seconds."
+                if isinstance(reset, (int, float)) and not isinstance(reset, bool)
+                and 0 < reset <= 86_400 else ""
+            )
+            raise ProviderRateLimitExceeded(
+                f"Provider request limit is exhausted for {operation}.{suffix}"
+            )
+
     @staticmethod
     def _settle_paid_execution(reservation_id: str | None, result) -> None:
         if reservation_id is None:
@@ -244,6 +275,9 @@ class ProviderManager:
         self._require_execution_authorization(
             provider, paid_execution_authorized, model=model, operation="streaming generation",
         )
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "streaming generation")
+        await self._admit_provider_rate_limit(provider, "streaming generation")
         max_output_tokens = kwargs.get("max_output_tokens", 2048)
         if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool):
             max_output_tokens = 2048
@@ -889,6 +923,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "generation")
+        await self._admit_provider_rate_limit(provider, "generation")
         max_output_tokens = kwargs.get("max_output_tokens", 2048)
         if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool):
             max_output_tokens = 2048
@@ -994,6 +1031,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "embedding")
+        await self._admit_provider_rate_limit(provider, "embedding")
         reservation_id = self._reserve_paid_execution(
             provider, model, " ".join(inputs), 0, budget_scope_id=budget_scope_id,
         )
@@ -1099,6 +1139,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "audio transcription")
+        await self._admit_provider_rate_limit(provider, "audio transcription")
         reservation_id = self._reserve_paid_execution(
             provider, model, "", 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
@@ -1189,6 +1232,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "speech generation")
+        await self._admit_provider_rate_limit(provider, "speech generation")
         reservation_id = self._reserve_paid_execution(
             provider, model, text, 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
@@ -1322,6 +1368,9 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="video generation")
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, "video generation")
+        await self._admit_provider_rate_limit(provider, "video generation")
         reservation_id = self._reserve_paid_execution(
             provider, model, prompt, 0, estimate_supported=False, budget_scope_id=budget_scope_id,
         )
