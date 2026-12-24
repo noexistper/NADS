@@ -67,6 +67,10 @@ The Financial Centre now lists persistent reservations and provides an operator-
 
 Verified Git checkpoint: `0e70e56 Add financial reservation dashboard controls`.
 
+### Persistent model-selection policy (2026-12-24)
+
+Added an additive SQLite policy row and actor-attributed policy event history. Operators can save manual, recommend-then-confirm, or authorized-auto mode; arbitrary provider allowlists; preferred, pinned and excluded model IDs; and a local-only restriction. The allocator applies provider/model filters, pinning and preference order. ProviderManager independently checks persisted provider/model/local-only restrictions on every execution operation and records denials before provider work. Manual and recommend-confirm modes require explicit model or team selection on auto-allocation execution paths. The dashboard can inspect, change and review policy history. Regression includes persistence, role checks, selection filtering, confirmation boundaries and central denial against an unknown synthetic provider/model. Targeted tests: **52 passed**; full regression: **344 passed, 10 expected skips**; `node --check frontend/app.js` passed. The policy is global/operator-managed because authentication has no user identity; per-user/project preferences and privacy/data-sharing policies remain.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

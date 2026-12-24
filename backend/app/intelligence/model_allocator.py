@@ -4,6 +4,7 @@ from typing import Any
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.providers import provider_manager
+from app.database.model_selection_policy_repository import model_selection_policy_repository
 
 
 class ModelAllocator:
@@ -11,6 +12,9 @@ class ModelAllocator:
     Selects the most suitable available AI model
     for a requested task.
     """
+
+    def __init__(self, selection_policy_repository=None):
+        self.selection_policy_repository = selection_policy_repository or model_selection_policy_repository
 
     def allocate(
         self,
@@ -26,6 +30,13 @@ class ModelAllocator:
 
         models = model_registry.list_all()
         excluded_ids = set(excluded_model_ids or [])
+        selection_policy = self.selection_policy_repository.get_policy()
+        excluded_ids.update(selection_policy.get("excluded_model_ids", []))
+        pinned_ids = set(selection_policy.get("pinned_model_ids", []))
+        allowed_providers = {
+            value.casefold() for value in selection_policy.get("allowed_provider_names", [])
+        }
+        preferred_model_ids = selection_policy.get("preferred_model_ids", [])
 
         candidates = []
         rejected = []
@@ -44,6 +55,29 @@ class ModelAllocator:
                     "reason": "Model was excluded from this allocation.",
                 })
                 continue
+
+            if pinned_ids and model.model_id not in pinned_ids:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Model is outside the pinned model selection.",
+                })
+                continue
+
+            if allowed_providers and model.provider.casefold() not in allowed_providers:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Provider is outside the saved model-selection policy.",
+                })
+                continue
+
+            if selection_policy.get("local_only"):
+                adapter = provider_manager.get_provider(model.provider)
+                if adapter is None or getattr(adapter, "execution_scope", "external") != "local":
+                    rejected.append({
+                        "model_id": model.model_id,
+                        "reason": "The saved model-selection policy permits local execution only.",
+                    })
+                    continue
 
             # Only currently executable models qualify.
             if model.status.value not in {"available", "deployed"}:
@@ -125,6 +159,8 @@ class ModelAllocator:
             reasons.append(
                 "All required capabilities are confirmed."
             )
+            if model.model_id in preferred_model_ids:
+                reasons.append("Model is in the operator's saved preference list.")
 
             candidates.append({
                 "model_id": model.model_id,
@@ -145,6 +181,7 @@ class ModelAllocator:
                 "candidate_count": 0,
                 "rejected_models": rejected,
                 "selection_mode": "manual" if preferred_model_id else "recommended",
+                "saved_selection_mode": selection_policy.get("selection_mode", "authorized_auto"),
             }
             if preferred_model_id:
                 result["requested_model_id"] = preferred_model_id
@@ -163,6 +200,7 @@ class ModelAllocator:
         # Prefer models with more confirmed capabilities.
         candidates.sort(
             key=lambda item: (
+                -preferred_model_ids.index(item["model_id"]) if item["model_id"] in preferred_model_ids else -len(preferred_model_ids),
                 item["evaluation"]["scores"]["confirmed_capabilities"],
                 -(item.get("resource") or {}).get("estimated_vram_mb", 0),
                 item["context_length"] or 0
@@ -180,6 +218,7 @@ class ModelAllocator:
             "rejected_models": rejected
         }
         result["selection_mode"] = "manual" if preferred_model_id else "recommended"
+        result["saved_selection_mode"] = selection_policy.get("selection_mode", "authorized_auto")
         if include_candidates:
             result["candidates"] = candidates
         return result

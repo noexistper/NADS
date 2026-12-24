@@ -29,6 +29,30 @@ def allow_deterministic_external_provider_fixtures(monkeypatch):
         def settle(self, reservation_id, amount_usd, basis):
             return {"remaining_usd": 1_000_000.0}
 
+    class TestSelectionPolicy:
+        def get_policy(self):
+            return {
+                "selection_mode": "authorized_auto",
+                "allowed_provider_names": [],
+                "preferred_model_ids": [],
+                "pinned_model_ids": [],
+                "excluded_model_ids": [],
+                "local_only": False,
+            }
+
+        def permission_reason(self, **kwargs):
+            return None
+
     monkeypatch.setattr(
         provider_manager_module, "financial_policy_repository", TestPolicy()
     )
+    selection_module = importlib.import_module("app.database.model_selection_policy_repository")
+    selection_policy = TestSelectionPolicy()
+    monkeypatch.setattr(provider_manager_module, "model_selection_policy_repository", selection_policy)
+    monkeypatch.setattr(selection_module, "model_selection_policy_repository", selection_policy)
+    allocator_module = importlib.import_module("app.intelligence.model_allocator")
+    monkeypatch.setattr(allocator_module.model_allocator, "selection_policy_repository", selection_policy)
+    monkeypatch.setattr(allocator_module, "model_selection_policy_repository", selection_policy)
+    for module_name in ("app.api.models", "app.api.intelligence", "app.api.agents"):
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(module, "model_selection_policy_repository", selection_policy)

@@ -2,11 +2,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from datetime import datetime, timezone
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
 from app.database.model_lifecycle_repository import model_lifecycle_repository
+from app.database.model_selection_policy_repository import model_selection_policy_repository
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.intelligence.io_compatibility import io_compatibility_evaluator
@@ -34,6 +35,66 @@ class ModelPricingUpdateRequest(BaseModel):
     currency: Literal["USD"] = "USD"
     input_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
     output_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class ModelSelectionPolicyUpdateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    selection_mode: Literal["manual", "recommend_then_confirm", "authorized_auto"]
+    allowed_provider_names: list[str] = Field(default_factory=list, max_length=100)
+    preferred_model_ids: list[str] = Field(default_factory=list, max_length=200)
+    pinned_model_ids: list[str] = Field(default_factory=list, max_length=200)
+    excluded_model_ids: list[str] = Field(default_factory=list, max_length=200)
+    local_only: bool = False
+
+    @classmethod
+    def _normalize_names(cls, values):
+        if not isinstance(values, list):
+            return values
+        output = []
+        seen = set()
+        for value in values:
+            if not isinstance(value, str):
+                raise ValueError("Selection policy entries must be text identifiers.")
+            value = value.strip()
+            if not value or len(value) > 512:
+                raise ValueError("Selection policy identifiers must contain 1 to 512 characters.")
+            folded = value.casefold()
+            if folded in seen:
+                continue
+            seen.add(folded)
+            output.append(value)
+        return output
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_policy_lists(cls, obj):
+        if isinstance(obj, dict):
+            obj = dict(obj)
+            for key in ("allowed_provider_names", "preferred_model_ids", "pinned_model_ids", "excluded_model_ids"):
+                obj[key] = cls._normalize_names(obj.get(key, []))
+        return obj
+
+
+@router.get("/selection-policy")
+async def get_model_selection_policy():
+    return {
+        "policy": model_selection_policy_repository.get_policy(),
+        "history": model_selection_policy_repository.list_history(20),
+    }
+
+
+@router.put("/selection-policy", dependencies=[Depends(require_operator)])
+async def update_model_selection_policy(
+    request: ModelSelectionPolicyUpdateRequest,
+    actor_role: str = Depends(require_operator),
+):
+    try:
+        return model_selection_policy_repository.update_policy(
+            values=request.model_dump(), actor_role=actor_role,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 # Existing live Ollama endpoint.

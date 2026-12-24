@@ -9,6 +9,7 @@ from app.intelligence.model_allocator import model_allocator
 from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
+from app.database.model_selection_policy_repository import model_selection_policy_repository
 
 
 router = APIRouter(
@@ -101,6 +102,15 @@ async def understand_task(request: TaskRequest):
 
 @router.post("/execute", dependencies=[Depends(require_operator)])
 async def execute_understood_task(request: TaskExecutionRequest):
+    saved_policy = model_selection_policy_repository.get_policy()
+    if saved_policy["selection_mode"] != "authorized_auto" and request.model_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Saved model-selection policy requires you to choose a model before execution.",
+                "selection_mode": saved_policy["selection_mode"],
+            },
+        )
     try:
         analysis = task_analyzer.analyze(request.task)
     except ValueError as error:

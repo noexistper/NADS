@@ -14,6 +14,7 @@ from app.orchestration.collaboration_engine import CollaborationEngine
 from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
+from app.database.model_selection_policy_repository import model_selection_policy_repository
 
 
 AgentRole = Annotated[str, Field(min_length=1, max_length=100)]
@@ -110,6 +111,15 @@ async def recommend_collaboration_team(request: CollaborationRequest):
 
 
 def prepare_collaboration(request: CollaborationRequest) -> dict:
+    saved_policy = model_selection_policy_repository.get_policy()
+    if request.agents is None and saved_policy["selection_mode"] != "authorized_auto":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Saved model-selection policy requires an explicitly selected or confirmed model team.",
+                "selection_mode": saved_policy["selection_mode"],
+            },
+        )
     analysis = task_analyzer.analyze(request.task)
     unsupported_categories = sorted(
         UNSUPPORTED_MODALITY_CATEGORIES.intersection(

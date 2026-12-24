@@ -76,6 +76,28 @@
           </div>
           <h3 class="subheading">Selected model lifecycle</h3>
           <pre id="modelLifecycle" class="result-box" aria-live="polite">Choose Lifecycle on a model to inspect cached state and readiness evidence.</pre>
+          <h3 class="subheading">Model selection policy</h3>
+          <p class="muted compact-note">Saved constraints are enforced by allocation and provider execution. External calls still require separate per-request and financial authorization.</p>
+          <form id="modelSelectionPolicyForm" class="stack-form">
+            <label for="modelSelectionMode">Selection mode</label>
+            <select id="modelSelectionMode">
+              <option value="manual">Manual selection</option>
+              <option value="recommend_then_confirm">Recommend and confirm</option>
+              <option value="authorized_auto">Automatic within saved constraints</option>
+            </select>
+            <label for="allowedProviderNames">Allowed provider names (one per line; blank allows any)</label>
+            <textarea id="allowedProviderNames" rows="2" maxlength="10000"></textarea>
+            <label for="preferredModelIds">Preferred model IDs (one per line)</label>
+            <textarea id="preferredModelIds" rows="2" maxlength="20000"></textarea>
+            <label for="pinnedModelIds">Pinned model IDs (only these may be allocated; blank clears pinning)</label>
+            <textarea id="pinnedModelIds" rows="2" maxlength="20000"></textarea>
+            <label for="excludedModelIds">Excluded model IDs</label>
+            <textarea id="excludedModelIds" rows="2" maxlength="20000"></textarea>
+            <label class="inline-check"><input id="selectionLocalOnly" type="checkbox"> Permit local execution only</label>
+            <button class="button secondary" type="submit">Save model selection policy</button>
+          </form>
+          <pre id="modelSelectionPolicyStatus" class="result-box" aria-live="polite">Model selection policy not loaded.</pre>
+          <div id="modelSelectionPolicyHistory" class="item-list"></div>
           <h3 class="subheading">Register a custom model</h3>
           <form id="customProviderForm" class="stack-form">
             <label for="customModelId">Model ID</label>

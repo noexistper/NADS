@@ -169,6 +169,7 @@ function setOperatorAccess(allowed) {
     "speechGenerationForm",
     "videoGenerationForm",
     "financialPolicyForm",
+    "modelSelectionPolicyForm",
   ]) {
     for (const button of byId(formId).querySelectorAll('button[type="submit"]')) {
       button.disabled = !allowed;
@@ -326,6 +327,37 @@ async function loadModels() {
   }
   providerFilter.value = selectedProvider;
   renderModels();
+  await loadModelSelectionPolicy();
+}
+
+async function loadModelSelectionPolicy() {
+  const response = await api("/api/v1/models/selection-policy");
+  const policy = response.policy || {};
+  byId("modelSelectionMode").value = policy.selection_mode || "authorized_auto";
+  byId("allowedProviderNames").value = (policy.allowed_provider_names || []).join("\n");
+  byId("preferredModelIds").value = (policy.preferred_model_ids || []).join("\n");
+  byId("pinnedModelIds").value = (policy.pinned_model_ids || []).join("\n");
+  byId("excludedModelIds").value = (policy.excluded_model_ids || []).join("\n");
+  byId("selectionLocalOnly").checked = Boolean(policy.local_only);
+  const automaticOption = byId("taskModel").querySelector('option[value=""]');
+  if (automaticOption) automaticOption.disabled = policy.selection_mode !== "authorized_auto";
+  byId("modelSelectionPolicyStatus").textContent = [
+    `Selection mode: ${policy.selection_mode || "authorized_auto"}`,
+    `Allowed providers: ${(policy.allowed_provider_names || []).join(", ") || "any"}`,
+    `Pinned model count: ${(policy.pinned_model_ids || []).length}`,
+    `Excluded model count: ${(policy.excluded_model_ids || []).length}`,
+    `Local only: ${policy.local_only ? "yes" : "no"}`,
+  ].join("\n");
+  const history = byId("modelSelectionPolicyHistory");
+  history.replaceChildren();
+  for (const event of response.history || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${event.action} by ${event.actor_role}`);
+    appendText(item, "small", event.created_at || "time unavailable");
+    appendText(item, "p", `${event.snapshot?.selection_mode || "unknown"}; local only: ${event.snapshot?.local_only ? "yes" : "no"}.`);
+    history.append(item);
+  }
 }
 
 async function loadWorkspaces() {
@@ -1460,6 +1492,28 @@ byId("financialPolicyForm").addEventListener("submit", async (event) => {
     });
     await loadFinancialPolicy();
     setConnectionStatus("External-provider policy and spending ceiling saved.", "success");
+  } catch (error) {
+    setConnectionStatus(error.message, "error");
+  }
+});
+byId("modelSelectionPolicyForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const entries = (id) => byId(id).value.split(/\r?\n|,/).map((value) => value.trim()).filter(Boolean);
+  try {
+    await api("/api/v1/models/selection-policy", {
+      method: "PUT",
+      body: JSON.stringify({
+        selection_mode: byId("modelSelectionMode").value,
+        allowed_provider_names: entries("allowedProviderNames"),
+        preferred_model_ids: entries("preferredModelIds"),
+        pinned_model_ids: entries("pinnedModelIds"),
+        excluded_model_ids: entries("excludedModelIds"),
+        local_only: byId("selectionLocalOnly").checked,
+      }),
+    });
+    await loadModelSelectionPolicy();
+    setConnectionStatus("Model selection policy saved and applied to allocation and execution.", "success");
   } catch (error) {
     setConnectionStatus(error.message, "error");
   }

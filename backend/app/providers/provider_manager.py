@@ -13,6 +13,7 @@ from app.database.financial_policy_repository import (
     FinancialPolicyError,
     financial_policy_repository,
 )
+from app.database.model_selection_policy_repository import model_selection_policy_repository
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionResult,
@@ -71,6 +72,27 @@ class ProviderManager:
     def _require_execution_authorization(
         self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
     ) -> None:
+        try:
+            selection_denial = model_selection_policy_repository.permission_reason(
+                provider_name=getattr(provider, "provider_name", "unknown"),
+                model_id=model,
+                execution_scope=getattr(provider, "execution_scope", "external"),
+            )
+        except Exception:
+            selection_denial = "Saved model-selection policy could not be read."
+        if selection_denial:
+            self._record_execution(
+                ExecutionResult(
+                    success=False,
+                    provider=getattr(provider, "provider_name", "unknown"),
+                    model_id=model,
+                    response="",
+                    metadata={"selection_policy": {"allowed": False, "operation": operation}},
+                    error=selection_denial,
+                ),
+                prompt=f"[selection policy denied] {operation} was not started.",
+            )
+            raise ProviderExecutionNotAuthorized(selection_denial)
         if getattr(provider, "execution_scope", "external") != "local" and not paid_execution_authorized:
             self._record_execution(
                 ExecutionResult(
