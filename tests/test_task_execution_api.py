@@ -78,6 +78,29 @@ def test_task_execution_routes_to_allocated_model_and_preserves_history_option(
     ]
 
 
+def test_task_execution_forwards_user_selected_model_to_allocator(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "task-test-key")
+    allocation_calls = []
+    monkeypatch.setattr(
+        intelligence_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or {
+            "status": "no_suitable_model",
+            "selected_model": None,
+            "candidate_count": 0,
+        },
+    )
+
+    response = create_client().post(
+        "/api/v1/intelligence/execute",
+        headers={"Authorization": "Bearer task-test-key"},
+        json={"task": "Summarise this report.", "model_id": "local:chosen"},
+    )
+
+    assert response.status_code == 422
+    assert allocation_calls[0]["preferred_model_id"] == "local:chosen"
+
+
 def test_task_execution_rejects_unsupported_modalities_without_provider_call(
     monkeypatch,
 ):

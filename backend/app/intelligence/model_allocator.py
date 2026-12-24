@@ -17,6 +17,7 @@ class ModelAllocator:
         provider_type: str | None = None,
         min_context_length: int | None = None,
         excluded_model_ids: list[str] | None = None,
+        preferred_model_id: str | None = None,
         include_candidates: bool = False,
         resource_policy=None,
     ) -> dict[str, Any]:
@@ -31,6 +32,9 @@ class ModelAllocator:
         for model in models:
 
             reasons = []
+
+            if preferred_model_id and model.model_id != preferred_model_id:
+                continue
 
             if model.model_id in excluded_ids:
                 rejected.append({
@@ -126,8 +130,16 @@ class ModelAllocator:
                 "status": "no_suitable_model",
                 "selected_model": None,
                 "candidate_count": 0,
-                "rejected_models": rejected
+                "rejected_models": rejected,
+                "selection_mode": "manual" if preferred_model_id else "recommended",
             }
+            if preferred_model_id:
+                result["requested_model_id"] = preferred_model_id
+                if not any(item.get("model_id") == preferred_model_id for item in rejected):
+                    result["rejected_models"].append({
+                        "model_id": preferred_model_id,
+                        "reason": "The requested model is not present in the active inventory.",
+                    })
             result["resource_blocked"] = resource_policy is not None and any(
                 item.get("resource_reasons") for item in rejected
             )
@@ -154,6 +166,7 @@ class ModelAllocator:
             "resource": selected.get("resource"),
             "rejected_models": rejected
         }
+        result["selection_mode"] = "manual" if preferred_model_id else "recommended"
         if include_candidates:
             result["candidates"] = candidates
         return result

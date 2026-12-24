@@ -64,3 +64,49 @@ def test_allocator_can_exclude_already_selected_models(monkeypatch):
     assert first["selected_model"]["model_id"] != second["selected_model"][
         "model_id"
     ]
+
+
+def test_allocator_honors_explicit_model_selection(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="test:model-a",
+            name="Model A",
+            provider="test",
+            provider_type=ProviderType.LOCAL,
+            status=ModelStatus.AVAILABLE,
+        ),
+        ModelRecord(
+            model_id="test:model-b",
+            name="Model B",
+            provider="test",
+            provider_type=ProviderType.LOCAL,
+            status=ModelStatus.AVAILABLE,
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    result = allocator_module.ModelAllocator().allocate(
+        required_capabilities=[],
+        preferred_model_id="test:model-b",
+    )
+
+    assert result["status"] == "allocated"
+    assert result["selection_mode"] == "manual"
+    assert result["selected_model"]["model_id"] == "test:model-b"
+
+
+def test_allocator_reports_missing_explicit_model(monkeypatch):
+    monkeypatch.setattr(allocator_module, "model_registry", ModelRegistry())
+
+    result = allocator_module.ModelAllocator().allocate(
+        required_capabilities=[],
+        preferred_model_id="test:missing",
+    )
+
+    assert result["status"] == "no_suitable_model"
+    assert result["selection_mode"] == "manual"
+    assert result["rejected_models"] == [{
+        "model_id": "test:missing",
+        "reason": "The requested model is not present in the active inventory.",
+    }]

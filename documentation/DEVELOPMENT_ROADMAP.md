@@ -2,7 +2,36 @@
 
 ## Project objective
 
-Build NADS into a modular AI development and orchestration platform with dependable provider integrations, durable model intelligence, controlled execution, autonomous workspaces, agent coordination, a monitoring dashboard, and human oversight.
+NADS is a general-purpose Intelligent AI Model Management and Orchestration Platform. Its primary purpose is to discover, connect, evaluate, recommend, select, manage, coordinate, and monitor models and external agents across local runtimes, cloud APIs, gateways, remote inference servers, and custom endpoints. Software development workspaces are one supported demonstration workflow; platform correctness does not depend on a particular model or coding acceptance project.
+
+## Clarified vision review (2026-12-24)
+
+| Capability | Current state | Gap / next direction |
+| --- | --- | --- |
+| Universal model management | Partial: Ollama, OpenAI, Anthropic, Gemini, Hugging Face, and persisted OpenAI-compatible custom endpoints; discovery and execution are distinct API operations. | Add provider/runtime registration contracts and health/auth/readiness dimensions; support gateways, remote servers, and external agents without model-specific assumptions. |
+| Recommendation | Partial: rule-based task analysis, evidence-aware capability checks, context/resource filters, benchmarks, and recent outcomes feed allocation. | Add explainable multi-model recommendations incorporating privacy, speed, hardware, user preferences, pricing, and evidence confidence. |
+| User-controlled selection | Partial: provider filters, explicit model execution, custom registration, and automatic allocation exist. | Expose manual pinning and recommend-then-confirm modes consistently; add authorized constrained-auto policies and UI controls. |
+| Multi-model orchestration | Partial: persistent role-configurable collaboration, task decomposition, parallel participants, synthesis, and recovery. | Generalize task graphs/context handover/conflict and result verification for non-development workflows; add durable live controls. |
+| Resource management | Partial: host/model/container/job snapshots, history, admission policy, persistent budgets, and a verified one-inference laptop limit. | Add provider rate-limit state, adaptive concurrency policies, resident-model lifecycle decisions, and resource-backed status transitions while retaining concurrency one on this laptop. |
+| Unified dashboard | Partial: provider/model inventory, execution, collaborations, development sessions, histories, and some controls. | Build a multi-project live model/task relationship view with role, task, state, progress, logs, usage, dependencies, outputs, and pause/resume/cancel/replace/reassign controls. |
+| Financial and security controls | Partial: stored rates, token records, budgets, API scopes, operator gates, endpoint validation, isolated runtimes, and approval-gated dependency acquisition. | Establish provider-specific spend authorization and auditable actual/estimated/unknown cost records; no paid calls absent explicit authorization. |
+| Platform acceptance | Partial: deterministic provider/orchestration tests and local inference/runtime checks exist; recent coding demonstrations have unresolved requirement validation. | Prioritize deterministic multi-provider platform acceptance and local Ollama integration separately. Preserve failed sessions for later authorized-model evaluation; do not retry exhausted Qwen tasks as a platform gate. |
+
+## Architecture direction
+
+Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.
+
+## Priority roadmap
+
+1. Universal provider/model lifecycle: extensible connector registration and separately observable discovery, runtime, authentication, capability evidence, and execution readiness.
+2. Explainable recommendation and user policy: multi-factor recommendations, pinned models, confirmation mode, constrained automatic choice, preference persistence, and authorization checks.
+3. General orchestration: durable workflow/task graph, configurable non-coding roles, safe context handover, conflict handling, verified outputs, and recovery.
+4. Resource and spend governance: provider rate limits, safe concurrency, resident model lifecycle, token/cost ledgers, explicit paid authorization, persistent project budgets, and audit.
+5. Unified live dashboard: multiple projects and all model/task states, relationships, output and log inspection, functional lifecycle and assignment controls.
+6. Platform acceptance: deterministic comprehensive orchestration/failure/control tests, local Ollama inference checks, and recovery/security/resource/budget scenarios.
+7. Demonstration workflows: resume and evaluate retained Python/JavaScript/TypeScript/Rust acceptance sessions with other authorized models when available; these remain examples, not the platform success criterion.
+
+Dependencies: lifecycle/readiness and connector contracts underpin recommendation and scheduling; authorization/budget policy must gate execution before autonomous dispatch; task and resource state APIs underpin dashboard controls; deterministic tests should accompany each contract before live integration.
 
 ## Architecture baseline
 
@@ -86,8 +115,17 @@ Build NADS into a modular AI development and orchestration platform with dependa
 
 ## Current task
 
-- Extend bounded automatic task scheduling to project generation and all task roles, with approval-resume behavior and resource budgets.
-- Add CPU, RAM, GPU/VRAM, Ollama and Docker monitoring with resource-aware scheduling.
+- Implement the clarified platform roadmap incrementally, next separating model lifecycle readiness dimensions and adding explainable recommendation/policy evidence.
+- Preserve one local inference at a time and no paid provider calls unless explicitly authorized.
+
+## Latest progress checkpoint (2026-12-24)
+
+- Established local Git history without resetting or removing prior files: `9421927 Establish NADS source baseline`. Root ignore rules exclude environment files, databases, workspaces, local image mappings, virtual environments, and generated artifacts. The initial tracked source set contained no matching secret or local-data paths.
+- Reframed the project objective, architecture direction, capability assessment, and roadmap around general-purpose model management/orchestration. Existing language acceptance outcomes remain preserved as demonstration evidence, not platform acceptance.
+- Added explicit model pinning to the existing allocator and `/api/v1/intelligence/understand` and `/execute` request path. The pinned model remains subject to existing availability, confirmed-capability, context, and resource checks; automatic recommendation remains the default.
+- Targeted allocator/task execution regression: 10 passed.
+- Full regression: 299 passed, 10 expected skips (296-test prior checkpoint preserved; three new assertions/tests cover manual selection behavior). No live inference or paid provider calls were made for this milestone.
+- Outstanding platform gaps remain as listed above; no claim is made that the broader vision is complete.
 
 ## Resume checkpoint
 

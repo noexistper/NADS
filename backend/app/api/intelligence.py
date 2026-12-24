@@ -24,6 +24,7 @@ class TaskRequest(BaseModel):
     )
 
     provider_type: str | None = None
+    model_id: str | None = Field(default=None, min_length=1, max_length=450)
 
     min_context_length: int | None = Field(
         default=None,
@@ -54,7 +55,8 @@ async def understand_task(request: TaskRequest):
         allocation = model_allocator.allocate(
             required_capabilities=required_capabilities,
             provider_type=request.provider_type,
-            min_context_length=request.min_context_length
+            min_context_length=request.min_context_length,
+            preferred_model_id=request.model_id,
         )
 
         # Stage 4: Return the combined intelligence result.
@@ -110,6 +112,7 @@ async def execute_understood_task(request: TaskExecutionRequest):
         required_capabilities=analysis["required_capabilities"],
         provider_type=request.provider_type,
         min_context_length=request.min_context_length,
+        preferred_model_id=request.model_id,
     )
     selected_model = allocation.get("selected_model")
     if allocation.get("status") != "allocated" or not selected_model:
