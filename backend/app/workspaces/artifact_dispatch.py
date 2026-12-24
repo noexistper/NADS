@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Protocol
 
 from app.intelligence.io_compatibility import io_compatibility_evaluator
 from app.schemas.content import ArtifactReference, UniversalInputEnvelope, UniversalOutputEnvelope
@@ -16,12 +16,91 @@ class ArtifactDataSharingDenied(PermissionError):
     pass
 
 
+class ArtifactFormatAdapter(Protocol):
+    content_kind: str
+    format: str
+    media_type: str
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str: ...
+    def validate_contract(self, service, contract, label: str) -> None: ...
+    def serialize_output(self, service, response: str, contract) -> bytes: ...
+
+
+class TextArtifactAdapter:
+    content_kind = "text"
+    format = "text/plain"
+    media_type = "text/plain"
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str:
+        return service._resolve_text_parts(
+            workspace_id, UniversalInputEnvelope(parts=[part]), contract, data_sharing_authorized,
+        )
+
+    def validate_contract(self, service, contract, label: str) -> None:
+        service._validate_text_schema_definition(
+            contract.schema_definition if contract else None, label,
+        )
+
+    def serialize_output(self, service, response: str, contract) -> bytes:
+        raw = response.encode("utf-8", errors="strict")
+        if contract and contract.max_bytes is not None and len(raw) > contract.max_bytes:
+            raise ArtifactDispatchError("Provider output exceeds the model contract byte limit.")
+        service._validate_text_schema(response, contract.schema_definition if contract else None, "Model output")
+        return raw
+
+
+class JsonArtifactAdapter:
+    content_kind = "structured_data"
+    format = "application/json"
+    media_type = "application/json"
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str:
+        return service._resolve_json_part(workspace_id, part, contract, data_sharing_authorized)
+
+    def validate_contract(self, service, contract, label: str) -> None:
+        if contract and contract.schema_definition is not None:
+            raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
+
+    def serialize_output(self, service, response: str, contract) -> bytes:
+        try:
+            parsed = json.loads(response)
+            raw = json.dumps(parsed, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        except (TypeError, ValueError, json.JSONDecodeError) as error:
+            raise ArtifactDispatchError("Provider output is not valid JSON.") from error
+        if contract and contract.max_bytes is not None and len(raw) > contract.max_bytes:
+            raise ArtifactDispatchError("Provider output exceeds the model contract byte limit.")
+        return raw
+
+
 class ArtifactDispatchService:
     """Dispatch only formats explicitly declared by a model and adapter path."""
 
-    def __init__(self, artifacts: Any, providers: Any):
+    def __init__(self, artifacts: Any, providers: Any, adapters: list[ArtifactFormatAdapter] | None = None):
         self.artifacts = artifacts
         self.providers = providers
+        self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
+        for adapter in adapters if adapters is not None else [TextArtifactAdapter(), JsonArtifactAdapter()]:
+            self.register_adapter(adapter)
+
+    def register_adapter(self, adapter: ArtifactFormatAdapter) -> None:
+        key = (adapter.content_kind, adapter.format)
+        if not all(isinstance(value, str) and value.strip() for value in key):
+            raise ValueError("Artifact adapters require non-empty content_kind and format labels.")
+        if key in self._adapters:
+            raise ValueError(f"An artifact adapter is already registered for {key[0]}:{key[1]}.")
+        if not all(callable(getattr(adapter, name, None)) for name in (
+            "resolve_input", "validate_contract", "serialize_output",
+        )):
+            raise ValueError("Artifact adapters must implement input resolution, contract validation and output serialization.")
+        self._adapters[key] = adapter
+
+    def _adapter_for(self, content_kind: str, format_name: str) -> ArtifactFormatAdapter:
+        adapter = self._adapters.get((content_kind, format_name))
+        if adapter is None:
+            raise ArtifactDispatchError(
+                f"No registered dispatch adapter supports {content_kind}:{format_name}."
+            )
+        return adapter
 
     @staticmethod
     def _validate_text_schema_definition(schema: dict[str, Any] | None, label: str) -> None:
@@ -197,8 +276,10 @@ class ArtifactDispatchService:
         output_format: str = "text/plain",
     ) -> dict[str, Any]:
         requested_formats = [part.format for part in envelope.parts]
-        if output_format not in {"text/plain", "application/json"}:
-            raise ArtifactDispatchError(f"No registered dispatch adapter supports output format {output_format}.")
+        output_adapters = [adapter for (kind, fmt), adapter in self._adapters.items() if fmt == output_format]
+        if len(output_adapters) != 1:
+            raise ArtifactDispatchError(f"Output format {output_format} has no unique registered dispatch adapter.")
+        output_adapter = output_adapters[0]
         compatibility = io_compatibility_evaluator.evaluate(model, requested_formats, [output_format])
         if compatibility["state"] != "compatible":
             raise ArtifactDispatchError(
@@ -207,45 +288,24 @@ class ArtifactDispatchService:
         output_contract = self._contract(model, "output", output_format)
         for part in envelope.parts:
             input_contract = self._contract(model, "input", part.format)
-            expected_media_type = "application/json" if part.format == "application/json" else "text/plain"
-            if part.format not in {"text/plain", "application/json"}:
-                raise ArtifactDispatchError(
-                    f"No registered dispatch adapter supports {part.content_kind}:{part.format}."
-                )
-            if input_contract and input_contract.media_type not in {None, expected_media_type}:
+            adapter = self._adapter_for(part.content_kind, part.format)
+            if input_contract and input_contract.media_type not in {None, adapter.media_type}:
                 raise ArtifactDispatchError(
                     f"The {part.format} dispatch adapter cannot satisfy the model input media type."
                 )
-            input_schema = input_contract.schema_definition if input_contract else None
-            if part.format == "text/plain":
-                self._validate_text_schema_definition(input_schema, "Model input")
-            elif input_schema is not None:
-                raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
-        expected_output_media = "application/json" if output_format == "application/json" else "text/plain"
+            adapter.validate_contract(self, input_contract, "Model input")
+        expected_output_media = output_adapter.media_type
         if output_contract and output_contract.media_type not in {None, expected_output_media}:
             raise ArtifactDispatchError("Output format does not match the model output media type.")
-        if output_format == "application/json" and output_contract and output_contract.schema_definition is not None:
-            raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
-        self._validate_text_schema_definition(
-            output_contract.schema_definition if output_contract and output_format == "text/plain" else None,
-            "Model output",
-        )
+        output_adapter.validate_contract(self, output_contract, "Model output")
         prompt_parts = []
         for part in envelope.parts:
             input_contract = self._contract(model, "input", part.format)
-            if part.format == "text/plain":
-                content = self._resolve_text_parts(
-                    workspace_id,
-                    UniversalInputEnvelope(parts=[part]),
-                    input_contract,
-                    data_sharing_authorized,
-                )
-                prompt_parts.append(content)
-            else:
-                content = self._resolve_json_part(
-                    workspace_id, part, input_contract, data_sharing_authorized,
-                )
-                prompt_parts.append(f"Structured JSON input:\n{content}")
+            adapter = self._adapter_for(part.content_kind, part.format)
+            content = adapter.resolve_input(
+                self, workspace_id, part, input_contract, data_sharing_authorized,
+            )
+            prompt_parts.append(content if adapter.content_kind == "text" else f"{adapter.content_kind} input ({adapter.format}):\n{content}")
         prompt = "\n\n".join(prompt_parts)
         if not prompt.strip():
             raise ArtifactDispatchError("Dispatch input must contain non-whitespace text.")
@@ -264,27 +324,8 @@ class ArtifactDispatchService:
         if not execution.success:
             raise ArtifactDispatchError("Provider execution did not produce a successful result.")
         output_media_type = expected_output_media
-        output_content_kind = "structured_data" if output_format == "application/json" else "text"
-        if output_format == "application/json":
-            try:
-                parsed_output = json.loads(execution.response)
-                response = json.dumps(
-                    parsed_output, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
-                ).encode("utf-8")
-            except (TypeError, ValueError, json.JSONDecodeError) as error:
-                raise ArtifactDispatchError("Provider output is not valid JSON.") from error
-        else:
-            response = execution.response.encode("utf-8")
-        if output_contract and output_contract.max_bytes is not None and len(response) > output_contract.max_bytes:
-            raise ArtifactDispatchError("Provider output exceeds the model contract byte limit.")
-        if output_format == "text/plain":
-            try:
-                output_text = response.decode("utf-8", errors="strict")
-            except UnicodeDecodeError as error:
-                raise ArtifactDispatchError("Provider output is not valid UTF-8 text.") from error
-            self._validate_text_schema(
-                output_text, output_contract.schema_definition if output_contract else None, "Model output",
-            )
+        output_content_kind = output_adapter.content_kind
+        response = output_adapter.serialize_output(self, execution.response, output_contract)
         reference = self.artifacts.create(
             workspace_id,
             response,

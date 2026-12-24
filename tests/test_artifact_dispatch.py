@@ -103,6 +103,27 @@ class JsonFakeProviders(FakeProviders):
         )
 
 
+class PrivateRecordAdapter:
+    content_kind = "private_record"
+    format = "application/x-private-record-r17"
+    media_type = "application/x-private-record-r17"
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
+        if not isinstance(part.inline_data, dict) or not isinstance(part.inline_data.get("value"), str):
+            raise ArtifactDispatchError("Private records require a string value.")
+        return f"private record: {part.inline_data['value']}"
+
+    def validate_contract(self, service, contract, label):
+        if contract and contract.schema_definition:
+            raise ArtifactDispatchError("This private adapter has no schema validator.")
+
+    def serialize_output(self, service, response, contract):
+        raw = response.encode("utf-8")
+        if contract and contract.max_bytes and len(raw) > contract.max_bytes:
+            raise ArtifactDispatchError("Private output is too large.")
+        return raw
+
+
 def test_artifact_dispatch_requires_declared_formats_and_returns_persisted_output_ref():
     artifacts = FakeArtifacts()
     providers = FakeProviders()
@@ -274,6 +295,29 @@ def test_artifact_dispatch_supports_declared_structured_json_input_and_output():
     assert output_part["content_kind"] == "structured_data"
     assert output_part["format"] == "application/json"
     assert output_part["artifact"]["artifact_id"] == "artifact:output01"
+
+
+def test_trusted_registered_adapter_handles_an_unknown_typed_format():
+    custom_format = "application/x-private-record-r17"
+    model = make_model()
+    model.metadata.input_contracts = [IOFormatContract(format=custom_format, media_type=custom_format)]
+    model.metadata.output_contracts = [IOFormatContract(format=custom_format, media_type=custom_format)]
+    providers = FakeProviders()
+    artifacts = FakeArtifacts()
+    service = ArtifactDispatchService(artifacts, providers, adapters=[PrivateRecordAdapter()])
+
+    result = asyncio.run(service.dispatch(
+        workspace_id="workspace-a", model=model,
+        envelope=UniversalInputEnvelope(parts=[{
+            "content_kind": "private_record", "format": custom_format,
+            "media_type": custom_format, "inline_data": {"value": "new model family"},
+        }]),
+        output_format=custom_format,
+    ))
+
+    assert "private record: new model family" in providers.calls[0]["prompt"]
+    assert artifacts.saved[0][1:4] == (b"safe generated output", custom_format, custom_format)
+    assert result["output"]["parts"][0]["content_kind"] == "private_record"
 
 
 def test_artifact_dispatch_requires_consent_for_json_artifact_and_rejects_invalid_output():
