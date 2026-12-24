@@ -13,7 +13,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Major component | Weight | Criterion scores (four equally weighted) | Component | Weighted points |
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 50%; provenance/duplicate deployment handling 25% | 68.75% | 8.25 |
-| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; stream/cancel/resource/usage/pricing dispatch 75% (rate-limit protocol and built-in adapter implementations remain) | 50% | 5.00 |
+| Provider, runtime and plugin connectivity | 10 | common adapter contract 75% (optional interfaces and truthful implementation checks); discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; stream/cancel/resource/usage/pricing dispatch 75% (provider rate-limit reports are informational; admission enforcement and built-in feature implementations remain) | 50% | 5.00 |
 | Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable lifecycle/evaluation history with deduplication and paging 75%; model-specific capability/authorization/resource readiness 25% | 62.5% | 5.00 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text/plain dispatch with consent, opaque refs and bounded schema/byte validation 75% | 68.75% | 6.88 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate: **59.88%**. The prior component-weighted estimate was 58.00%; provider stream/cancel/report dispatch and operator dashboard report controls add verified capability. The estimate still excludes unimplemented rate-limit protocol, trusted plugins, and live adapter feature support. This is not a claim of production readiness.
+Rounded project estimate: **59.88%**. The prior component-weighted estimate was 58.00%; provider stream/cancel/report dispatch and operator dashboard report controls add verified capability. The estimate still excludes enforceable provider rate-limit admission, trusted plugins, and live built-in adapter feature support. This is not a claim of production readiness.
 
 ## Completed
 
@@ -52,7 +52,7 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 
 ## Partially implemented
 
-- Provider/runtime/plugin registration works through existing adapter registries and stream/cancel/resource/usage/pricing dispatch exists for adapters that implement the interface. Trusted package discovery, external-agent contracts, rate-limit reporting, and built-in stream/report implementations remain.
+- Provider/runtime/plugin registration works through existing adapter registries and stream/cancel/resource/usage/pricing/rate-limit reporting dispatch exists for adapters that implement the interface. Trusted package discovery, external-agent contracts, provider rate-limit admission enforcement, and built-in stream/report implementations remain.
 - Model lifecycle transitions and evidence-based model-evaluation snapshots persist with deduplication and paged retrieval. Provider evaluation history, measured evaluation provenance and per-user selection/privacy policy history remain incomplete.
 - Selection and financial policies are global operator-managed settings because current authentication identifies role, not individual users. Per-user and per-project preference scopes, privacy/data-sharing policies and revocation history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters and a bounded JSON-schema string subset. General JSON Schema, binary/multimodal formats, conversion and model-to-model handover are not implemented.
@@ -66,25 +66,25 @@ Rounded project estimate: **59.88%**. The prior component-weighted estimate was 
 2. Extend durable lifecycle history to provider/model evaluation evidence; add per-user policy changes and approvals as an auditable timeline.
 3. Extend global selection policy with user/project/provider scopes, privacy/data-sharing policy and revocation; global constraints and per-request external execution authorization are enforced.
 4. Add user-aware budgets and propagate reliable project identity to non-workspace workflows; provider/model/workspace lifetime, daily, and monthly budgets are implemented.
-5. Trusted explicit plugin mechanism, external-agent interfaces, provider rate-limit contracts, and built-in adapter implementations for provider features.
+5. Trusted explicit plugin mechanism, external-agent interfaces, provider rate-limit admission enforcement, and built-in adapter implementations for provider features.
 6. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
 7. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
 
 ## Current milestone
 
-Provider stream/cancel/resource/usage/pricing dispatch is verified. A follow-up rate-limit report interface is implemented but awaiting targeted pytest verification because this checkout has no pytest installation or cached wheel; no dependency was downloaded. Next verified work remains trusted adapter/plugin onboarding and per-user financial attribution.
+Provider stream/cancel/resource/usage/pricing dispatch and the informational rate-limit report extension are verified. Targeted provider/API tests passed 16; full regression passed 362 with 10 expected skips. The report exposes adapter-reported limits but does not enforce provider request admission. Next work remains trusted adapter/plugin onboarding and per-user financial attribution.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security targeted tests at the prior checkpoint: **47 passed**. Latest full regression at the prior checkpoint: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. For the new rate-limit report change, Python compilation, `node --check frontend/app.js` and `git diff --check` passed; targeted pytest could not start (`No module named pytest`).
+- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests after the rate-limit report extension: **16 passed**. Latest full regression: **362 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed**; Ollama/Docker health checks responded; no inference was run. Python compilation, `node --check frontend/app.js`, and `git diff --check` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest verified provider-dispatch checkpoint: `212f35b Dispatch provider streaming and reports`, documented by `7824c31 Record provider dispatch milestone`. A rate-limit report extension is pending pytest verification in the current source checkpoint.
+- Latest verified provider-dispatch checkpoint: `212f35b Dispatch provider streaming and reports`, documented by `7824c31 Record provider dispatch milestone`. The rate-limit reporting extension and tests are verified at `e626572 Add provider rate limit reporting`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
@@ -97,7 +97,6 @@ Provider stream/cancel/resource/usage/pricing dispatch is verified. A follow-up 
 - Generic content schemas do not yet support full JSON Schema validation or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
 - No external blocker prevents deterministic implementation. Live paid-provider validation, external downloads and deployment remain authorization-gated.
-- Local automated test execution is temporarily blocked because pytest is absent from the only installed Python 3.12 interpreter and no cached pytest wheel is available. Restoring the test environment requires an authorized dependency installation; no download was attempted.
 
 ## Production readiness
 

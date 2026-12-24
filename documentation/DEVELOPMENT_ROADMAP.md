@@ -7,10 +7,10 @@
 - Synthetic adapter/API/security tests: **47 passed**. Latest full regression: **362 passed, 10 expected skips**. `node --check frontend/app.js` passed. No paid request, inference, download, or deployment.
 - Limitation: current built-in adapters do not implement optional streaming/report methods. Provider rate-limit interfaces, trusted explicit plugin onboarding and external-agent interop remain. Active stream cancellation is process-local; restart recovery for an in-flight stream is not provided.
 
-## Rate-limit reporting extension (2026-12-24, verification pending)
+## Rate-limit reporting extension (2026-12-24)
 
 - Added an optional adapter rate-limit report method, capability detection, bounded/redacted ProviderManager dispatch, operator API route and dynamic dashboard control. Unsupported adapters return `unsupported`; this is provider-reported visibility only and does not claim local rate-limit enforcement or admission scheduling.
-- Python compilation, frontend syntax and `git diff --check` pass. Targeted tests were authored but could not run because pytest is absent from the only installed interpreter; no pytest wheel is cached. No package was downloaded. Do not count this extension toward completion until targeted and regression suites pass.
+- Targeted provider manager/API tests: **16 passed**. Full regression: **362 passed, 10 expected skips**. The first full run had one transient Windows Git subprocess timeout; its focused test passed on retry and the full suite passed on rerun. No package was downloaded.
 
 ## Periodic scoped budget milestone (2026-12-24)
 
