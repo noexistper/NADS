@@ -80,7 +80,7 @@ Bounded artifact contract validation is verified after persistent financial and 
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint before this milestone: `57b7797 Record model selection policy checkpoint`; bounded artifact contract validation is verified locally and pending checkpointing.
+- Latest Git checkpoint: `1c0b735 Track workspace runtime source and validate artifacts`. The `.gitignore` exception now tracks `backend/app/workspaces/*.py` while continuing to ignore user workspace data.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
