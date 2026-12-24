@@ -116,6 +116,146 @@ class JsonFakeProviders(FakeProviders):
         )
 
 
+class ImageFakeProviders(FakeProviders):
+    def get_provider(self, provider):
+        class Adapter:
+            def adapter_contract(self):
+                return {"image_input": True}
+        return Adapter() if provider == "private-provider" else None
+
+
+class AudioFakeProviders(FakeProviders):
+    async def transcribe_audio(self, **kwargs):
+        self.calls.append(kwargs)
+        return ExecutionResult(
+            provider=kwargs["provider_name"], model_id=kwargs["model"],
+            response="transcribed words",
+        )
+
+
+def make_media_model(media_type, *, capability):
+    fmt = media_type
+    return ModelRecord(
+        model_id="private-provider:unlisted-media-model",
+        name="Unlisted media model", provider="private-provider", provider_type="custom",
+        status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(**{capability: True}),
+        metadata=ModelMetadata(
+            input_contracts=[
+                IOFormatContract(format="text/plain", media_type="text/plain"),
+                IOFormatContract(
+                    format=fmt, media_type=media_type, supports_artifact_reference=True,
+                    max_bytes=1024,
+                ),
+            ],
+            output_contracts=[IOFormatContract(format="text/plain", media_type="text/plain")],
+        ),
+        capability_evidence={capability: "declared"},
+    )
+
+
+def make_media_artifacts(media_type, content):
+    artifacts = FakeArtifacts()
+    artifacts.content = content
+
+    def get(workspace_id, artifact_id):
+        if workspace_id != "workspace-a" or artifact_id != "artifact:input01":
+            return None
+        return {
+            "content": content, "sha256": hashlib.sha256(content).hexdigest(),
+            "byte_length": len(content), "media_type": media_type, "format": media_type,
+        }
+
+    artifacts.get = get
+    reference = ArtifactReference(
+        artifact_id="artifact:input01", sha256=hashlib.sha256(content).hexdigest(),
+        byte_length=len(content), media_type=media_type, format=media_type,
+    )
+    return artifacts, reference
+
+
+def test_image_artifact_is_integrity_checked_and_converted_for_declared_vision_adapter():
+    content = b"synthetic png bytes"
+    artifacts, reference = make_media_artifacts("image/png", content)
+    providers = ImageFakeProviders()
+    result = asyncio.run(ArtifactDispatchService(artifacts, providers).dispatch(
+        workspace_id="workspace-a", model=make_media_model("image/png", capability="vision"),
+        envelope=UniversalInputEnvelope(parts=[
+            {"content_kind": "text", "format": "text/plain", "inline_data": "Describe this."},
+            {"content_kind": "image", "format": "image/png", "media_type": "image/png",
+             "artifact": reference.model_dump()},
+        ]),
+        data_sharing_authorized=True,
+    ))
+
+    assert providers.calls[0]["prompt"] == "Describe this."
+    assert providers.calls[0]["image_data_urls"] == [
+        "data:image/png;base64," + __import__("base64").b64encode(content).decode("ascii")
+    ]
+    assert result["success"] is True
+    assert artifacts.saved[0][4]["input_conversion"] == "artifact_to_data_url"
+
+
+def test_image_artifact_requires_consent_verified_vision_and_adapter_support():
+    artifacts, reference = make_media_artifacts("image/png", b"png")
+    model = make_media_model("image/png", capability="vision")
+    envelope = UniversalInputEnvelope(parts=[
+        {"content_kind": "text", "format": "text/plain", "inline_data": "describe"},
+        {"content_kind": "image", "format": "image/png", "artifact": reference.model_dump()},
+    ])
+    providers = FakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    with pytest.raises(ArtifactDataSharingDenied):
+        asyncio.run(service.dispatch(workspace_id="workspace-a", model=model, envelope=envelope))
+    assert providers.calls == []
+
+    model.capability_evidence["vision"] = "inferred"
+    with pytest.raises(ArtifactDispatchError, match="declared or verified vision"):
+        asyncio.run(service.dispatch(
+            workspace_id="workspace-a", model=model, envelope=envelope, data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
+
+
+def test_audio_artifact_uses_transcription_operation_and_persists_text_output():
+    content = b"synthetic wav bytes"
+    artifacts, reference = make_media_artifacts("audio/wav", content)
+    providers = AudioFakeProviders()
+    result = asyncio.run(ArtifactDispatchService(artifacts, providers).dispatch(
+        workspace_id="workspace-a", model=make_media_model("audio/wav", capability="audio"),
+        envelope=UniversalInputEnvelope(parts=[{
+            "content_kind": "audio", "format": "audio/wav", "media_type": "audio/wav",
+            "artifact": reference.model_dump(),
+        }]),
+        data_sharing_authorized=True,
+    ))
+
+    assert providers.calls[0]["audio"] == content
+    assert providers.calls[0]["mime_type"] == "audio/wav"
+    assert providers.calls[0]["budget_scope_id"] == "workspace-a"
+    assert result["success"] is True
+    assert artifacts.saved[0][1] == b"transcribed words"
+    assert artifacts.saved[0][4]["input_conversion"] == "artifact_to_provider_bytes"
+
+
+def test_binary_artifact_rejects_content_digest_mismatch_before_provider_call():
+    artifacts, reference = make_media_artifacts("image/png", b"original")
+    artifacts.get = lambda workspace_id, artifact_id: {
+        "content": b"tampered", "sha256": reference.sha256,
+        "byte_length": reference.byte_length, "media_type": "image/png", "format": "image/png",
+    }
+    providers = ImageFakeProviders()
+    with pytest.raises(ArtifactDispatchError, match="metadata"):
+        asyncio.run(ArtifactDispatchService(artifacts, providers).dispatch(
+            workspace_id="workspace-a", model=make_media_model("image/png", capability="vision"),
+            envelope=UniversalInputEnvelope(parts=[
+                {"content_kind": "text", "format": "text/plain", "inline_data": "describe"},
+                {"content_kind": "image", "format": "image/png", "artifact": reference.model_dump()},
+            ]), data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
+
+
 class PrivateRecordAdapter:
     content_kind = "private_record"
     format = "application/x-private-record-r17"

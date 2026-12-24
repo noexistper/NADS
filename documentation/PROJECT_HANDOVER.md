@@ -2,6 +2,14 @@
 
 Updated: 2026-12-24
 
+## Current typed artifact dispatch checkpoint
+
+- Typed binary inputs use persistent workspace artifact references only. Dispatch checks explicit sharing consent, workspace scope, declared format/media contract, byte limit, reference metadata, and the SHA-256 digest and length of stored bytes before conversion.
+- Image artifacts are converted to bounded base64 data URLs only for an adapter that declares image-input support and a model with declared/verified vision capability. Audio artifacts are passed as bytes to the provider transcription operation only for a model with declared/verified audio capability. ProviderManager retains paid authorization and workspace budget scope.
+- Targeted artifact/provider regression: **72 passed**. Full regression: **437 passed, 10 expected skips**. No live inference, paid request, download, or deployment occurred.
+- Weighted progress remains **69.50%** (previous **69.50%**); this is meaningful partial multimodal support but does not close multi-stage heterogeneous handover, binary output generation, or the broader weighted workflow acceptance criterion.
+- Binary outputs, speech/video artifact inputs, general format conversion, and multi-stage cross-modal workflow acceptance remain incomplete.
+
 ## Current resource admission checkpoint
 
 - ProviderManager now applies a one-at-a-time local inference gate across generation, streaming, embeddings, audio transcription, speech and video. Waiting calls are observed as queued and active calls as working. A cancelled queued stream removes its waiter and releases no leaked permit; model unload remains fenced against active calls.

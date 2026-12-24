@@ -22,6 +22,7 @@ class BaseProvider(ABC):
     execution_scope: str = "external"
     adapter_operations: tuple[str, ...] = ()
     supports_streaming: bool = False
+    supports_image_input: bool = False
     supports_cancellation: bool = False
     supports_resource_reporting: bool = False
     supports_usage_reporting: bool = False
@@ -46,6 +47,7 @@ class BaseProvider(ABC):
         """Describe adapter interfaces without asserting model support."""
         operations = set(self.adapter_operations)
         feature_methods = {
+            "image_input": ("generate", self.supports_image_input),
             "streaming": ("stream_generate", self.supports_streaming),
             "cancellation": ("cancel_execution", self.supports_cancellation),
             "resource_reporting": ("get_resource_report", self.supports_resource_reporting),
@@ -62,7 +64,7 @@ class BaseProvider(ABC):
             if claimed and not implemented:
                 warnings.append(f"{feature} was declared but {method_name} is not implemented")
             if claimed and implemented:
-                operations.add(method_name)
+                operations.add(feature if feature == "image_input" else method_name)
         for operation, method_name in (
             ("generation", "generate"),
             ("embeddings", "embed"),

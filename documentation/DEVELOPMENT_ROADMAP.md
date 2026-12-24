@@ -550,6 +550,13 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Persistent artifact storage, ACLs, hash verification on retrieval, format conversion, schema validation and universal adapter dispatch remain incomplete.
 - Targeted I/O/lifecycle/custom persistence suite: 28 passed. Full regression: 317 passed, 10 expected skips.
 
+## Typed image and audio artifact dispatch checkpoint (2026-12-24)
+
+- Extended the artifact dispatch registry with built-in image and audio input adapters. Both require opaque workspace artifact references; arbitrary inline binary payloads are rejected. Reference metadata, actual bytes, SHA-256, byte length, workspace, explicit per-dispatch sharing authorization, model contract, and maximum size are checked before provider execution.
+- Image input is converted to a bounded data URL only when the model declares or verifies vision and the provider adapter declares image-input support. Audio is passed as bytes and its declared MIME type to the provider's transcription operation only when the model declares or verifies audio. Both routes retain ProviderManager authorization and budget accounting.
+- Added deterministic tests for image conversion, audio transcription, absent consent, inferred-only capabilities, and tampered bytes. Targeted artifact/provider tests: 72 passed; full regression: 437 passed, 10 expected skips.
+- This does not complete multimodal transfer: image/audio outputs, speech/video artifact inputs, generalized format conversion, and multi-stage cross-modal orchestration remain open. Weighted project completion is unchanged at 69.50%.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

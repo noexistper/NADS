@@ -1139,6 +1139,27 @@ class ProviderManager:
                 f"Provider not registered: {provider_name}"
             )
 
+        image_data_urls = kwargs.get("image_data_urls")
+        if image_data_urls:
+            if not provider.adapter_contract().get("image_input"):
+                raise ValueError("Provider adapter does not implement image input.")
+            if not isinstance(image_data_urls, list) or not 1 <= len(image_data_urls) <= 8:
+                raise ValueError("Image input must contain between one and eight data URLs.")
+            for data_url in image_data_urls:
+                if not isinstance(data_url, str) or "," not in data_url:
+                    raise ValueError("Image input must be a base64 data URL.")
+                header, encoded = data_url.split(",", 1)
+                if header not in {"data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"}:
+                    raise ValueError("Image input media type is unsupported.")
+                if not encoded or len(encoded) > 6_666_668:
+                    raise ValueError("Each image must be between one byte and 5 MB.")
+                try:
+                    decoded = base64.b64decode(encoded, validate=True)
+                except (ValueError, TypeError) as error:
+                    raise ValueError("Image input is not valid base64.") from error
+                if not 1 <= len(decoded) <= 5_000_000:
+                    raise ValueError("Each image must be between one byte and 5 MB.")
+
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "generation")

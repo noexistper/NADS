@@ -15,6 +15,7 @@ class HuggingFaceProvider(BaseProvider):
 
     provider_name = "huggingface"
     provider_protocol = "huggingface-inference"
+    supports_image_input = True
 
     def authentication_status(self) -> str:
         return "configured" if self.token else "required"

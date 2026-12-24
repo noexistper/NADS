@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import base64
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
@@ -33,6 +34,7 @@ class TextArtifactAdapter:
     content_kind = "text"
     format = "text/plain"
     media_type = "text/plain"
+    supports_output = True
 
     def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str:
         return service._resolve_text_parts(
@@ -56,6 +58,7 @@ class JsonArtifactAdapter:
     content_kind = "structured_data"
     format = "application/json"
     media_type = "application/json"
+    supports_output = True
 
     def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str:
         return service._resolve_json_part(workspace_id, part, contract, data_sharing_authorized)
@@ -75,6 +78,33 @@ class JsonArtifactAdapter:
         return raw
 
 
+class _BinaryMediaArtifactAdapter:
+    """Resolve only integrity-checked artifacts; never accept inline binary."""
+
+    def __init__(self, content_kind: str, format_name: str, media_type: str):
+        self.content_kind = content_kind
+        self.format = format_name
+        self.media_type = media_type
+        self.supports_output = False
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
+        raw = service._load_referenced_artifact(
+            workspace_id, part, contract, data_sharing_authorized,
+        )
+        if self.content_kind == "image":
+            return f"data:{self.media_type};base64,{base64.b64encode(raw).decode('ascii')}"
+        return raw
+
+    def validate_contract(self, service, contract, label):
+        if contract and contract.schema_definition is not None:
+            raise ArtifactDispatchError(f"Binary {label.lower()} does not support inline JSON Schema conversion.")
+        if contract and contract.media_type not in {None, self.media_type}:
+            raise ArtifactDispatchError(f"Binary {label.lower()} media type does not match the adapter.")
+
+    def serialize_output(self, service, response, contract):
+        raise ArtifactDispatchError("This binary input adapter does not serialize model output.")
+
+
 class ArtifactDispatchService:
     """Dispatch only formats explicitly declared by a model and adapter path."""
 
@@ -83,7 +113,17 @@ class ArtifactDispatchService:
         self.providers = providers
         self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
         self._trusted_bindings: dict[tuple[str, str], tuple[str, str]] = {}
-        for adapter in adapters if adapters is not None else [TextArtifactAdapter(), JsonArtifactAdapter()]:
+        built_ins = [TextArtifactAdapter(), JsonArtifactAdapter()]
+        if adapters is None:
+            built_ins.extend(
+                _BinaryMediaArtifactAdapter("image", media, media)
+                for media in ("image/png", "image/jpeg", "image/webp")
+            )
+            built_ins.extend(
+                _BinaryMediaArtifactAdapter("audio", media, media)
+                for media in ("audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm")
+            )
+        for adapter in adapters if adapters is not None else built_ins:
             self.register_adapter(adapter)
 
     def register_adapter(self, adapter: ArtifactFormatAdapter) -> None:
@@ -97,6 +137,38 @@ class ArtifactDispatchService:
         )):
             raise ValueError("Artifact adapters must implement input resolution, contract validation and output serialization.")
         self._adapters[key] = adapter
+
+    def _load_referenced_artifact(self, workspace_id, part, contract, data_sharing_authorized) -> bytes:
+        if part.artifact is None:
+            raise ArtifactDispatchError("Binary input must be an opaque workspace artifact reference.")
+        if contract is None or not contract.supports_artifact_reference:
+            raise ArtifactDispatchError("Model input contract does not allow artifact references.")
+        if not data_sharing_authorized:
+            raise ArtifactDataSharingDenied(
+                "Artifact-backed data requires explicit per-dispatch sharing authorization."
+            )
+        stored = self.artifacts.get(workspace_id, part.artifact.artifact_id)
+        if stored is None:
+            raise ArtifactDispatchError("Input artifact was not found in this workspace.")
+        content = stored.get("content")
+        if not isinstance(content, bytes):
+            raise ArtifactDispatchError("Stored artifact content is not a byte sequence.")
+        if (
+            stored["sha256"].casefold() != part.artifact.sha256.casefold()
+            or hashlib.sha256(content).hexdigest().casefold() != part.artifact.sha256.casefold()
+            or stored["byte_length"] != part.artifact.byte_length
+            or len(content) != part.artifact.byte_length
+            or stored["media_type"] != part.artifact.media_type
+            or stored["format"] != part.artifact.format
+            or part.media_type not in {None, stored["media_type"]}
+            or stored["format"] != part.format
+        ):
+            raise ArtifactDispatchError("Input artifact reference does not match stored metadata.")
+        if contract.media_type and stored["media_type"] != contract.media_type:
+            raise ArtifactDispatchError("Input artifact media type does not match the model contract.")
+        if contract.max_bytes is not None and len(content) > contract.max_bytes:
+            raise ArtifactDispatchError("Input artifact exceeds the model contract byte limit.")
+        return content
 
     def register_trusted_extension(self, extension_id: str, adapter: ArtifactFormatAdapter, package_source_path: str) -> dict[str, Any]:
         """Register preloaded adapter code only when its exact digest was trusted."""
@@ -315,7 +387,8 @@ class ArtifactDispatchService:
         requested_formats = [part.format for part in envelope.parts]
         output_adapters = [
             adapter for (kind, fmt), adapter in self._adapters.items()
-            if fmt == output_format and (output_content_kind is None or kind == output_content_kind)
+            if fmt == output_format and getattr(adapter, "supports_output", True)
+            and (output_content_kind is None or kind == output_content_kind)
         ]
         if len(output_adapters) != 1:
             raise ArtifactDispatchError(f"Output format {output_format} has no unique registered dispatch adapter.")
@@ -339,28 +412,54 @@ class ArtifactDispatchService:
             raise ArtifactDispatchError("Output format does not match the model output media type.")
         output_adapter.validate_contract(self, output_contract, "Model output")
         prompt_parts = []
+        image_data_urls = []
+        audio_parts = []
         for part in envelope.parts:
             input_contract = self._contract(model, "input", part.format)
             adapter = self._adapter_for(part.content_kind, part.format)
             content = adapter.resolve_input(
                 self, workspace_id, part, input_contract, data_sharing_authorized,
             )
-            prompt_parts.append(content if adapter.content_kind == "text" else f"{adapter.content_kind} input ({adapter.format}):\n{content}")
+            if adapter.content_kind == "image":
+                image_data_urls.append(content)
+            elif adapter.content_kind == "audio":
+                audio_parts.append((adapter, content))
+            else:
+                prompt_parts.append(content if adapter.content_kind == "text" else f"{adapter.content_kind} input ({adapter.format}):\n{content}")
         prompt = "\n\n".join(prompt_parts)
-        if not prompt.strip():
+        if audio_parts and (len(audio_parts) != 1 or image_data_urls or prompt_parts):
+            raise ArtifactDispatchError("Audio transcription requires one audio artifact without mixed input parts.")
+        if not audio_parts and not prompt.strip():
             raise ArtifactDispatchError("Dispatch input must contain non-whitespace text.")
         provider = self.providers.get_provider(model.provider)
         if provider is None:
             raise ArtifactDispatchError("Model provider has no registered execution adapter.")
-        execution = await self.providers.generate(
-            provider_name=model.provider,
-            model=model.model_id,
-            prompt=prompt,
-            instructions=instructions,
-            max_output_tokens=max_output_tokens,
-            paid_execution_authorized=paid_execution_authorized,
-            budget_scope_id=workspace_id,
-        )
+        if image_data_urls:
+            if model.capabilities.vision is not True or model.capability_evidence.get("vision") == "inferred":
+                raise ArtifactDispatchError("Image input requires a declared or verified vision capability.")
+            if not provider.adapter_contract().get("image_input"):
+                raise ArtifactDispatchError("Model provider adapter does not implement image input.")
+        if audio_parts and (model.capabilities.audio is not True or model.capability_evidence.get("audio") == "inferred"):
+            raise ArtifactDispatchError("Audio transcription requires a declared or verified audio capability.")
+        if audio_parts:
+            audio_adapter, audio = audio_parts[0]
+            execution = await self.providers.transcribe_audio(
+                provider_name=model.provider, model=model.model_id,
+                audio=audio, mime_type=audio_adapter.media_type,
+                record_history=True, paid_execution_authorized=paid_execution_authorized,
+                budget_scope_id=workspace_id,
+            )
+        else:
+            execution = await self.providers.generate(
+                provider_name=model.provider,
+                model=model.model_id,
+                prompt=prompt,
+                instructions=instructions,
+                max_output_tokens=max_output_tokens,
+                **({"image_data_urls": image_data_urls} if image_data_urls else {}),
+                paid_execution_authorized=paid_execution_authorized,
+                budget_scope_id=workspace_id,
+            )
         if not execution.success:
             raise ArtifactDispatchError("Provider execution did not produce a successful result.")
         output_media_type = expected_output_media
@@ -375,6 +474,8 @@ class ArtifactDispatchService:
                 "provider": execution.provider,
                 "model_id": execution.model_id,
                 "input_formats": requested_formats,
+                "input_content_kinds": [part.content_kind for part in envelope.parts],
+                "input_conversion": "artifact_to_data_url" if image_data_urls else "artifact_to_provider_bytes" if audio_parts else "declared_text_or_json_transport",
                 "authorization": execution.metadata.get("authorization", {}),
             },
         )
