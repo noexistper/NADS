@@ -442,6 +442,8 @@ class ArtifactDispatchService:
         if audio_parts and (model.capabilities.audio is not True or model.capability_evidence.get("audio") == "inferred"):
             raise ArtifactDispatchError("Audio transcription requires a declared or verified audio capability.")
         if audio_parts:
+            if "audio_transcription" not in provider.adapter_contract().get("operations", []):
+                raise ArtifactDispatchError("Model provider adapter does not implement audio transcription.")
             audio_adapter, audio = audio_parts[0]
             execution = await self.providers.transcribe_audio(
                 provider_name=model.provider, model=model.model_id,

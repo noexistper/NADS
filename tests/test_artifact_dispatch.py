@@ -125,6 +125,12 @@ class ImageFakeProviders(FakeProviders):
 
 
 class AudioFakeProviders(FakeProviders):
+    def get_provider(self, provider):
+        class Adapter:
+            def adapter_contract(self):
+                return {"operations": ["audio_transcription"]}
+        return Adapter() if provider == "private-provider" else None
+
     async def transcribe_audio(self, **kwargs):
         self.calls.append(kwargs)
         return ExecutionResult(
@@ -236,6 +242,22 @@ def test_audio_artifact_uses_transcription_operation_and_persists_text_output():
     assert result["success"] is True
     assert artifacts.saved[0][1] == b"transcribed words"
     assert artifacts.saved[0][4]["input_conversion"] == "artifact_to_provider_bytes"
+
+
+def test_audio_artifact_rejects_provider_without_transcription_contract():
+    artifacts, reference = make_media_artifacts("audio/wav", b"wav")
+    providers = FakeProviders()
+    providers.get_provider = lambda provider: type(
+        "Adapter", (), {"adapter_contract": lambda self: {"operations": ["generation"]}}
+    )()
+    with pytest.raises(ArtifactDispatchError, match="does not implement audio transcription"):
+        asyncio.run(ArtifactDispatchService(artifacts, providers).dispatch(
+            workspace_id="workspace-a", model=make_media_model("audio/wav", capability="audio"),
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "audio", "format": "audio/wav", "artifact": reference.model_dump(),
+            }]), data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
 
 
 def test_binary_artifact_rejects_content_digest_mismatch_before_provider_call():
