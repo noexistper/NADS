@@ -85,7 +85,7 @@ Provider report dispatch is verified, then basic persistent collaboration-job co
 
 ## Latest Git checkpoint
 
-- Latest provider checkpoints: `e626572 Add provider rate limit reporting`, verified by `246ede5 Verify provider rate limit reporting`. Persistent job-control source is pending its checkpoint commit; latest full regression is 365 passed, 10 expected skips.
+- Latest verified implementation checkpoint: `9074d16 Add durable agent job controls`; rate-limit report verification is preserved in parent checkpoint `246ede5`. Full regression is 365 passed, 10 expected skips.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
