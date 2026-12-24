@@ -1,0 +1,831 @@
+
+import base64
+import logging
+import math
+import time
+from typing import Any
+
+from app.providers.base import BaseProvider
+from app.schemas.execution import (
+    EmbeddingResult,
+    ExecutionResult,
+    ExecutionUsage,
+    SpeechGenerationResult,
+    VideoGenerationResult,
+)
+from app.database.connection import SessionLocal
+from app.database.execution_history_repository import (
+    ExecutionHistoryRepository,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+class ProviderManager:
+    """
+    Central manager for all AI providers connected to NADS.
+
+    Handles provider registration, discovery, availability checks,
+    inference execution and optional execution-history recording.
+    """
+
+    def __init__(self):
+        self._providers: dict[str, BaseProvider] = {}
+        self._availability: dict[str, tuple[float, bool]] = {}
+
+    def register(self, provider: BaseProvider) -> None:
+        name = provider.provider_name.lower().strip()
+
+        if not name or name == "unknown":
+            raise ValueError("Provider must have a valid provider_name.")
+
+        self._providers[name] = provider
+        self._availability.pop(name, None)
+
+    def unregister(self, provider_name: str) -> bool:
+        name = provider_name.lower().strip()
+        self._availability.pop(name, None)
+        return self._providers.pop(name, None) is not None
+
+    def get_provider(self, provider_name: str) -> BaseProvider | None:
+        return self._providers.get(provider_name.lower().strip())
+
+    def list_providers(self) -> list[dict[str, Any]]:
+        return [
+            provider.get_provider_info()
+            for provider in self._providers.values()
+        ]
+
+    def recent_availability(self, provider_name: str) -> bool | None:
+        observation = self._availability.get(provider_name.strip().lower())
+        if observation is None or time.monotonic() - observation[0] >= 60:
+            return None
+        return observation[1]
+
+    async def _probe_availability(self, provider: BaseProvider) -> bool:
+        name = provider.provider_name.strip().lower()
+        try:
+            available = await provider.is_available()
+        except Exception:
+            self._availability[name] = (time.monotonic(), False)
+            raise
+        self._availability[name] = (time.monotonic(), available)
+        return available
+
+    async def check_provider(self, provider_name: str) -> dict[str, Any]:
+        provider = self.get_provider(provider_name)
+
+        if provider is None:
+            return {
+                "provider": provider_name,
+                "registered": False,
+                "available": False,
+                "error": "Provider is not registered."
+            }
+
+        try:
+            available = await self._probe_availability(provider)
+
+            return {
+                "provider": provider.provider_name,
+                "registered": True,
+                "available": available,
+                "error": None
+            }
+
+        except Exception as error:
+            return {
+                "provider": provider.provider_name,
+                "registered": True,
+                "available": False,
+                "error": str(error)
+            }
+
+    async def check_all_providers(self) -> list[dict[str, Any]]:
+        results = []
+
+        for name in self._providers:
+            results.append(await self.check_provider(name))
+
+        return results
+
+    async def discover_from_provider(
+        self,
+        provider_name: str
+    ) -> dict[str, Any]:
+
+        provider = self.get_provider(provider_name)
+
+        if provider is None:
+            return {
+                "provider": provider_name,
+                "success": False,
+                "models": [],
+                "error": "Provider is not registered."
+            }
+
+        try:
+            available = await self._probe_availability(provider)
+
+            if not available:
+                return {
+                    "provider": provider.provider_name,
+                    "success": False,
+                    "models": [],
+                    "error": "Provider is unavailable."
+                }
+
+            models = await provider.discover_models()
+
+            return {
+                "provider": provider.provider_name,
+                "success": True,
+                "model_count": len(models),
+                "models": models,
+                "error": None
+            }
+
+        except Exception as error:
+            return {
+                "provider": provider.provider_name,
+                "success": False,
+                "models": [],
+                "error": str(error)
+            }
+
+    async def discover_all(self) -> dict[str, Any]:
+        results = {}
+        total_models = 0
+
+        for name in self._providers:
+            result = await self.discover_from_provider(name)
+            results[name] = result
+            total_models += len(result.get("models", []))
+
+        return {
+            "provider_count": len(self._providers),
+            "total_models": total_models,
+            "providers": results
+        }
+
+    def _record_execution(
+        self,
+        result: ExecutionResult,
+        prompt: str,
+    ) -> None:
+        """
+        Save an execution without interrupting the inference result
+        if database logging fails.
+        """
+
+        db = SessionLocal()
+
+        try:
+            repository = ExecutionHistoryRepository(db)
+
+            repository.create(
+                provider=result.provider,
+                model_id=result.model_id,
+                success=result.success,
+                prompt=prompt,
+                response=result.response or None,
+                error=result.error,
+                prompt_tokens=result.usage.prompt_tokens,
+                completion_tokens=result.usage.completion_tokens,
+                total_tokens=result.usage.total_tokens,
+                execution_time_ms=result.execution_time_ms,
+                finish_reason=result.finish_reason,
+                execution_metadata=result.metadata,
+            )
+
+        except Exception:
+            logger.exception(
+                "Failed to save execution history for %s",
+                result.model_id,
+            )
+
+            db.rollback()
+
+        finally:
+            db.close()
+
+    @staticmethod
+    def _normalize_usage(raw_result: dict[str, Any]) -> ExecutionUsage:
+        """Translate provider-specific usage fields into NADS token counts."""
+
+        raw_usage = raw_result.get("usage")
+        if not isinstance(raw_usage, dict):
+            raw_usage = {}
+
+        prompt_tokens = raw_usage.get("input_tokens")
+        if prompt_tokens is None:
+            prompt_tokens = raw_usage.get("prompt_tokens")
+        if prompt_tokens is None:
+            prompt_tokens = raw_result.get("prompt_eval_count")
+        if prompt_tokens is None:
+            prompt_tokens = raw_result.get("prompt_tokens")
+
+        completion_tokens = raw_usage.get("output_tokens")
+        if completion_tokens is None:
+            completion_tokens = raw_usage.get("completion_tokens")
+        if completion_tokens is None:
+            completion_tokens = raw_result.get("eval_count")
+        if completion_tokens is None:
+            completion_tokens = raw_result.get("completion_tokens")
+
+        total_tokens = raw_usage.get("total_tokens")
+        if total_tokens is None:
+            total_tokens = raw_result.get("total_tokens")
+        if (
+            total_tokens is None
+            and prompt_tokens is not None
+            and completion_tokens is not None
+        ):
+            total_tokens = prompt_tokens + completion_tokens
+
+        return ExecutionUsage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+        )
+
+    @staticmethod
+    def _normalize_finish_reason(raw_result: dict[str, Any]) -> str | None:
+        """Extract a provider finish reason when one is available."""
+
+        finish_reason = (
+            raw_result.get("finish_reason")
+            or raw_result.get("done_reason")
+        )
+        if finish_reason:
+            return str(finish_reason)
+
+        raw_response = raw_result.get("raw_response")
+        if isinstance(raw_response, dict):
+            finish_reason = raw_response.get("finish_reason")
+            if finish_reason:
+                return str(finish_reason)
+
+            status = raw_response.get("status")
+            if status == "completed":
+                return "stop"
+            if status == "incomplete":
+                incomplete_details = raw_response.get("incomplete_details")
+                if isinstance(incomplete_details, dict):
+                    reason = incomplete_details.get("reason")
+                    if reason:
+                        return str(reason)
+                return "incomplete"
+
+        if raw_result.get("done") is True:
+            return "stop"
+
+        return None
+
+    @staticmethod
+    def _normalize_metadata(raw_result: dict[str, Any]) -> dict[str, Any]:
+        """Keep legacy Ollama timing metadata and useful provider metadata."""
+
+        metadata = {
+            "done": raw_result.get("done"),
+            "total_duration_ns": raw_result.get("total_duration"),
+            "load_duration_ns": raw_result.get("load_duration"),
+            "prompt_eval_duration_ns": raw_result.get(
+                "prompt_eval_duration"
+            ),
+            "eval_duration_ns": raw_result.get("eval_duration"),
+        }
+
+        raw_usage = raw_result.get("usage")
+        usage_details = {}
+        if isinstance(raw_usage, dict):
+            usage_details = {
+                key: value
+                for key, value in raw_usage.items()
+                if key not in {
+                    "input_tokens",
+                    "output_tokens",
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "total_tokens",
+                }
+            }
+
+        provider_metadata = {
+            key: value
+            for key, value in raw_result.items()
+            if key not in {
+                "model",
+                "response",
+                "output",
+                "usage",
+                "prompt_eval_count",
+                "eval_count",
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "done",
+                "done_reason",
+                "finish_reason",
+                "total_duration",
+                "load_duration",
+                "prompt_eval_duration",
+                "eval_duration",
+                "raw_response",
+            }
+        }
+
+        raw_response = raw_result.get("raw_response")
+        if isinstance(raw_response, dict):
+            for key in (
+                "id",
+                "status",
+                "service_tier",
+                "system_fingerprint",
+                "incomplete_details",
+            ):
+                if key in raw_response:
+                    provider_metadata[key] = raw_response[key]
+
+        if usage_details:
+            provider_metadata["usage_details"] = usage_details
+
+        if provider_metadata:
+            metadata["provider_metadata"] = provider_metadata
+
+        return metadata
+
+    async def generate(
+        self,
+        provider_name: str,
+        model: str,
+        prompt: str,
+        *,
+        record_history: bool = True,
+        **kwargs: Any
+    ) -> ExecutionResult:
+
+        provider = self.get_provider(provider_name)
+
+        if provider is None:
+            raise ValueError(
+                f"Provider not registered: {provider_name}"
+            )
+
+        start_time = time.perf_counter()
+
+        try:
+            available = await self._probe_availability(provider)
+
+            if not available:
+                raise ConnectionError(
+                    f"Provider unavailable: {provider_name}"
+                )
+
+            raw_result = await provider.generate(
+                model=model,
+                prompt=prompt,
+                **kwargs
+            )
+
+            elapsed_ms = (
+                time.perf_counter() - start_time
+            ) * 1000
+
+            usage = self._normalize_usage(raw_result)
+
+            response_text = raw_result.get("response")
+            if response_text is None:
+                response_text = raw_result.get("output", "")
+
+            if response_text is None:
+                response_text = ""
+
+            result = ExecutionResult(
+                success=True,
+                provider=provider.provider_name,
+                model_id=raw_result.get("model", model),
+                response=response_text,
+                finish_reason=self._normalize_finish_reason(raw_result),
+                usage=usage,
+                execution_time_ms=elapsed_ms,
+                metadata=self._normalize_metadata(raw_result),
+            )
+
+        except Exception as error:
+            elapsed_ms = (
+                time.perf_counter() - start_time
+            ) * 1000
+
+            result = ExecutionResult(
+                success=False,
+                provider=provider.provider_name,
+                model_id=model,
+                response="",
+                execution_time_ms=elapsed_ms,
+                error=str(error)
+            )
+
+        if record_history:
+            self._record_execution(
+                result=result,
+                prompt=prompt,
+            )
+
+        return result
+
+    async def embed(
+        self,
+        provider_name: str,
+        model: str,
+        inputs: list[str],
+        *,
+        record_history: bool = True,
+    ) -> EmbeddingResult:
+        if (
+            not isinstance(inputs, list)
+            or not 1 <= len(inputs) <= 20
+            or any(not isinstance(item, str) or not item.strip() for item in inputs)
+            or sum(len(item) for item in inputs if isinstance(item, str)) > 200_000
+        ):
+            raise ValueError("Embedding requests must contain 1 to 20 bounded text inputs.")
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        if type(provider).embed is BaseProvider.embed:
+            raise ValueError(
+                f"Provider does not support embeddings: {provider_name}"
+            )
+
+        start_time = time.perf_counter()
+        try:
+            if not await provider.is_available():
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+
+            raw_result = await provider.embed(model=model, inputs=inputs)
+            vectors = self._normalize_embeddings(raw_result.get("embeddings"))
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            usage = self._normalize_usage(raw_result)
+            metadata = {
+                "embedding_count": len(vectors),
+                "provider_metadata": (
+                    raw_result.get("provider_metadata")
+                    if isinstance(raw_result.get("provider_metadata"), dict)
+                    else {}
+                ),
+            }
+            result = EmbeddingResult(
+                success=True,
+                provider=provider.provider_name,
+                model_id=raw_result.get("model", model),
+                embeddings=vectors,
+                dimensions=len(vectors[0]),
+                usage=usage,
+                execution_time_ms=elapsed_ms,
+                metadata=metadata,
+            )
+        except Exception as error:
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = EmbeddingResult(
+                success=False,
+                provider=provider.provider_name,
+                model_id=model,
+                execution_time_ms=elapsed_ms,
+                error=str(error),
+            )
+
+        if record_history:
+            summary = ExecutionResult(
+                success=result.success,
+                provider=result.provider,
+                model_id=result.model_id,
+                response=(
+                    f"Generated {len(result.embeddings)} embedding(s) with "
+                    f"dimension {result.dimensions}."
+                    if result.success else ""
+                ),
+                usage=result.usage,
+                execution_time_ms=result.execution_time_ms,
+                metadata=result.metadata,
+                error=result.error,
+            )
+            self._record_execution(
+                result=summary,
+                prompt=f"Embedding request with {len(inputs)} input(s).",
+            )
+        return result
+
+    async def transcribe_audio(
+        self,
+        provider_name: str,
+        model: str,
+        audio: bytes,
+        mime_type: str,
+        *,
+        language: str | None = None,
+        record_history: bool = True,
+    ) -> ExecutionResult:
+        supported_mime_types = {
+            "audio/flac",
+            "audio/mp4",
+            "audio/mpeg",
+            "audio/ogg",
+            "audio/wav",
+            "audio/webm",
+        }
+        if not isinstance(audio, bytes) or not 1 <= len(audio) <= 5_000_000:
+            raise ValueError("Audio data must be between 1 byte and 5 MB.")
+        if mime_type not in supported_mime_types:
+            raise ValueError("Unsupported audio MIME type.")
+
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        if type(provider).transcribe_audio is BaseProvider.transcribe_audio:
+            raise ValueError(
+                f"Provider does not support audio transcription: {provider_name}"
+            )
+
+        start_time = time.perf_counter()
+        try:
+            if not await provider.is_available():
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+
+            raw_result = await provider.transcribe_audio(
+                model=model,
+                audio=audio,
+                mime_type=mime_type,
+                language=language,
+            )
+            response_text = raw_result.get("response", raw_result.get("output", ""))
+            if not isinstance(response_text, str):
+                raise ValueError("Provider returned an invalid transcription.")
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = ExecutionResult(
+                success=True,
+                provider=provider.provider_name,
+                model_id=raw_result.get("model", model),
+                response=response_text,
+                finish_reason=self._normalize_finish_reason(raw_result),
+                usage=self._normalize_usage(raw_result),
+                execution_time_ms=elapsed_ms,
+                metadata=self._normalize_metadata(raw_result),
+            )
+        except Exception as error:
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = ExecutionResult(
+                success=False,
+                provider=provider.provider_name,
+                model_id=model,
+                response="",
+                execution_time_ms=elapsed_ms,
+                error=str(error),
+            )
+
+        if record_history:
+            self._record_execution(
+                result=result,
+                prompt=(
+                    f"Audio transcription request ({mime_type}, "
+                    f"{len(audio)} bytes)."
+                ),
+            )
+        return result
+
+    async def synthesize_speech(
+        self,
+        provider_name: str,
+        model: str,
+        text: str,
+        voice: str,
+        response_format: str = "mp3",
+        *,
+        record_history: bool = True,
+    ) -> SpeechGenerationResult:
+        supported_formats = {"aac", "flac", "mp3", "opus", "pcm", "wav"}
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 10_000:
+            raise ValueError("Speech text must contain 1 to 10,000 characters.")
+        if not isinstance(voice, str) or not 1 <= len(voice.strip()) <= 128:
+            raise ValueError("Voice must contain 1 to 128 characters.")
+        if response_format not in supported_formats:
+            raise ValueError("Unsupported speech response format.")
+
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        if type(provider).synthesize_speech is BaseProvider.synthesize_speech:
+            raise ValueError(
+                f"Provider does not support speech generation: {provider_name}"
+            )
+
+        start_time = time.perf_counter()
+        try:
+            if not await provider.is_available():
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+
+            raw_result = await provider.synthesize_speech(
+                model=model,
+                text=text,
+                voice=voice,
+                response_format=response_format,
+            )
+            audio = raw_result.get("audio")
+            mime_type = raw_result.get("mime_type")
+            if not isinstance(audio, bytes) or not 1 <= len(audio) <= 10_000_000:
+                raise ValueError("Provider returned invalid or oversized audio data.")
+            if not isinstance(mime_type, str) or not mime_type.startswith("audio/"):
+                raise ValueError("Provider returned an invalid audio MIME type.")
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = SpeechGenerationResult(
+                success=True,
+                provider=provider.provider_name,
+                model_id=raw_result.get("model", model),
+                audio_base64=base64.b64encode(audio).decode("ascii"),
+                mime_type=mime_type,
+                audio_bytes=len(audio),
+                execution_time_ms=elapsed_ms,
+                metadata={
+                    "provider_metadata": (
+                        raw_result.get("provider_metadata")
+                        if isinstance(raw_result.get("provider_metadata"), dict)
+                        else {}
+                    ),
+                },
+            )
+        except Exception as error:
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = SpeechGenerationResult(
+                success=False,
+                provider=provider.provider_name,
+                model_id=model,
+                execution_time_ms=elapsed_ms,
+                error=str(error),
+            )
+
+        if record_history:
+            summary = ExecutionResult(
+                success=result.success,
+                provider=result.provider,
+                model_id=result.model_id,
+                response=(
+                    f"Generated speech audio ({result.mime_type}, "
+                    f"{result.audio_bytes} bytes)."
+                    if result.success else ""
+                ),
+                execution_time_ms=result.execution_time_ms,
+                metadata=result.metadata,
+                error=result.error,
+            )
+            self._record_execution(result=summary, prompt=text)
+        return result
+
+    async def generate_video(
+        self,
+        provider_name: str,
+        model: str,
+        prompt: str,
+        *,
+        negative_prompt: list[str] | None = None,
+        num_frames: int = 17,
+        num_inference_steps: int = 30,
+        guidance_scale: float = 5.0,
+        seed: int | None = None,
+        record_history: bool = True,
+    ) -> VideoGenerationResult:
+        if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 10_000:
+            raise ValueError("Video prompt must contain 1 to 10,000 characters.")
+        if (
+            not isinstance(num_frames, int)
+            or isinstance(num_frames, bool)
+            or not 1 <= num_frames <= 81
+        ):
+            raise ValueError("num_frames must be between 1 and 81.")
+        if (
+            not isinstance(num_inference_steps, int)
+            or isinstance(num_inference_steps, bool)
+            or not 1 <= num_inference_steps <= 50
+        ):
+            raise ValueError("num_inference_steps must be between 1 and 50.")
+        if (
+            isinstance(guidance_scale, bool)
+            or not isinstance(guidance_scale, (int, float))
+            or not math.isfinite(guidance_scale)
+            or not 0 <= guidance_scale <= 20
+        ):
+            raise ValueError("guidance_scale must be between 0 and 20.")
+        if seed is not None and (
+            not isinstance(seed, int)
+            or isinstance(seed, bool)
+            or not 0 <= seed <= 2_147_483_647
+        ):
+            raise ValueError("seed must be between 0 and 2147483647.")
+        if negative_prompt is not None and (
+            not isinstance(negative_prompt, list)
+            or len(negative_prompt) > 5
+            or any(
+                not isinstance(item, str)
+                or not 1 <= len(item.strip()) <= 1000
+                for item in negative_prompt
+            )
+        ):
+            raise ValueError("negative_prompt must contain up to five bounded strings.")
+
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        if type(provider).generate_video is BaseProvider.generate_video:
+            raise ValueError(f"Provider does not support video generation: {provider_name}")
+
+        start_time = time.perf_counter()
+        try:
+            if not await provider.is_available():
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+
+            raw_result = await provider.generate_video(
+                model=model,
+                prompt=prompt,
+                negative_prompt=negative_prompt,
+                num_frames=num_frames,
+                num_inference_steps=num_inference_steps,
+                guidance_scale=guidance_scale,
+                seed=seed,
+            )
+            video = raw_result.get("video")
+            mime_type = raw_result.get("mime_type")
+            if not isinstance(video, bytes) or not 1 <= len(video) <= 20_000_000:
+                raise ValueError("Provider returned invalid or oversized video data.")
+            if not isinstance(mime_type, str) or not mime_type.startswith("video/"):
+                raise ValueError("Provider returned an invalid video MIME type.")
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = VideoGenerationResult(
+                success=True,
+                provider=provider.provider_name,
+                model_id=raw_result.get("model", model),
+                video_base64=base64.b64encode(video).decode("ascii"),
+                mime_type=mime_type,
+                video_bytes=len(video),
+                execution_time_ms=elapsed_ms,
+                metadata={
+                    "provider_metadata": (
+                        raw_result.get("provider_metadata")
+                        if isinstance(raw_result.get("provider_metadata"), dict)
+                        else {}
+                    ),
+                },
+            )
+        except Exception as error:
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            result = VideoGenerationResult(
+                success=False,
+                provider=provider.provider_name,
+                model_id=model,
+                execution_time_ms=elapsed_ms,
+                error=str(error),
+            )
+
+        if record_history:
+            summary = ExecutionResult(
+                success=result.success,
+                provider=result.provider,
+                model_id=result.model_id,
+                response=(
+                    f"Generated video ({result.mime_type}, "
+                    f"{result.video_bytes} bytes)."
+                    if result.success else ""
+                ),
+                execution_time_ms=result.execution_time_ms,
+                metadata=result.metadata,
+                error=result.error,
+            )
+            self._record_execution(result=summary, prompt=prompt)
+        return result
+
+    @staticmethod
+    def _normalize_embeddings(raw_embeddings: Any) -> list[list[float]]:
+        if not isinstance(raw_embeddings, list) or not 1 <= len(raw_embeddings) <= 20:
+            raise ValueError("Provider returned an invalid embedding count.")
+        vectors: list[list[float]] = []
+        dimensions = None
+        for vector in raw_embeddings:
+            if not isinstance(vector, list) or not 1 <= len(vector) <= 8192:
+                raise ValueError("Provider returned an invalid embedding vector.")
+            if dimensions is None:
+                dimensions = len(vector)
+            elif len(vector) != dimensions:
+                raise ValueError("Provider returned inconsistent embedding dimensions.")
+
+            normalized = []
+            for value in vector:
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                ):
+                    raise ValueError("Provider returned a non-numeric embedding value.")
+                normalized.append(float(value))
+            vectors.append(normalized)
+        return vectors
+
+
+provider_manager = ProviderManager()

@@ -1,0 +1,83 @@
+
+from pathlib import Path
+
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+DATABASE_PATH = Path(__file__).resolve().parents[2] / "nads.db"
+DATABASE_URL = f"sqlite:///{DATABASE_PATH.as_posix()}"
+
+class Base(DeclarativeBase):
+    pass
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+)
+
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+)
+
+def get_db():
+    db = SessionLocal()
+
+    try:
+        yield db
+    finally:
+        db.close()
+
+def create_database():
+    from app.database.models.agent_job import AgentJob
+    from app.database.models.development_session import DevelopmentSession
+    from app.database.models.dependency_environment import DependencyEnvironment
+    from app.database.models.model_record import StoredModel
+    from app.database.models.discovery_history import DiscoveryHistory
+    from app.database.models.model_change_event import ModelChangeEvent
+    from app.database.models.model_alert import ModelAlert
+    from app.database.models.execution_history import ExecutionHistory
+    from app.database.models.benchmark_run import BenchmarkRun
+    from app.database.models.collaboration_run import CollaborationRun
+    from app.database.models.resource_snapshot import ResourceSnapshot
+
+    Base.metadata.create_all(bind=engine)
+    upgrade_model_record_schema(engine)
+    upgrade_agent_job_schema(engine)
+
+
+def upgrade_agent_job_schema(target_engine):
+    """Add durable result storage to older agent-job tables without rewriting rows."""
+    inspector = inspect(target_engine)
+    if "agent_jobs" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("agent_jobs")}
+    if "result" not in columns:
+        with target_engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE agent_jobs ADD COLUMN result JSON")
+
+
+def upgrade_model_record_schema(target_engine):
+    """Add nullable model fields to existing SQLite databases safely."""
+
+    inspector = inspect(target_engine)
+    if "models" not in inspector.get_table_names():
+        return
+
+    existing_columns = {
+        column["name"]
+        for column in inspector.get_columns("models")
+    }
+    missing_columns = {
+        "api_endpoint": "VARCHAR(2048)",
+        "cost_per_million_input_tokens": "FLOAT",
+        "cost_per_million_output_tokens": "FLOAT",
+    }
+
+    with target_engine.begin() as connection:
+        for column_name, column_type in missing_columns.items():
+            if column_name not in existing_columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE models ADD COLUMN {column_name} {column_type}"
+                )

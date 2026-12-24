@@ -1,0 +1,937 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+
+import app.api.agents as agents_api
+import app.api.workspaces as workspaces_api
+import app.main as main
+from app.database.agent_job_repository import AgentJobRepository
+from app.database.collaboration_repository import CollaborationRepository
+from app.database.models.agent_job import AgentJob
+from app.database.models.collaboration_run import CollaborationRun
+from app.database.connection import upgrade_agent_job_schema
+from app.database.development_session_repository import DevelopmentSessionRepository
+from app.database.models.development_session import DevelopmentSession
+from app.orchestration.agent_job_worker import AgentJobWorker
+from app.orchestration.collaboration_engine import CollaborationEngine
+from app.schemas.execution import ExecutionResult
+from app.workspaces.service import WorkspaceService
+
+
+@pytest.fixture
+def sessions(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'jobs.db').as_posix()}")
+    AgentJob.__table__.create(engine)
+    CollaborationRun.__table__.create(engine)
+    DevelopmentSession.__table__.create(engine)
+    yield sessionmaker(bind=engine)
+    engine.dispose()
+
+
+def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
+    repo = AgentJobRepository(sessions)
+    first = repo.enqueue({"task": "First"})
+    second = repo.enqueue({"task": "Second"})
+    assert repo.cancel(second["job_id"])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(lambda _: repo.claim_next(0), range(2)))
+    assert claims.count(None) == 1
+    assert (first["job_id"], {"task": "First"}) in claims
+    assert not repo.cancel(first["job_id"])
+    repo.recover_expired()
+    repo.finish(first["job_id"], "completed")
+    assert repo.get(first["job_id"])["status"] == "interrupted"
+    assert repo.get(second["job_id"])["status"] == "cancelled"
+    assert repo.claim_next(60) is None
+
+
+def test_agent_job_result_column_migration_preserves_queued_rows(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'old-jobs.db').as_posix()}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE agent_jobs (job_id VARCHAR(32) PRIMARY KEY, status VARCHAR(20) NOT NULL, "
+            "payload JSON NOT NULL, created_at VARCHAR(40) NOT NULL, started_at VARCHAR(40), "
+            "finished_at VARCHAR(40), expires_at VARCHAR(40), run_id VARCHAR(32), error VARCHAR(250))"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO agent_jobs (job_id, status, payload, created_at) "
+            "VALUES ('existing-job', 'queued', '{\"task\":\"preserved\"}', '2026-12-23T00:00:00+00:00')"
+        )
+    upgrade_agent_job_schema(engine)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM agent_jobs")) == 1
+        assert connection.scalar(text("SELECT result FROM agent_jobs WHERE job_id='existing-job'")) is None
+    assert "result" in {column["name"] for column in inspect(engine).get_columns("agent_jobs")}
+    engine.dispose()
+
+
+def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "test-viewer")
+    jobs = AgentJobRepository(sessions)
+    runs = CollaborationRepository(sessions, initializer=lambda: None)
+    monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(agents_api, "collaboration_repository", runs)
+    monkeypatch.setattr(agents_api.provider_manager, "get_provider", lambda name: object())
+    calls = []
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            provider=kwargs["provider_name"],
+            model_id=kwargs["model"],
+            response="Mock result.",
+        )
+
+    monkeypatch.setattr(agents_api.provider_manager, "generate", generate)
+    app = FastAPI()
+    app.include_router(agents_api.router)
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer test-admin"}
+    viewer = {"Authorization": "Bearer test-viewer"}
+    payload = {
+        "task": "Plan a local notes application",
+        "agents": [
+            {"role": "designer", "provider": "ollama", "model": "test-a"},
+            {"role": "reviewer", "provider": "ollama", "model": "test-b"},
+        ],
+        "record_history": False,
+    }
+    assert client.post("/api/v1/agents/jobs", json=payload, headers=viewer).status_code == 403
+    submitted = client.post("/api/v1/agents/jobs", json=payload, headers=admin)
+    assert submitted.status_code == 202
+    job_id = submitted.json()["job_id"]
+    assert calls == []
+    assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
+    assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
+
+    engine = CollaborationEngine(agents_api.provider_manager, runs)
+    worker = AgentJobWorker(AgentJobRepository(sessions), engine)
+    assert asyncio.run(worker.run_next()) is True
+    assert asyncio.run(worker.run_next()) is False
+    assert len(calls) == 3
+    assert all(call["record_history"] is False for call in calls)
+    job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
+    assert job["status"] == "completed"
+    assert job["run_id"] == job_id
+    assert job["result"]["status"] == "completed"
+    run = client.get(f"/api/v1/agents/collaborations/{job_id}", headers=viewer)
+    assert run.json()["status"] == "completed"
+    assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=admin).status_code == 409
+
+
+def test_main_lifespan_processes_job_with_offline_dependencies(sessions, monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    jobs = AgentJobRepository(sessions)
+    runs = CollaborationRepository(sessions, initializer=lambda: None)
+    events = []
+
+    async def start():
+        events.append("scheduler started")
+
+    async def stop():
+        events.append("scheduler stopped")
+
+    async def generate(**kwargs):
+        return ExecutionResult(
+            provider=kwargs["provider_name"], model_id=kwargs["model"], response="Mock result",
+        )
+
+    job = jobs.enqueue({
+        "task": "Design a note taking app",
+        "agents": [
+            {"role": "planner", "provider": "ollama", "model": "test"},
+            {"role": "reviewer", "provider": "ollama", "model": "test"},
+        ],
+        "synthesizer_provider": "ollama",
+        "synthesizer_model": "test",
+        "record_history": False,
+    })
+    monkeypatch.setattr(main, "hydrate_model_registry", lambda: 0)
+    monkeypatch.setattr(main, "collaboration_repository", runs)
+    monkeypatch.setattr(main, "agent_job_repository", jobs)
+    monkeypatch.setattr(main, "development_session_repository", DevelopmentSessionRepository(sessions))
+    monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(agents_api.provider_manager, "generate", generate)
+    monkeypatch.setattr(main, "collaboration_engine", CollaborationEngine(agents_api.provider_manager, runs))
+    monkeypatch.setattr(main.discovery_scheduler, "start", start)
+    monkeypatch.setattr(main.discovery_scheduler, "stop", stop)
+    with TestClient(main.app) as client:
+        assert client.get("/health").json()["status"] == "healthy"
+        deadline = monotonic() + 4
+        url = f"/api/v1/agents/jobs/{job['job_id']}"
+        while monotonic() < deadline:
+            result = client.get(url, headers={"Authorization": "Bearer test-admin"})
+            if result.json()["status"] == "completed":
+                break
+            sleep(0.02)
+        assert result.json()["status"] == "completed"
+    assert events == ["scheduler started", "scheduler stopped"]
+
+
+def test_queued_workspace_repair_pins_snapshot_and_persists_outcome(
+    sessions, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "test-viewer")
+    jobs = AgentJobRepository(sessions)
+    runs = CollaborationRepository(sessions, initializer=lambda: None)
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Queued repair")
+    service.write_file(workspace["workspace_id"], "tool.py", "VALUE = 1\n")
+    service.write_file(workspace["workspace_id"], "tests/test_tool.py", "# mocked test\n")
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings", lambda: ("docker", "image", "host"))
+    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-admin"}
+    body = {
+        "paths": ["tool.py", "tests/test_tool.py"],
+        "path": "tool.py",
+        "provider": "ollama",
+        "model": "local-model",
+    }
+    queued = client.post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/test-runs/repair/jobs",
+        json=body,
+        headers=headers,
+    )
+    assert queued.status_code == 202
+    job_id = queued.json()["job_id"]
+    assert jobs.get(job_id)["status"] == "queued"
+
+    seen = []
+
+    async def repair_handler(payload):
+        seen.append(payload)
+        return {"status": "proposed", "proposal": {"path": "tool.py"}}
+
+    worker = AgentJobWorker(
+        jobs,
+        CollaborationEngine(agents_api.provider_manager, runs),
+        workspace_repair_handler=repair_handler,
+    )
+    assert asyncio.run(worker.run_next())
+    completed = jobs.get(job_id)
+    assert completed["status"] == "completed"
+    assert completed["result"]["status"] == "proposed"
+    assert completed["result"]["proposals"] == [{"path": "tool.py"}]
+    assert seen[0]["snapshot"] == {
+        "tool.py": "VALUE = 1\n", "tests/test_tool.py": "# mocked test\n",
+    }
+    with sessions() as db:
+        stored_job = db.get(AgentJob, job_id)
+        assert "snapshot" not in stored_job.payload
+
+
+def test_persistent_development_session_tracks_dependencies_pause_resume_and_repair(
+    sessions, monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "test-viewer")
+    jobs = AgentJobRepository(sessions)
+    session_repo = DevelopmentSessionRepository(sessions)
+    runs = CollaborationRepository(sessions, initializer=lambda: None)
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Development session")
+    service.write_file(workspace["workspace_id"], "tool.py", "VALUE = 1\n")
+    service.write_file(workspace["workspace_id"], "tests/test_tool.py", "# mocked test\n")
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", session_repo)
+    monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings", lambda: ("docker", "image", "host"))
+    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer test-admin"}
+    viewer = {"Authorization": "Bearer test-viewer"}
+    base_url = f"/api/v1/workspaces/{workspace['workspace_id']}/sessions"
+    created = client.post(
+        base_url,
+        headers=admin,
+        json={
+            "objective": "Implement and verify a small tool.",
+            "requirements": ["Keep changes reviewable."],
+            "tasks": [
+                {"task_id": "implement", "title": "Implement the function"},
+                {"task_id": "verify", "title": "Repair against tests", "depends_on": ["implement"]},
+            ],
+        },
+    )
+    assert created.status_code == 201
+    session_id = created.json()["session_id"]
+    assert created.json()["status"] == "active"
+    assert client.get(base_url, headers=viewer).json()["count"] == 1
+    assert client.post(
+        f"{base_url}/{session_id}/tasks/verify/repair-jobs",
+        headers=admin,
+        json={"paths": ["tool.py", "tests/test_tool.py"], "path": "tool.py", "provider": "ollama", "model": "mock"},
+    ).status_code == 409
+
+    repair_body = {
+        "paths": ["tool.py", "tests/test_tool.py"],
+        "path": "tool.py",
+        "provider": "ollama",
+        "model": "mock",
+    }
+    task_url = f"{base_url}/{session_id}/tasks/implement/repair-jobs"
+    queued = client.post(task_url, headers=admin, json=repair_body)
+    assert queued.status_code == 202
+    job_id = queued.json()["job_id"]
+
+    async def repair_handler(payload):
+        assert payload["session_id"] == session_id
+        assert payload["session_task_id"] == "implement"
+        current = service.read_file(workspace["workspace_id"], "tool.py")
+        proposal = service.propose_file_change(
+            workspace["workspace_id"], "tool.py", "VALUE = 2\n",
+            expected_sha256=current["sha256"],
+        )
+        return {"status": "proposed", "proposal": proposal}
+
+    worker = AgentJobWorker(
+        jobs,
+        CollaborationEngine(agents_api.provider_manager, runs),
+        workspace_repair_handler=repair_handler,
+        development_session_repository=session_repo,
+    )
+    assert asyncio.run(worker.run_next())
+    session = client.get(f"{base_url}/{session_id}", headers=viewer).json()
+    assert session["tasks"][0]["status"] == "review_required"
+    assert session["tasks"][1]["depends_on"] == ["implement"]
+    assert session["logs"][-1]["event"] == "task_review_required"
+
+    dependent = client.post(
+        f"{base_url}/{session_id}/tasks/verify/repair-jobs",
+        headers=admin,
+        json=repair_body,
+    )
+    assert dependent.status_code == 409
+    proposal_id = session["tasks"][0]["result"]["proposals"][0]["proposal_id"]
+    assert client.post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/proposals/{proposal_id}/apply",
+        headers=admin,
+    ).status_code == 200
+    completed_review = client.post(
+        f"{base_url}/{session_id}/tasks/implement/complete-review", headers=admin,
+    )
+    assert completed_review.status_code == 200
+    assert completed_review.json()["tasks"][0]["status"] == "completed"
+    dependent = client.post(
+        f"{base_url}/{session_id}/tasks/verify/repair-jobs",
+        headers=admin,
+        json=repair_body,
+    )
+    assert dependent.status_code == 202
+    paused = client.post(f"{base_url}/{session_id}/pause", headers=admin)
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert jobs.get(dependent.json()["job_id"])["status"] == "cancelled"
+    resumed = client.post(f"{base_url}/{session_id}/resume", headers=admin)
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "active"
+    cancelled = client.post(f"{base_url}/{session_id}/cancel", headers=admin)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+
+def test_provider_generated_session_plan_is_validated_and_persisted(sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Planned project", "Build a local Python CLI.")
+    session_repo = DevelopmentSessionRepository(sessions)
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", session_repo)
+    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings", lambda: object())
+    calls = []
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            success=True,
+            provider="ollama",
+            model_id="qwen3.5:9b",
+            response='''{"objective":"Build a tested CLI","requirements":["Use Python"],"tasks":[
+              {"task_id":"requirements","title":"Analyze requirements","description":"","task_type":"requirements_analysis","agent_role":"project_manager","depends_on":[],"requirement_ids":[],"target_paths":[]},
+              {"task_id":"architecture","title":"Plan architecture","description":"","task_type":"architecture","agent_role":"architect","depends_on":["requirements"],"requirement_ids":[],"target_paths":[]},
+              {"task_id":"implementation","title":"Implement CLI and tests","description":"","task_type":"implementation","agent_role":"developer","depends_on":["architecture"],"requirement_ids":["R1"],"target_paths":["cli.py","tests/test_cli.py"]},
+              {"task_id":"dependencies","title":"Inspect dependencies","description":"","task_type":"dependency_inspection","agent_role":"project_manager","depends_on":["architecture"],"requirement_ids":[],"target_paths":[]},
+              {"task_id":"initial_test","title":"Test CLI","description":"","task_type":"isolated_test","agent_role":"tester","depends_on":["implementation","dependencies"],"requirement_ids":["R1"],"target_paths":[]},
+              {"task_id":"repair","title":"Repair failures","description":"","task_type":"debug_repair","agent_role":"debugger","depends_on":["initial_test"],"requirement_ids":[],"target_paths":[]},
+              {"task_id":"docs","title":"Document CLI","description":"","task_type":"documentation","agent_role":"documentation_agent","depends_on":["final_test"],"requirement_ids":["R1"],"target_paths":["README.md"]},
+              {"task_id":"final_test","title":"Final isolated tests","description":"","task_type":"isolated_test","agent_role":"tester","depends_on":["repair"],"requirement_ids":["R1"],"target_paths":[]},
+              {"task_id":"validate","title":"Validate requirements","description":"","task_type":"requirement_validation","agent_role":"project_manager","depends_on":["requirements","architecture","implementation","dependencies","initial_test","repair","final_test","docs"],"requirement_ids":[],"target_paths":[]}]}''',
+            execution_time_ms=12.0,
+        )
+
+    monkeypatch.setattr(workspaces_api.provider_manager, "generate", fake_generate)
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    client = TestClient(app)
+    response = client.post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
+        headers={"Authorization": "Bearer test-admin"},
+        json={
+            "provider": "ollama", "model": "qwen3.5:9b", "objective": "Build a tested CLI",
+            "requirements": ["Use Python"], "auto_run": True,
+        },
+    )
+
+    assert response.status_code == 201
+    planner = response.json()["planner"]
+    assert planner["provider"] == "ollama" and planner["model"] == "qwen3.5:9b"
+    assert planner["validation_attempts"] == 2 and planner["deterministic_repair_applied"] is True
+    assert planner["usage"]["calls"] == 2
+    assert planner["usage"]["estimated_tokens_reserved"] > 0
+    assert planner["usage"]["api_cost_usd"] == 0.0
+    assert len(response.json()["session"]["tasks"]) == 9
+    assert response.json()["session"]["tasks"][1]["depends_on"] == ["requirements"]
+    implementation = next(task for task in response.json()["session"]["tasks"] if task["task_id"] == "implementation")
+    assert implementation["requirement_ids"] == ["R1"]
+    assert implementation["execution"]["test_paths"] == ["cli.py", "tests/test_cli.py"]
+    assert implementation["execution"]["source_paths"] == ["cli.py"]
+    assert response.json()["session"]["requirement_validation"][0]["status"] == "blocked"
+    assert calls[0]["record_history"] is False
+    assert calls[0]["format"]["required"] == ["objective", "requirements", "tasks"]
+
+
+def test_provider_generated_session_plan_rejects_invalid_dependencies(monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Invalid plan", "Build a tool.")
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    calls = []
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            success=True, provider="ollama", model_id="mock",
+            response=(
+                '{"objective":"Build a tool","requirements":[],"tasks":['
+                '{"task_id":"one","title":"One","description":"","depends_on":["missing"]}]}'
+            ),
+            execution_time_ms=1.0,
+        )
+
+    monkeypatch.setattr(workspaces_api.provider_manager, "generate", fake_generate)
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    response = TestClient(app).post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
+        headers={"Authorization": "Bearer test-admin"},
+        json={"provider": "ollama", "model": "mock", "objective": "Build a tool."},
+    )
+    assert response.status_code == 502
+    assert len(calls) == 2
+    assert "failed validation" in calls[1]["prompt"]
+
+
+def test_generated_requirement_aliases_are_normalized_to_session_ids():
+    from app.api.workspaces import _normalize_generated_target_paths, _normalize_requirement_links
+
+    generated = {"requirements": ["Persistent storage", "Reject blank titles"], "tasks": [
+        {"requirement_ids": ["requirement-0", "requirement-1"]},
+    ]}
+    _normalize_requirement_links(generated)
+    assert generated["tasks"][0]["requirement_ids"] == ["R1", "R2"]
+    generated["tasks"][0]["target_paths"] = ["./src/app.py", "tests/test_app.py"]
+    _normalize_generated_target_paths(generated)
+    assert generated["tasks"][0]["target_paths"] == ["src/app.py", "tests/test_app.py"]
+
+
+def test_incomplete_but_repairable_plan_gets_missing_lifecycle_stages():
+    from app.api.workspaces import DevelopmentSessionCreateRequest, _complete_incomplete_lifecycle_plan
+
+    plan = DevelopmentSessionCreateRequest.model_validate({
+        "objective": "Build a tested app", "requirements": ["Persist tasks"], "tasks": [
+            {"task_id": "req", "title": "Analyze brief", "task_type": "requirements_analysis",
+             "depends_on": [], "requirement_ids": [], "target_paths": []},
+            {"task_id": "impl", "title": "Implement app", "task_type": "implementation",
+             "depends_on": ["req"], "requirement_ids": ["R1"],
+             "target_paths": ["app.py", "tests/test_app.py"]},
+            {"task_id": "test", "title": "Test app", "task_type": "isolated_test",
+             "depends_on": ["impl"], "requirement_ids": ["R1"], "target_paths": ["tests/test_app.py"]},
+            {"task_id": "docs", "title": "Document app", "task_type": "documentation",
+             "depends_on": ["test"], "requirement_ids": [], "target_paths": ["README.md"]},
+        ],
+    })
+    repaired = _complete_incomplete_lifecycle_plan(plan)
+    workspaces_api._validate_lifecycle_plan(repaired)
+    kinds = [task.task_type for task in repaired.tasks]
+    assert "architecture" in kinds and "debug_repair" in kinds
+    assert kinds.count("isolated_test") >= 2 and "requirement_validation" in kinds
+
+
+def test_session_requires_passing_task_evidence_before_completion(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(
+        "b" * 32,
+        "Build a validated tool.",
+        ["The tool rejects malformed input."],
+        [{
+            "task_id": "validate-input",
+            "title": "Implement and test input validation",
+            "description": "",
+            "depends_on": [],
+            "requirement_ids": [],
+        }],
+    )
+    assert repository.queue_task(session["session_id"], "validate-input", "c" * 32)
+    assert repository.start_task(session["session_id"], "validate-input", "c" * 32)
+    repository.finish_task(
+        session["session_id"], "validate-input", "c" * 32, "completed",
+        result={
+            "status": "already_passing",
+            "initial_test": {"status": "passed"},
+            "tested_paths": ["src/cli.py", "tests/test_cli.py"],
+            "repaired_paths": ["src/cli.py"],
+        },
+    )
+    waiting = repository.get(session["session_id"])
+    assert waiting["status"] == "validation_required"
+    assert waiting["requirement_validation"][0]["status"] == "unverified"
+
+    completed, error = repository.link_requirement_task(
+        session["session_id"], "R1", "validate-input",
+    )
+    assert error is None
+    assert completed["status"] == "completed"
+    assert completed["requirement_validation"][0]["status"] == "validated"
+    assert completed["requirement_validation"][0]["evidence"][0]["test_status"] == "passed"
+    assert completed["requirement_validation"][0]["evidence"][0]["tested_paths"] == [
+        "src/cli.py", "tests/test_cli.py",
+    ]
+
+
+def test_generic_isolated_test_task_contributes_requirement_evidence(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("d" * 32, "Implement and test a feature.", ["The feature works."], [
+        {"task_id": "implementation", "title": "Implement", "requirement_ids": ["R1"], "depends_on": []},
+        {"task_id": "test", "title": "Run isolated tests", "task_type": "isolated_test",
+         "requirement_ids": ["R1"], "depends_on": ["implementation"]},
+    ])
+    assert repository.queue_task(session["session_id"], "implementation", "e" * 32)
+    assert repository.start_task(session["session_id"], "implementation", "e" * 32)
+    repository.finish_task(session["session_id"], "implementation", "e" * 32, "completed")
+    assert repository.queue_task(session["session_id"], "test", "f" * 32)
+    assert repository.start_task(session["session_id"], "test", "f" * 32)
+    repository.finish_task(
+        session["session_id"], "test", "f" * 32, "completed",
+        result={"task_type": "isolated_test", "status": "completed",
+                "tested_paths": ["app.py", "tests/test_app.py"],
+                "initial_test": {"status": "passed", "exit_code": 0}},
+    )
+    completed = repository.get(session["session_id"])
+    assert completed["requirement_validation"][0]["status"] == "validated"
+    assert completed["status"] == "completed"
+
+
+def test_requirement_validator_does_not_block_its_own_evidence(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("d" * 32, "Build a tested feature.", ["The feature works."], [
+        {"task_id": "implementation", "task_type": "implementation", "requirement_ids": ["R1"],
+         "depends_on": []},
+        {"task_id": "test", "task_type": "isolated_test", "requirement_ids": ["R1"],
+         "depends_on": ["implementation"]},
+        {"task_id": "validate", "task_type": "requirement_validation", "requirement_ids": ["R1"],
+         "depends_on": ["test"]},
+    ])
+    repository.queue_task(session["session_id"], "implementation", "a" * 32)
+    repository.start_task(session["session_id"], "implementation", "a" * 32)
+    repository.finish_task(session["session_id"], "implementation", "a" * 32, "completed")
+    repository.queue_task(session["session_id"], "test", "b" * 32)
+    repository.start_task(session["session_id"], "test", "b" * 32)
+    repository.finish_task(session["session_id"], "test", "b" * 32, "completed", result={
+        "task_type": "isolated_test", "status": "completed", "initial_test": {"status": "passed"},
+        "tested_paths": ["app.py", "tests/test_app.py"],
+    })
+    repository.queue_task(session["session_id"], "validate", "c" * 32)
+    repository.start_task(session["session_id"], "validate", "c" * 32)
+    current = repository.get(session["session_id"])
+    assert current["requirement_validation"][0]["status"] == "validated"
+    assert all(item["task_id"] != "validate" for item in current["requirement_validation"][0]["evidence"])
+
+
+@pytest.mark.parametrize("action,expected_session,expected_task", [
+    ("pause", "paused", "pending"),
+    ("cancel", "cancelled", "cancelled"),
+])
+def test_running_development_job_can_be_paused_or_cancelled(sessions, action, expected_session, expected_task):
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("e" * 32, "Run a local planning task.", [], [{
+        "task_id": "planning", "task_type": "requirements_analysis", "agent_role": "project_manager",
+        "title": "Analyze requirements", "depends_on": [],
+    }])
+    repository.configure_auto_run(session["session_id"], {"test_paths": [], "source_paths": []}, 2)
+    payload = {"task": "Analyze project requirements", "job_type": "workspace_development_task", "workspace_id": session["workspace_id"],
+               "session_id": session["session_id"], "session_task_id": "planning",
+               "task_type": "requirements_analysis", "session_task": {"task_id": "planning"}}
+    job_id = jobs.enqueue(payload)["job_id"]
+    assert repository.queue_task(session["session_id"], "planning", job_id)
+    started = asyncio.Event()
+    blocked = asyncio.Event()
+
+    async def handler(_payload):
+        started.set()
+        await blocked.wait()
+        return {"status": "completed"}
+
+    worker = AgentJobWorker(jobs, engine=object(), development_session_repository=repository,
+                            workspace_task_handler=handler)
+
+    async def exercise():
+        running = asyncio.create_task(worker.run_next())
+        await asyncio.wait_for(started.wait(), 2)
+        assert await worker.cancel_session_task(job_id, action)
+        await running
+
+    asyncio.run(exercise())
+    current = repository.get(session["session_id"])
+    assert current["status"] == expected_session
+    assert current["tasks"][0]["status"] == expected_task
+    assert jobs.get(job_id)["status"] == ("interrupted" if action == "pause" else "cancelled")
+    if action == "pause":
+        assert current["tasks"][0]["attempts"] == 0
+
+
+def test_session_cannot_link_failed_or_unverified_task_as_requirement_evidence(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(
+        "d" * 32,
+        "Build a safe tool.",
+        ["The tool validates input."],
+        [{
+            "task_id": "implement", "title": "Implement", "description": "", "depends_on": [],
+            "requirement_ids": ["R1"],
+        }],
+    )
+    repository.queue_task(session["session_id"], "implement", "e" * 32)
+    repository.start_task(session["session_id"], "implement", "e" * 32)
+    repository.finish_task(
+        session["session_id"], "implement", "e" * 32, "failed",
+        result={"status": "repair_not_validated", "attempts": [{"status": "failed"}]},
+    )
+    updated, error = repository.link_requirement_task(session["session_id"], "R1", "implement")
+    assert updated["requirement_validation"][0]["status"] == "failed"
+    assert "passing isolated test evidence" in error
+
+
+def test_session_retry_budget_escalates_repeated_failures(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(
+        "f" * 32,
+        "Implement a validated function.",
+        [],
+        [{
+            "task_id": "implement", "title": "Implement", "description": "", "depends_on": [],
+            "max_attempts": 1,
+        }],
+    )
+    assert repository.queue_task(session["session_id"], "implement", "1" * 32)
+    assert repository.start_task(session["session_id"], "implement", "1" * 32)
+    repository.finish_task(
+        session["session_id"], "implement", "1" * 32, "failed",
+        error="Isolated validation failed.",
+    )
+    updated = repository.get(session["session_id"])
+    assert updated["tasks"][0]["status"] == "blocked"
+    assert updated["tasks"][0]["attempts"] == 1
+    assert updated["tasks"][0]["error"] == "Retry limit reached; operator review is required."
+    assert updated["logs"][-1]["event"] == "task_escalated"
+    assert repository.can_queue_task(session["session_id"], "implement")[0] is False
+
+
+def test_repair_diagnosis_and_ineffective_outcome_are_persisted(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("e" * 32, "Repair a small program.", [], [{
+        "task_id": "repair", "title": "Repair failure", "description": "",
+        "task_type": "debug_repair", "depends_on": [], "max_attempts": 2,
+    }])
+    job_id = "a" * 32
+    assert repository.queue_task(session["session_id"], "repair", job_id)
+    assert repository.start_task(session["session_id"], "repair", job_id)
+    assert repository.record_repair_diagnosis(session["session_id"], "repair", job_id, {
+        "failure_fingerprint": "f" * 64, "failure_category": "compile_or_type",
+        "repair_strategy": "repair_first_compiler_location", "diagnosis": "Missing public type.",
+        "model_id": "ollama:qwen3.5:9b",
+    })
+    repository.finish_task(session["session_id"], "repair", job_id, "failed", result={
+        "failure_fingerprint": "f" * 64, "repair_strategy": "repair_first_compiler_location",
+        "repair_outcome": "unchanged", "unchanged_paths": ["src/lib.rs"],
+    }, error="Repair was unchanged.")
+    updated = repository.get(session["session_id"])
+    history = updated["tasks"][0]["repair_history"]
+    assert history[0]["diagnosis"] == "Missing public type."
+    assert history[0]["failure_fingerprint"] == "f" * 64
+    assert history[0]["repair_outcome"] == "unchanged"
+    assert updated["logs"][-1]["event"] == "task_failed"
+
+
+def test_repair_review_log_persists_explicit_proposal_intervention(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("b" * 32, "Repair and review.", [], [{
+        "task_id": "repair", "title": "Repair failure", "description": "",
+        "task_type": "debug_repair", "depends_on": [], "max_attempts": 2,
+    }])
+    job_id = "c" * 32
+    assert repository.queue_task(session["session_id"], "repair", job_id)
+    assert repository.start_task(session["session_id"], "repair", job_id)
+    repository.record_repair_diagnosis(session["session_id"], "repair", job_id, {
+        "failure_fingerprint": "1" * 64, "failure_category": "syntax",
+        "repair_strategy": "repair_first_compiler_location", "diagnosis": "Fix a parse error.",
+        "model_id": "ollama:qwen3.5:9b",
+    })
+    repository.finish_task(session["session_id"], "repair", job_id, "review_required", result={
+        "proposals": [{"proposal_id": "p" * 32, "path": "src/main.rs", "status": "proposed"}],
+        "failure_fingerprint": "1" * 64, "repair_strategy": "repair_first_compiler_location",
+        "repair_outcome": "proposed",
+    })
+    updated, completed = repository.complete_reviewed_task(session["session_id"], "repair")
+    assert completed
+    intervention = updated["tasks"][0]["repair_history"][0]["operator_intervention"]
+    assert intervention == {"type": "proposal_approval", "proposal_ids": ["p" * 32],
+                            "paths": ["src/main.rs"], "action": "approved_and_applied"}
+    assert updated["logs"][-1]["operator_intervention"] == intervention
+
+
+def test_scheduler_can_append_two_bounded_repair_verification_cycles(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("c" * 32, "Build a tested tool.", ["Tool works."], [
+        {"task_id": "test-first", "title": "Initial tests", "task_type": "isolated_test",
+         "target_paths": ["tests/test_app.py"], "depends_on": [], "requirement_ids": ["R1"]},
+        {"task_id": "validate", "title": "Validate", "task_type": "requirement_validation",
+         "target_paths": ["app.py"], "depends_on": ["test-first"], "requirement_ids": []},
+    ])
+    configured, error = repository.configure_auto_run(session["session_id"], {
+        "language": "python", "test_paths": ["app.py", "tests/test_app.py"], "source_paths": ["app.py"],
+    }, max_attempts=2)
+    assert error is None and configured
+
+    def finish_test(task_id, job_id):
+        assert repository.queue_task(session["session_id"], task_id, job_id)
+        assert repository.start_task(session["session_id"], task_id, job_id)
+        repository.finish_task(session["session_id"], task_id, job_id, "completed", result={
+            "task_type": "isolated_test", "initial_test": {"status": "failed", "output": "AssertionError: mismatch"},
+        })
+
+    finish_test("test-first", "d" * 32)
+    for job_id in ("1" * 32, "2" * 32):
+        assert repository.queue_task(session["session_id"], "validate", job_id)
+        assert repository.start_task(session["session_id"], "validate", job_id)
+        repository.finish_task(session["session_id"], "validate", job_id, "failed", result={
+            "status": "failed", "unvalidated_requirements": ["R1"],
+        })
+    assert repository.get(session["session_id"])["tasks"][1]["status"] == "blocked"
+    assert repository.append_repair_cycle(session["session_id"], 2)
+    assert repository.append_repair_cycle(session["session_id"], 2) is False
+    first = repository.get(session["session_id"])
+    assert next(t for t in first["tasks"] if t["task_id"] == "validate")["status"] == "pending"
+    assert first["tasks"][-2]["task_id"] == "repair-cycle-1-debug"
+    assert first["tasks"][-1]["depends_on"] == ["repair-cycle-1-debug"]
+    assert "repair-cycle-1-verify" in next(t for t in first["tasks"] if t["task_id"] == "validate")["depends_on"]
+
+    assert repository.queue_task(session["session_id"], "repair-cycle-1-debug", "e" * 32)
+    assert repository.start_task(session["session_id"], "repair-cycle-1-debug", "e" * 32)
+    repository.finish_task(session["session_id"], "repair-cycle-1-debug", "e" * 32, "completed", result={"status": "completed"})
+    finish_test("repair-cycle-1-verify", "f" * 32)
+    assert repository.append_repair_cycle(session["session_id"], 2)
+    second = repository.get(session["session_id"])
+    assert second["tasks"][-2]["task_id"] == "repair-cycle-2-debug"
+    assert second["logs"][-1]["event"] == "repair_cycle_scheduled"
+    assert repository.queue_task(session["session_id"], "repair-cycle-2-debug", "a" * 32)
+    assert repository.start_task(session["session_id"], "repair-cycle-2-debug", "a" * 32)
+    repository.finish_task(session["session_id"], "repair-cycle-2-debug", "a" * 32, "completed", result={"status": "completed"})
+    finish_test("repair-cycle-2-verify", "b" * 32)
+    assert repository.append_repair_cycle(session["session_id"], 2) is False
+    escalated = repository.get(session["session_id"])
+    assert escalated["logs"][-1]["event"] == "repair_escalated"
+    assert escalated["logs"][-1]["reason"] == "repair_cycle_limit_reached"
+
+
+def test_operator_can_enable_persistent_local_session_scheduling(sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Auto scheduling")
+    service.write_file(workspace["workspace_id"], "main.py", "def add(a, b): return a + b\n")
+    service.write_file(workspace["workspace_id"], "tests/test_main.py", "import unittest\n")
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(
+        workspace["workspace_id"], "Build addition.", ["Return the sum."],
+        [{"task_id": "add", "title": "Implement add", "description": "Return the sum.", "depends_on": []}],
+    )
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", repository)
+    monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings", lambda: ("docker", "image", "host"))
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    response = TestClient(app).post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/{session['session_id']}/auto-run",
+        headers={"Authorization": "Bearer test-admin"},
+        json={"test_paths": ["main.py", "tests/test_main.py"], "source_paths": ["main.py"], "max_attempts": 2,
+              "budgets": {"project_token_limit": 12000, "task_token_limit": 4000,
+                          "execution_timeout_seconds": 180, "max_spend_usd": 0,
+                          "provider_policy": "local_only"}},
+    )
+    assert response.status_code == 200
+    configured = response.json()["tasks"][0]
+    assert configured["execution"]["agent_policy"] == "ollama_coding_only"
+    assert configured["execution"]["budgets"]["project_token_limit"] == 12000
+    assert configured["execution"]["budgets"]["task_token_limit"] == 4000
+    assert configured["execution"]["budgets"]["provider_policy"] == "local_only"
+    assert configured["max_attempts"] == 2
+    assert configured["status"] == "pending"
+
+
+def test_auto_run_persists_inferred_javascript_runtime(sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Node lifecycle")
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(workspace["workspace_id"], "Build a JS app.", [], [
+        {"task_id": "implement", "title": "Implement", "task_type": "implementation",
+         "target_paths": ["src/app.js", "tests/app.test.js", "package.json"], "depends_on": []},
+        {"task_id": "test", "title": "Test", "task_type": "isolated_test",
+         "target_paths": ["tests/app.test.js"], "depends_on": ["implement"]},
+    ])
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", repository)
+    monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings",
+                        lambda language="python": ("docker", "sha256:" + "c" * 64, "host"))
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    response = TestClient(app).post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/{session['session_id']}/auto-run",
+        headers={"Authorization": "Bearer test-admin"},
+        json={"test_paths": ["src/app.js", "tests/app.test.js", "package.json"],
+              "source_paths": ["src/app.js"], "max_attempts": 2},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tasks"][0]["execution"]["language"] == "javascript"
+
+
+def test_session_handover_summary_persists_in_bounded_event_log(sessions):
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("a" * 32, "Continue project work.", [], [
+        {"task_id": "task-a", "title": "Implement core", "depends_on": []},
+    ])
+    saved = repository.save_handover_summary(session["session_id"], "Architecture: keep the service layer isolated.")
+    assert saved["logs"][-1]["event"] == "context_summary_saved"
+    assert saved["logs"][-1]["message"] == "Architecture: keep the service layer isolated."
+    truncated = repository.save_handover_summary(session["session_id"], "x" * 5000)
+    assert len(truncated["logs"][-1]["message"]) == 4000
+
+
+def test_development_worker_holds_generated_task_for_proposal_review(sessions, tmp_path):
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    workspace = WorkspaceService(tmp_path / "workspaces").create("Generated task")
+    session = repository.create(workspace["workspace_id"], "Create a module.", [], [{
+        "task_id": "generate", "title": "Generate module", "task_type": "file_generation",
+        "agent_role": "developer", "target_paths": ["module.py"], "depends_on": [],
+    }])
+    job = jobs.enqueue({"job_type": "workspace_development_task", "task": "Generate module",
+                        "session_id": session["session_id"], "session_task_id": "generate"})
+    assert repository.queue_task(session["session_id"], "generate", job["job_id"])
+
+    async def generate(_payload):
+        return {"status": "proposed", "proposals": [{
+            "proposal_id": "proposal-id", "path": "module.py", "content_sha256": "a" * 64, "status": "proposed",
+        }]}
+
+    worker = AgentJobWorker(jobs, engine=object(), development_session_repository=repository,
+                            workspace_task_handler=generate)
+    assert asyncio.run(worker.run_next()) is True
+    task = repository.get(session["session_id"])["tasks"][0]
+    assert task["status"] == "review_required"
+    assert task["result"]["proposals"][0]["proposal_id"] == "proposal-id"
+
+
+def test_failed_isolated_test_keeps_bounded_repair_diagnostic():
+    diagnostic = "x" * 3000 + "expected failure detail"
+    summary = AgentJobWorker._development_task_summary(
+        {"task_type": "isolated_test", "session_task": {"agent_role": "tester"}},
+        {"status": "completed", "initial_test": {"status": "failed", "exit_code": 1,
+                                                     "output": diagnostic, "output_truncated": True}},
+    )
+    assert len(summary["initial_test"]["output"]) == 2000
+    assert summary["initial_test"]["output"].endswith("expected failure detail")
+
+
+def test_operator_can_save_session_handover_context(sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Context session")
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create(workspace["workspace_id"], "Continue project work.", [], [
+        {"task_id": "task-a", "title": "Continue", "depends_on": []},
+    ])
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", repository)
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    response = TestClient(app).post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/{session['session_id']}/context",
+        headers={"Authorization": "Bearer test-admin"},
+        json={"summary": "Keep storage behind the repository interface."},
+    )
+    assert response.status_code == 200
+    assert response.json()["logs"][-1]["message"] == "Keep storage behind the repository interface."
+
+
+def test_session_recovers_interrupted_job_after_expired_lease(sessions):
+    jobs = AgentJobRepository(sessions)
+    session_repo = DevelopmentSessionRepository(sessions)
+    runs = CollaborationRepository(sessions, initializer=lambda: None)
+    session = session_repo.create(
+        "a" * 32,
+        "Recover a project task.",
+        [],
+        [{"task_id": "task-a", "title": "Repair tests", "description": "", "depends_on": []}],
+    )
+    queued = jobs.enqueue({
+        "job_type": "workspace_repair",
+        "task": "Repair task-a",
+        "session_id": session["session_id"],
+        "session_task_id": "task-a",
+        "snapshot": {"source.py": "VALUE = 1\n"},
+    })
+    assert session_repo.queue_task(session["session_id"], "task-a", queued["job_id"])
+    assert jobs.claim_next(0) is not None
+    worker = AgentJobWorker(
+        jobs,
+        CollaborationEngine(agents_api.provider_manager, runs),
+        development_session_repository=session_repo,
+    )
+
+    assert asyncio.run(worker.run_next()) is False
+    recovered = session_repo.get(session["session_id"])
+    assert recovered["status"] == "interrupted"
+    assert recovered["tasks"][0]["status"] == "interrupted"
+    with sessions() as db:
+        stored_job = db.get(AgentJob, queued["job_id"])
+        assert "snapshot" not in stored_job.payload
+    assert session_repo.transition(session["session_id"], "active")[0]["status"] == "active"
+    assert session_repo.can_queue_task(session["session_id"], "task-a")[0]
+
+
+def test_active_job_payloads_include_queue_state_for_resource_monitoring(sessions):
+    jobs = AgentJobRepository(sessions)
+    job = jobs.enqueue({"task": "Run local analysis", "job_type": "collaboration",
+                        "synthesizer_provider": "ollama", "synthesizer_model": "qwen3.5:9b"})
+    active = jobs.active_payloads()
+    assert active == [{"task": "Run local analysis", "job_type": "collaboration",
+                       "synthesizer_provider": "ollama", "synthesizer_model": "qwen3.5:9b",
+                       "job_id": job["job_id"], "status": "queued"}]

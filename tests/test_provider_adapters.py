@@ -1,0 +1,922 @@
+import asyncio
+import sys
+import types
+import pytest
+
+from app.providers.anthropic import AnthropicProvider
+from app.providers.gemini import GeminiProvider
+from app.providers.huggingface import HuggingFaceProvider
+from app.providers import provider_manager as global_provider_manager
+from app.providers.ollama import OllamaProvider
+from app.providers.openai import OpenAIProvider
+from app.providers.provider_manager import ProviderManager
+from app.intelligence.model_normalizer import model_normalizer
+from app.schemas.model import ProviderType
+
+
+def test_supported_provider_adapters_are_registered():
+    names = {item["provider"] for item in global_provider_manager.list_providers()}
+
+    assert names == {
+        "ollama",
+        "openai",
+        "anthropic",
+        "gemini",
+        "huggingface",
+        "custom",
+    }
+
+
+def test_ollama_generation_accepts_inventory_model_id(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({"models": [{"name": "qwen-test"}]})],
+            FakeResponse({
+                "model": "qwen-test",
+                "response": "Hello from Ollama",
+                "done": True,
+                "done_reason": "stop",
+                "prompt_eval_count": 5,
+                "eval_count": 2,
+            }),
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.ollama.httpx.AsyncClient",
+        make_client,
+    )
+    manager = ProviderManager()
+    manager.register(OllamaProvider())
+
+    result = asyncio.run(manager.generate(
+        provider_name="ollama",
+        model="ollama:qwen-test",
+        prompt="Say hello",
+        options={"temperature": 0.2},
+        format="json",
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "Hello from Ollama"
+    assert result.model_id == "qwen-test"
+    assert result.usage.prompt_tokens == 5
+    assert result.usage.completion_tokens == 2
+    assert result.finish_reason == "stop"
+    assert calls[1][1].endswith("/api/generate")
+    assert calls[1][2]["json"] == {
+        "model": "qwen-test",
+        "prompt": "Say hello",
+        "stream": False,
+        "think": False,
+        "format": "json",
+        "options": {"temperature": 0.2, "num_ctx": 4096},
+    }
+
+
+def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        assert kwargs["trust_env"] is False
+        return FakeAsyncClient(
+            [FakeResponse({"models": []})],
+            FakeResponse({"response": "OK"}),
+            calls,
+        )
+
+    monkeypatch.setattr("app.providers.ollama.httpx.AsyncClient", make_client)
+    manager = ProviderManager()
+    manager.register(OllamaProvider())
+    options = {"temperature": 0.2, "num_predict": 1000}
+    result = asyncio.run(manager.generate(
+        provider_name="ollama",
+        model="test",
+        prompt="Say hello",
+        instructions="Be concise",
+        max_output_tokens=64,
+        options=options,
+        record_history=False,
+    ))
+    assert result.response == "OK"
+    assert calls[1][2]["json"]["system"] == "Be concise"
+    assert calls[1][2]["json"]["options"] == {
+        "temperature": 0.2, "num_ctx": 4096, "num_predict": 64,
+    }
+    assert options["num_predict"] == 1000
+
+
+def test_ollama_context_can_be_lowered_and_never_exceeds_configured_ceiling(monkeypatch):
+    calls = []
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "3072")
+    monkeypatch.setattr(
+        "app.providers.ollama.httpx.AsyncClient",
+        lambda **kwargs: FakeAsyncClient(
+            [FakeResponse({"models": []})],
+            FakeResponse({"response": "OK"}),
+            calls,
+        ),
+    )
+
+    asyncio.run(OllamaProvider().generate(
+        "test", "Prompt", options={"num_ctx": 8192}, think=True,
+    ))
+
+    assert calls[0][2]["json"]["think"] is True
+    assert calls[0][2]["json"]["options"]["num_ctx"] == 3072
+
+
+def test_ollama_rejects_unsafe_context_configuration(monkeypatch):
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "8192")
+    with pytest.raises(ValueError, match="NADS_OLLAMA_NUM_CTX"):
+        asyncio.run(OllamaProvider().generate("test", "Prompt"))
+
+
+def test_openai_generation_preserves_request_options(monkeypatch):
+    calls = []
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({"data": [{"id": "gpt-test"}]})],
+            FakeResponse({
+                "id": "resp-test",
+                "model": "gpt-test",
+                "status": "completed",
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "Hello from OpenAI"}],
+                }],
+                "usage": {
+                    "input_tokens": 8,
+                    "output_tokens": 3,
+                    "total_tokens": 11,
+                },
+            }),
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.openai.httpx.AsyncClient",
+        make_client,
+    )
+    manager = ProviderManager()
+    manager.register(OpenAIProvider())
+
+    result = asyncio.run(manager.generate(
+        provider_name="openai",
+        model="openai:gpt-test",
+        prompt="Say hello",
+        instructions="Be concise",
+        max_output_tokens=64,
+        options={"temperature": 0.1},
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "Hello from OpenAI"
+    assert result.model_id == "gpt-test"
+    assert result.usage.prompt_tokens == 8
+    assert result.usage.completion_tokens == 3
+    assert result.finish_reason == "stop"
+    assert calls[1][1].endswith("/responses")
+    assert calls[1][2]["json"] == {
+        "temperature": 0.1,
+        "model": "gpt-test",
+        "input": "Say hello",
+        "instructions": "Be concise",
+        "max_output_tokens": 64,
+    }
+
+
+class FakeResponse:
+    def __init__(self, body, status_code=200):
+        self._body = body
+        self.status_code = status_code
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class FakeAsyncClient:
+    def __init__(self, get_responses, post_response, calls):
+        self.get_responses = get_responses
+        self.post_response = post_response
+        self.calls = calls
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def get(self, url, **kwargs):
+        self.calls.append(("GET", url, kwargs))
+        return self.get_responses.pop(0)
+
+    async def post(self, url, **kwargs):
+        self.calls.append(("POST", url, kwargs))
+        return self.post_response
+
+
+class FakeBinaryResponse:
+    def __init__(self, audio, headers=None):
+        self.audio = audio
+        self.headers = headers or {"content-type": "audio/mpeg"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    def raise_for_status(self):
+        return None
+
+    async def aiter_bytes(self):
+        yield self.audio
+
+
+def install_client(monkeypatch, get_responses=(), post_response=None):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            list(get_responses), post_response, calls
+        )
+
+    monkeypatch.setattr(
+        "app.providers.anthropic.httpx.AsyncClient",
+        make_client,
+    )
+    return calls
+
+
+def test_anthropic_generation_normalizes_response_and_usage(monkeypatch):
+    calls = install_client(
+        monkeypatch,
+        get_responses=[FakeResponse({"data": [], "has_more": False})],
+        post_response=FakeResponse({
+            "id": "msg_test_123",
+            "type": "message",
+            "model": "claude-test",
+            "content": [
+                {"type": "thinking", "thinking": "internal"},
+                {"type": "text", "text": "Hello "},
+                {"type": "text", "text": "from Claude"},
+            ],
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 6,
+                "cache_creation_input_tokens": 2,
+                "cache_read_input_tokens": 2,
+                "output_tokens": 4,
+            },
+        }),
+    )
+    provider = AnthropicProvider(api_key="test-key")
+    manager = ProviderManager()
+    manager.register(provider)
+
+    result = asyncio.run(manager.generate(
+        provider_name="anthropic",
+        model="anthropic:claude-test",
+        prompt="Say hello",
+        instructions="Be concise",
+        max_output_tokens=128,
+        options={"temperature": 0.2},
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "Hello from Claude"
+    assert result.model_id == "claude-test"
+    assert result.finish_reason == "end_turn"
+    assert result.usage.prompt_tokens == 10
+    assert result.usage.completion_tokens == 4
+    assert result.usage.total_tokens == 14
+    assert result.execution_time_ms is not None
+    assert result.metadata["provider_metadata"]["response_id"] == "msg_test_123"
+    assert result.metadata["provider_metadata"]["id"] == "msg_test_123"
+    assert result.metadata["provider_metadata"]["usage_details"] == {
+        "cache_creation_input_tokens": 2,
+        "cache_read_input_tokens": 2,
+    }
+
+    get_call, post_call = calls
+    assert get_call[0] == "GET"
+    assert get_call[1].endswith("/models")
+    assert post_call[0] == "POST"
+    assert post_call[1].endswith("/messages")
+    assert post_call[2]["headers"]["x-api-key"] == "test-key"
+    assert post_call[2]["headers"]["anthropic-version"] == "2023-06-01"
+    assert post_call[2]["json"] == {
+        "temperature": 0.2,
+        "model": "claude-test",
+        "messages": [{"role": "user", "content": "Say hello"}],
+        "max_tokens": 128,
+        "system": "Be concise",
+    }
+
+
+def test_anthropic_discovery_follows_model_cursor(monkeypatch):
+    calls = install_client(
+        monkeypatch,
+        get_responses=[
+            FakeResponse({
+                "data": [{
+                    "id": "claude-first",
+                    "display_name": "Claude First",
+                    "max_input_tokens": 100000,
+                }],
+                "has_more": True,
+                "last_id": "claude-first",
+            }),
+            FakeResponse({
+                "data": [{"id": "claude-second"}],
+                "has_more": False,
+                "last_id": "claude-second",
+            }),
+        ],
+    )
+    provider = AnthropicProvider(api_key="test-key")
+
+    models = asyncio.run(provider.discover_models())
+
+    assert [model["model_id"] for model in models] == [
+        "anthropic:claude-first",
+        "anthropic:claude-second",
+    ]
+    assert models[0]["name"] == "Claude First"
+    assert models[0]["max_input_tokens"] == 100000
+    assert models[0]["provider_capabilities"] is None
+    assert calls[1][2]["params"]["after_id"] == "claude-first"
+
+
+def test_anthropic_without_key_is_unavailable(monkeypatch):
+    provider = AnthropicProvider(api_key="")
+
+    assert asyncio.run(provider.is_available()) is False
+
+
+def test_gemini_generation_normalizes_response_and_usage(monkeypatch):
+    calls = []
+    get_response = FakeResponse({"models": []})
+    post_response = FakeResponse({
+        "candidates": [{
+            "index": 0,
+            "content": {
+                "parts": [
+                    {"text": "Hello "},
+                    {"text": "from Gemini"},
+                ],
+                "role": "model",
+            },
+            "finishReason": "STOP",
+            "safetyRatings": [{"category": "test", "probability": "LOW"}],
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 5,
+            "candidatesTokenCount": 6,
+            "thoughtsTokenCount": 2,
+            "totalTokenCount": 13,
+        },
+        "modelVersion": "gemini-test",
+        "responseId": "gemini-response-123",
+    })
+
+    def make_client(**kwargs):
+        return FakeAsyncClient([get_response], post_response, calls)
+
+    monkeypatch.setattr(
+        "app.providers.gemini.httpx.AsyncClient",
+        make_client,
+    )
+    provider = GeminiProvider(api_key="test-key")
+    manager = ProviderManager()
+    manager.register(provider)
+
+    result = asyncio.run(manager.generate(
+        provider_name="gemini",
+        model="gemini:models/gemini-test",
+        prompt="Say hello",
+        instructions="Be concise",
+        max_output_tokens=128,
+        options={"temperature": 0.2, "top_p": 0.8},
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "Hello from Gemini"
+    assert result.model_id == "gemini-test"
+    assert result.finish_reason == "STOP"
+    assert result.usage.prompt_tokens == 5
+    assert result.usage.completion_tokens == 6
+    assert result.usage.total_tokens == 13
+    assert result.execution_time_ms is not None
+    assert result.metadata["provider_metadata"]["response_id"] == (
+        "gemini-response-123"
+    )
+    assert result.metadata["provider_metadata"]["safety_ratings"] == [
+        {"category": "test", "probability": "LOW"}
+    ]
+    assert result.metadata["provider_metadata"]["usage_details"][
+        "thoughtsTokenCount"
+    ] == 2
+
+    get_call, post_call = calls
+    assert get_call[0] == "GET"
+    assert get_call[1].endswith("/models")
+    assert post_call[0] == "POST"
+    assert post_call[1].endswith("/models/gemini-test:generateContent")
+    assert post_call[2]["headers"]["x-goog-api-key"] == "test-key"
+    assert post_call[2]["json"] == {
+        "contents": [{"role": "user", "parts": [{"text": "Say hello"}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "topP": 0.8,
+            "maxOutputTokens": 128,
+        },
+        "systemInstruction": {"parts": [{"text": "Be concise"}]},
+    }
+
+
+def test_gemini_discovery_lists_only_generatable_models(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [
+                FakeResponse({
+                    "models": [
+                        {
+                            "name": "models/gemini-test",
+                            "displayName": "Gemini Test",
+                            "supportedGenerationMethods": ["generateContent"],
+                            "inputTokenLimit": 100000,
+                        },
+                        {
+                            "name": "models/embedding-test",
+                            "supportedGenerationMethods": ["embedContent"],
+                        },
+                    ],
+                    "nextPageToken": "page-2",
+                }),
+                FakeResponse({
+                    "models": [{
+                        "name": "models/gemini-next",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }],
+                }),
+            ],
+            None,
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.gemini.httpx.AsyncClient",
+        make_client,
+    )
+    provider = GeminiProvider(api_key="test-key")
+
+    models = asyncio.run(provider.discover_models())
+
+    assert [model["model_id"] for model in models] == [
+        "gemini:gemini-test",
+        "gemini:gemini-next",
+    ]
+    assert models[0]["name"] == "Gemini Test"
+    assert models[0]["inputTokenLimit"] == 100000
+    assert calls[1][2]["params"]["pageToken"] == "page-2"
+
+
+def test_huggingface_generation_normalizes_chat_completion(monkeypatch):
+    calls = []
+    client_response = FakeResponse({"data": []})
+    completion_response = FakeResponse({
+        "id": "hf-chat-123",
+        "model": "org/example-model:fastest",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello from HF"},
+            "finish_reason": "stop",
+        }],
+        "usage": {
+            "prompt_tokens": 7,
+            "completion_tokens": 4,
+            "total_tokens": 11,
+            "prompt_tokens_details": {"cached_tokens": 2},
+        },
+    })
+
+    def make_client(**kwargs):
+        return FakeAsyncClient([client_response], completion_response, calls)
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        make_client,
+    )
+    provider = HuggingFaceProvider(token="test-token")
+    manager = ProviderManager()
+    manager.register(provider)
+
+    result = asyncio.run(manager.generate(
+        provider_name="huggingface",
+        model="huggingface:org/example-model:fastest",
+        prompt="Say hello",
+        instructions="Be concise",
+        max_output_tokens=100,
+        options={"temperature": 0.1},
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "Hello from HF"
+    assert result.model_id == "org/example-model:fastest"
+    assert result.finish_reason == "stop"
+    assert result.usage.prompt_tokens == 7
+    assert result.usage.completion_tokens == 4
+    assert result.usage.total_tokens == 11
+    assert result.execution_time_ms is not None
+    assert result.metadata["provider_metadata"]["response_id"] == "hf-chat-123"
+    assert result.metadata["provider_metadata"]["usage_details"] == {
+        "prompt_tokens_details": {"cached_tokens": 2}
+    }
+
+    get_call, post_call = calls
+    assert get_call[0] == "GET"
+    assert get_call[1].endswith("/models")
+    assert post_call[0] == "POST"
+    assert post_call[1].endswith("/chat/completions")
+    assert post_call[2]["headers"]["Authorization"] == "Bearer test-token"
+    assert post_call[2]["json"] == {
+        "temperature": 0.1,
+        "model": "org/example-model:fastest",
+        "messages": [
+            {"role": "system", "content": "Be concise"},
+            {"role": "user", "content": "Say hello"},
+        ],
+        "stream": False,
+        "max_tokens": 100,
+    }
+
+
+def test_huggingface_generation_sends_bounded_image_content_parts(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({"data": []})],
+            FakeResponse({
+                "model": "org/vision-model",
+                "choices": [{
+                    "message": {"content": "A small test image."},
+                    "finish_reason": "stop",
+                }],
+            }),
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        make_client,
+    )
+    manager = ProviderManager()
+    manager.register(HuggingFaceProvider(token="test-token"))
+
+    result = asyncio.run(manager.generate(
+        provider_name="huggingface",
+        model="huggingface:org/vision-model",
+        prompt="Describe this image.",
+        image_data_urls=["data:image/png;base64,dGVzdA=="],
+        record_history=False,
+    ))
+
+    assert result.success is True
+    assert result.response == "A small test image."
+    assert calls[1][2]["json"]["messages"] == [{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Describe this image."},
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,dGVzdA=="},
+            },
+        ],
+    }]
+
+
+def test_huggingface_transcription_uses_audio_transcriptions_endpoint(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({"data": []})],
+            FakeResponse({"text": "A mocked audio transcript."}),
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        make_client,
+    )
+    manager = ProviderManager()
+    manager.register(HuggingFaceProvider(token="test-token"))
+    history = []
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda *, result, prompt: history.append((result, prompt)),
+    )
+    audio = b"RIFF\x00\x00\x00\x00WAVEmock-audio"
+
+    result = asyncio.run(manager.transcribe_audio(
+        provider_name="huggingface",
+        model="huggingface:org/asr-model",
+        audio=audio,
+        mime_type="audio/wav",
+        language="en",
+        record_history=True,
+    ))
+
+    assert result.success is True
+    assert result.response == "A mocked audio transcript."
+    assert result.model_id == "org/asr-model"
+    assert calls[1][0] == "POST"
+    assert calls[1][1].endswith("/audio/transcriptions")
+    assert calls[1][2]["headers"] == {
+        "Authorization": "Bearer test-token",
+    }
+    assert calls[1][2]["data"] == {
+        "model": "org/asr-model",
+        "language": "en",
+    }
+    assert calls[1][2]["files"] == {
+        "file": ("audio.wav", audio, "audio/wav"),
+    }
+    assert history[0][0].response == "A mocked audio transcript."
+    assert history[0][1] == f"Audio transcription request (audio/wav, {len(audio)} bytes)."
+    assert "mock-audio" not in history[0][1]
+
+
+def test_huggingface_speech_generation_returns_bounded_audio_and_saves_summary(monkeypatch):
+    calls = []
+    generated_audio = b"ID3-mocked-speech"
+
+    class FakeSpeechClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            calls.append(("GET", url, kwargs))
+            return FakeResponse({"data": []})
+
+        def stream(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return FakeBinaryResponse(generated_audio)
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        lambda **kwargs: FakeSpeechClient(),
+    )
+    manager = ProviderManager()
+    manager.register(HuggingFaceProvider(token="test-token"))
+    history = []
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda *, result, prompt: history.append((result, prompt)),
+    )
+
+    result = asyncio.run(manager.synthesize_speech(
+        provider_name="huggingface",
+        model="huggingface:org/tts-model",
+        text="Hello from NADS.",
+        voice="af_heart",
+        response_format="mp3",
+        record_history=True,
+    ))
+
+    assert result.success is True
+    assert result.model_id == "org/tts-model"
+    assert result.audio_base64 == "SUQzLW1vY2tlZC1zcGVlY2g="
+    assert result.mime_type == "audio/mpeg"
+    assert result.audio_bytes == len(generated_audio)
+    assert calls[1][0] == "POST"
+    assert calls[1][1].endswith("/audio/speech")
+    assert calls[1][2]["json"] == {
+        "model": "org/tts-model",
+        "voice": "af_heart",
+        "input": "Hello from NADS.",
+        "response_format": "mp3",
+    }
+    assert history[0][1] == "Hello from NADS."
+    assert "SUQzLW1vY2tlZC1zcGVlY2g=" not in history[0][0].response
+
+
+def test_huggingface_video_generation_routes_options_and_records_summary(monkeypatch):
+    calls = []
+    generated_video = b"\x00\x00\x00\x18ftypmp42mock-video"
+
+    class FakeInferenceClient:
+        def text_to_video(self, prompt, **kwargs):
+            calls.append((prompt, kwargs))
+            return generated_video
+
+    provider = HuggingFaceProvider(token="test-token")
+    monkeypatch.setattr(provider, "is_available", lambda: asyncio.sleep(0, result=True))
+    monkeypatch.setattr(
+        provider,
+        "_create_video_inference_client",
+        lambda: FakeInferenceClient(),
+    )
+    manager = ProviderManager()
+    manager.register(provider)
+    history = []
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda *, result, prompt: history.append((result, prompt)),
+    )
+
+    result = asyncio.run(manager.generate_video(
+        provider_name="huggingface",
+        model="huggingface:org/video-model",
+        prompt="A calm forest with a slow camera pan.",
+        negative_prompt=["blurry"],
+        num_frames=17,
+        num_inference_steps=20,
+        guidance_scale=5.0,
+        seed=42,
+        record_history=True,
+    ))
+
+    assert result.success is True
+    assert result.model_id == "org/video-model"
+    assert result.mime_type == "video/mp4"
+    assert result.video_bytes == len(generated_video)
+    assert calls == [(
+        "A calm forest with a slow camera pan.",
+        {
+            "model": "org/video-model",
+            "guidance_scale": 5.0,
+            "negative_prompt": ["blurry"],
+            "num_frames": 17,
+            "num_inference_steps": 20,
+            "seed": 42,
+        },
+    )]
+    assert history[0][1] == "A calm forest with a slow camera pan."
+    assert "Generated video (video/mp4" in history[0][0].response
+
+
+def test_huggingface_video_client_uses_supported_automatic_routing(monkeypatch):
+    calls = []
+    module = types.ModuleType("huggingface_hub")
+
+    def fake_inference_client(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    module.InferenceClient = fake_inference_client
+    monkeypatch.setitem(sys.modules, "huggingface_hub", module)
+    provider = HuggingFaceProvider(token="test-token")
+
+    client = provider._create_video_inference_client()
+
+    assert client is not None
+    assert calls == [{
+        "provider": "auto",
+        "api_key": "test-token",
+        "timeout": 600,
+    }]
+
+
+def test_huggingface_discovery_keeps_provider_routing_metadata(monkeypatch):
+    calls = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({
+                "data": [{
+                    "id": "org/example-model",
+                    "owned_by": "org",
+                    "architecture": {
+                        "input_modalities": ["text"],
+                        "output_modalities": ["text"],
+                    },
+                    "providers": [{
+                        "provider": "example-provider",
+                        "status": "live",
+                        "context_length": 32000,
+                        "pricing": {"input": 0.1, "output": 0.2},
+                    }],
+                }],
+            })],
+            None,
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        make_client,
+    )
+    provider = HuggingFaceProvider(token="test-token")
+
+    models = asyncio.run(provider.discover_models())
+
+    assert len(models) == 1
+    assert models[0]["model_id"] == "huggingface:org/example-model"
+    assert models[0]["context_length"] == 32000
+    assert models[0]["model_architecture"]["input_modalities"] == ["text"]
+    assert models[0]["providers"][0]["provider"] == "example-provider"
+
+    normalized = model_normalizer.normalize(
+        item=models[0],
+        provider="huggingface",
+        provider_type=ProviderType.HUGGINGFACE,
+    )
+    assert normalized.metadata.context_length == 32000
+    assert normalized.provider_metadata["model_architecture"][
+        "input_modalities"
+    ] == ["text"]
+
+
+def test_huggingface_without_token_is_unavailable(monkeypatch):
+    provider = HuggingFaceProvider(token="")
+
+    assert asyncio.run(provider.is_available()) is False
+
+
+def test_huggingface_embedding_endpoint_normalizes_vectors_and_records_summary(
+    monkeypatch,
+):
+    calls = []
+    history_records = []
+
+    def make_client(**kwargs):
+        return FakeAsyncClient(
+            [FakeResponse({"data": []})],
+            FakeResponse({
+                "model": "org/embed-model",
+                "data": [
+                    {"index": 0, "embedding": [0.25, -0.5]},
+                    {"index": 1, "embedding": [0.75, 0.125]},
+                ],
+                "usage": {"prompt_tokens": 8, "total_tokens": 8},
+            }),
+            calls,
+        )
+
+    monkeypatch.setattr(
+        "app.providers.huggingface.httpx.AsyncClient",
+        make_client,
+    )
+    provider = HuggingFaceProvider(token="test-token")
+    manager = ProviderManager()
+    manager.register(provider)
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda result, prompt: history_records.append((result, prompt)),
+    )
+
+    result = asyncio.run(manager.embed(
+        provider_name="huggingface",
+        model="huggingface:org/embed-model",
+        inputs=["first sentence", "second sentence"],
+    ))
+
+    assert result.success is True
+    assert result.model_id == "org/embed-model"
+    assert result.embeddings == [[0.25, -0.5], [0.75, 0.125]]
+    assert result.dimensions == 2
+    assert result.usage.prompt_tokens == 8
+    assert result.usage.total_tokens == 8
+    assert result.metadata["embedding_count"] == 2
+    assert calls[1][1].endswith("/embeddings")
+    assert calls[1][2]["json"] == {
+        "model": "org/embed-model",
+        "input": ["first sentence", "second sentence"],
+    }
+    assert len(history_records) == 1
+    assert history_records[0][1] == "Embedding request with 2 input(s)."
+    assert "first sentence" not in history_records[0][1]
+
+
+def test_provider_manager_rejects_malformed_embedding_vectors():
+    try:
+        ProviderManager._normalize_embeddings([[0.1, 0.2], [0.3]])
+        raise AssertionError("Inconsistent vector dimensions must be rejected.")
+    except ValueError as error:
+        assert "inconsistent" in str(error)

@@ -1,0 +1,36 @@
+# Credentials and machine-local settings
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+backend/runtime-images.local.json
+
+# Local databases, workspaces, and acceptance artifacts
+*.db
+*.sqlite
+*.sqlite3
+workspaces/
+
+# Python environments and generated files
+.venv/
+venv/
+backend/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# JavaScript and build outputs
+node_modules/
+**/node_modules/
+dist/
+build/
+
+# Logs and editor-local state
+*.log
+.vscode/
+.idea/

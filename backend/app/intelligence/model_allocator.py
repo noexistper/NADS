@@ -1,0 +1,162 @@
+
+from typing import Any
+
+from app.intelligence.model_registry import model_registry
+from app.intelligence.model_evaluator import model_evaluator
+
+
+class ModelAllocator:
+    """
+    Selects the most suitable available AI model
+    for a requested task.
+    """
+
+    def allocate(
+        self,
+        required_capabilities: list[str],
+        provider_type: str | None = None,
+        min_context_length: int | None = None,
+        excluded_model_ids: list[str] | None = None,
+        include_candidates: bool = False,
+        resource_policy=None,
+    ) -> dict[str, Any]:
+
+        models = model_registry.list_all()
+        excluded_ids = set(excluded_model_ids or [])
+
+        candidates = []
+        rejected = []
+        resource_state = resource_policy.sampler() if resource_policy is not None else None
+
+        for model in models:
+
+            reasons = []
+
+            if model.model_id in excluded_ids:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Model was excluded from this allocation.",
+                })
+                continue
+
+            # Only currently executable models qualify.
+            if model.status.value not in {"available", "deployed"}:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Model is not deployed or available."
+                })
+                continue
+
+            # Optional provider filter.
+            if (
+                provider_type
+                and model.provider_type.value != provider_type
+            ):
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Provider type does not match."
+                })
+                continue
+
+            evaluation = model_evaluator.evaluate(model)
+
+            confirmed = model.capabilities.model_dump()
+
+            missing = []
+
+            for capability in required_capabilities:
+
+                if capability not in confirmed:
+                    missing.append(capability)
+                    continue
+
+                if confirmed[capability] is not True:
+                    # Inferred tags describe a possibility, not a
+                    # provider-declared or runtime-verified capability.
+                    missing.append(capability)
+
+            if missing:
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Required capabilities are not confirmed.",
+                    "missing_capabilities": missing
+                })
+                continue
+
+            resource = None
+            if resource_policy is not None:
+                resource = resource_policy.evaluate(model, min_context_length or 2048, resource_state)
+                if not resource["eligible"]:
+                    rejected.append({"model_id": model.model_id, "reason": "Insufficient current host resources.",
+                                     "resource_reasons": resource["reasons"], "resource": resource})
+                    continue
+
+            context_length = model.metadata.context_length
+
+            if min_context_length is not None:
+                if (
+                    context_length is None
+                    or context_length < min_context_length
+                ):
+                    rejected.append({
+                        "model_id": model.model_id,
+                        "reason": "Context length is insufficient or unknown."
+                    })
+                    continue
+
+            reasons.append("Model is available.")
+
+            reasons.append(
+                "All required capabilities are confirmed."
+            )
+
+            candidates.append({
+                "model_id": model.model_id,
+                "model_name": model.name,
+                "provider": model.provider,
+                "provider_type": model.provider_type.value,
+                "context_length": context_length,
+                "evaluation": evaluation,
+                "resource": resource,
+                "reasons": reasons
+            })
+
+        if not candidates:
+            result = {
+                "status": "no_suitable_model",
+                "selected_model": None,
+                "candidate_count": 0,
+                "rejected_models": rejected
+            }
+            result["resource_blocked"] = resource_policy is not None and any(
+                item.get("resource_reasons") for item in rejected
+            )
+            if include_candidates:
+                result["candidates"] = []
+            return result
+
+        # Prefer models with more confirmed capabilities.
+        candidates.sort(
+            key=lambda item: (
+                item["evaluation"]["scores"]["confirmed_capabilities"],
+                -(item.get("resource") or {}).get("estimated_vram_mb", 0),
+                item["context_length"] or 0
+            ),
+            reverse=True
+        )
+
+        selected = candidates[0]
+
+        result = {
+            "status": "allocated",
+            "selected_model": selected,
+            "candidate_count": len(candidates),
+            "resource": selected.get("resource"),
+            "rejected_models": rejected
+        }
+        if include_candidates:
+            result["candidates"] = candidates
+        return result
+
+
+model_allocator = ModelAllocator()

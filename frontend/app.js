@@ -1,0 +1,1835 @@
+"use strict";
+
+let apiKey = "";
+let pendingProposal = null;
+let accessRole = "";
+let modelInventory = [];
+let collaborationOffset = 0;
+let alertOffset = 0;
+let changeOffset = 0;
+let executionOffset = 0;
+let canOperate = false;
+let dashboardSession = 0;
+const mediaObjectUrls = new Map();
+
+const byId = (id) => document.getElementById(id);
+const connectionForm = byId("connectionForm");
+const apiKeyInput = byId("apiKey");
+const connectionStatus = byId("connectionStatus");
+const dashboard = byId("dashboard");
+
+function setConnectionStatus(message, kind = "") {
+  connectionStatus.textContent = message;
+  connectionStatus.dataset.kind = kind;
+}
+
+function detailText(data) {
+  if (typeof data?.detail === "string") return data.detail;
+  if (data?.detail) return JSON.stringify(data.detail);
+  return JSON.stringify(data);
+}
+
+async function api(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("Authorization", `Bearer ${apiKey}`);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    cache: "no-store",
+    credentials: "omit",
+  });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = { detail: `Request failed with HTTP ${response.status}.` };
+  }
+  if (!response.ok) throw new Error(detailText(data));
+  return data;
+}
+
+function appendText(parent, tag, value, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = value == null ? "" : String(value);
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+
+function showResult(elementId, value) {
+  const element = byId(elementId);
+  element.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+function inferMediaMimeType(file, allowedTypes) {
+  const extension = file.name.split(".").pop().toLowerCase();
+  const extensionTypes = {
+    aac: "audio/aac",
+    flac: "audio/flac",
+    jpeg: "image/jpeg",
+    jpg: "image/jpeg",
+    m4a: "audio/mp4",
+    mp3: "audio/mpeg",
+    mp4: "audio/mp4",
+    ogg: "audio/ogg",
+    png: "image/png",
+    wav: "audio/wav",
+    webm: "audio/webm",
+    webp: "image/webp",
+  };
+  const mimeType = allowedTypes.includes(file.type.toLowerCase())
+    ? file.type.toLowerCase()
+    : extensionTypes[extension];
+  if (!allowedTypes.includes(mimeType)) throw new Error("Choose a supported media file.");
+  return mimeType;
+}
+
+async function encodeFileBase64(file, maxBytes, allowedTypes) {
+  if (!file || file.size < 1 || file.size > maxBytes) {
+    throw new Error(`Choose a file between 1 byte and ${maxBytes / 1_000_000} MB.`);
+  }
+  const mimeType = inferMediaMimeType(file, allowedTypes);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 32_768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  }
+  return { mimeType, data: btoa(binary) };
+}
+
+function clearMediaResult(elementId, message = "") {
+  const url = mediaObjectUrls.get(elementId);
+  if (url) URL.revokeObjectURL(url);
+  mediaObjectUrls.delete(elementId);
+  const container = byId(elementId);
+  container.replaceChildren();
+  if (message) appendText(container, "p", message, "muted");
+}
+
+function base64ToBlob(encoded, mimeType) {
+  const chunks = [];
+  for (let offset = 0; offset < encoded.length; offset += 32_768) {
+    const binary = atob(encoded.slice(offset, offset + 32_768));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    chunks.push(bytes);
+  }
+  return new Blob(chunks, { type: mimeType });
+}
+
+function renderGeneratedMedia(elementId, result, kind) {
+  clearMediaResult(elementId);
+  const container = byId(elementId);
+  if (!result.success) {
+    appendText(container, "p", result.error || "Media generation failed.", "status-error");
+    return;
+  }
+  const key = kind === "audio" ? "audio_base64" : "video_base64";
+  const player = document.createElement(kind);
+  player.controls = true;
+  if (kind === "video") player.playsInline = true;
+  const url = URL.createObjectURL(base64ToBlob(result[key], result.mime_type));
+  mediaObjectUrls.set(elementId, url);
+  player.src = url;
+  appendText(container, "p", `${result.mime_type} · ${result[`${kind}_bytes`]} bytes`);
+  container.append(player);
+}
+
+async function refreshExecutionsAfterMedia() {
+  try {
+    await loadExecutions();
+  } catch (error) {
+    setConnectionStatus(`Media request completed; execution history could not refresh: ${error.message}`, "error");
+  }
+}
+
+function setOperatorAccess(allowed) {
+  canOperate = Boolean(allowed);
+  for (const formId of [
+    "taskForm",
+    "collaborationForm",
+    "customProviderForm",
+    "benchmarkForm",
+    "workspaceForm",
+    "workspaceTestForm",
+    "proposalForm",
+    "imageAnalysisForm",
+    "audioTranscriptionForm",
+    "speechGenerationForm",
+    "videoGenerationForm",
+  ]) {
+    for (const button of byId(formId).querySelectorAll('button[type="submit"]')) {
+      button.disabled = !allowed;
+    }
+  }
+  byId("discoveryButton").disabled = !allowed;
+  byId("requestDependencyEnvironmentButton").disabled = !allowed;
+  byId("approveDependencyEnvironmentButton").disabled = !allowed;
+  byId("applyProposalButton").disabled = !allowed || !pendingProposal;
+}
+
+function populateModelSelector(elementId, models) {
+  const select = byId(elementId);
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = models.length ? "Select a model" : "No models registered";
+  select.append(placeholder);
+  for (const model of models) {
+    const option = document.createElement("option");
+    option.value = model.model_id;
+    option.dataset.provider = model.provider;
+    option.textContent = `${model.provider} · ${model.name || model.model_id} (${model.status})`;
+    select.append(option);
+  }
+}
+
+function populateHuggingFaceModels() {
+  const suggestions = byId("huggingfaceModels");
+  suggestions.replaceChildren();
+  for (const model of modelInventory.filter(
+    (item) => item.provider?.toLowerCase() === "huggingface",
+  )) {
+    const option = document.createElement("option");
+    option.value = model.model_id;
+    option.label = model.name || model.model_id;
+    suggestions.append(option);
+  }
+}
+
+function renderModels() {
+  const query = byId("modelSearch").value.toLowerCase().trim();
+  const provider = byId("modelProviderFilter").value;
+  const models = modelInventory.filter((model) => {
+    const matchesProvider = !provider || model.provider === provider;
+    const text = `${model.name || ""} ${model.model_id || ""}`.toLowerCase();
+    return matchesProvider && text.includes(query);
+  });
+  byId("modelCount").textContent = `${models.length} of ${modelInventory.length} models`;
+  const rows = byId("modelRows");
+  rows.replaceChildren();
+  for (const model of models) {
+    const row = document.createElement("tr");
+    appendText(row, "td", model.name || model.model_id);
+    appendText(row, "td", model.provider);
+    appendText(row, "td", model.status);
+    const capabilities = Object.entries(model.capabilities || {})
+      .filter(([, confirmed]) => confirmed === true)
+      .map(([name]) => name)
+      .join(", ") || "None confirmed";
+    appendText(row, "td", capabilities);
+    rows.append(row);
+  }
+}
+
+async function loadProviders() {
+  const data = await api("/api/v1/providers/status");
+  const container = byId("providerStatus");
+  container.replaceChildren();
+  for (const provider of data.providers || []) {
+    const card = document.createElement("div");
+    card.className = "provider-card";
+    appendText(card, "strong", provider.provider || "Unknown provider");
+    appendText(
+      card,
+      "span",
+      provider.available ? "Available" : (provider.error || "Unavailable"),
+      provider.available ? "online" : "offline",
+    );
+    container.append(card);
+  }
+}
+
+async function loadModels() {
+  const data = await api("/api/v1/models/?limit=1000");
+  modelInventory = data.models || [];
+  populateHuggingFaceModels();
+  for (const selectorId of [
+    "benchmarkModel",
+    "proposalModel",
+    "projectModel",
+    "workspaceRepairModel",
+    "compareModelA",
+    "compareModelB",
+    "trendModel",
+  ]) {
+    populateModelSelector(selectorId, modelInventory);
+  }
+  const providerFilter = byId("modelProviderFilter");
+  const selectedProvider = providerFilter.value;
+  providerFilter.replaceChildren();
+  const allProviders = document.createElement("option");
+  allProviders.value = "";
+  allProviders.textContent = "All providers";
+  providerFilter.append(allProviders);
+  for (const provider of [...new Set(modelInventory.map((model) => model.provider))].sort()) {
+    const option = document.createElement("option");
+    option.value = provider;
+    option.textContent = provider;
+    providerFilter.append(option);
+  }
+  providerFilter.value = selectedProvider;
+  renderModels();
+}
+
+async function loadWorkspaces() {
+  const data = await api("/api/v1/workspaces/");
+  const container = byId("workspaceList");
+  container.replaceChildren();
+  const workspaceSelect = byId("proposalWorkspace");
+  const selectedWorkspace = workspaceSelect.value;
+  workspaceSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = data.workspaces?.length ? "Select a workspace" : "Create a workspace first";
+  workspaceSelect.append(placeholder);
+  for (const workspace of data.workspaces || []) {
+    const option = document.createElement("option");
+    option.value = workspace.workspace_id;
+    option.textContent = workspace.name;
+    workspaceSelect.append(option);
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", workspace.name);
+    appendText(item, "small", `${workspace.status} · ${workspace.plan_count} plans · ${workspace.workspace_id}`);
+    if (workspace.description) appendText(item, "p", workspace.description);
+    container.append(item);
+  }
+  if (selectedWorkspace) workspaceSelect.value = selectedWorkspace;
+  if (workspaceSelect.value) {
+    await Promise.all([
+      loadWorkspaceCheckpoints(), loadWorkspaceSessions(), loadWorkspaceDependencyEnvironments(), loadWorkspaceGit(),
+    ]);
+  }
+}
+
+async function reviewWorkspaceProposal(workspaceId, proposalId) {
+  const session = dashboardSession;
+  const proposal = await api(
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/proposals/${encodeURIComponent(proposalId)}`,
+  );
+  if (session !== dashboardSession) return;
+  pendingProposal = proposal.status === "proposed" ? { workspaceId, proposalId } : null;
+  byId("applyProposalButton").disabled = !canOperate || !pendingProposal;
+  showResult("proposalDiff", `${proposal.path} / ${proposal.status}\n\n${proposal.diff || proposal.content}`);
+}
+
+async function loadWorkspaceProposals() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const session = dashboardSession;
+  if (!workspaceId) return;
+  const data = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/proposals`);
+  if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
+  const container = byId("workspaceProposals");
+  container.replaceChildren();
+  for (const proposal of data.proposals) {
+    const button = appendText(
+      container, "button", `${proposal.path} / ${proposal.status}`, "button secondary",
+    );
+    button.type = "button";
+    button.addEventListener("click", () => (
+      reviewWorkspaceProposal(workspaceId, proposal.proposal_id)
+        .catch((error) => {
+          if (session === dashboardSession) showResult("proposalDiff", error.message);
+        })
+    ));
+  }
+}
+
+async function loadWorkspaceCheckpoints() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const session = dashboardSession;
+  const container = byId("workspaceCheckpoints");
+  container.replaceChildren();
+  if (!workspaceId) return;
+  const data = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/checkpoints`);
+  if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
+  if (!data.checkpoints.length) {
+    appendText(container, "p", "No checkpoints saved for this workspace.", "muted");
+    return;
+  }
+  for (const checkpoint of data.checkpoints) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", checkpoint.label);
+    appendText(item, "small", `${checkpoint.file_count} files · ${checkpoint.created_at}`);
+    if (canOperate) {
+      const restore = appendText(item, "button", "Propose checkpoint restore", "button secondary");
+      restore.type = "button";
+      restore.addEventListener("click", async () => {
+        restore.disabled = true;
+        try {
+          const result = await api(
+            `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/checkpoints/${encodeURIComponent(checkpoint.checkpoint_id)}/restore-proposals`,
+            { method: "POST" },
+          );
+          if (session === dashboardSession) {
+            showResult("workspaceTestResult", result);
+            await loadWorkspaceProposals();
+          }
+        } catch (error) {
+          if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+        } finally {
+          restore.disabled = false;
+        }
+      });
+    }
+    container.append(item);
+  }
+}
+
+async function loadWorkspaceGit() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const session = dashboardSession;
+  const container = byId("workspaceGitHistory");
+  container.replaceChildren();
+  if (!workspaceId || !canOperate) return;
+  const [status, history] = await Promise.all([
+    api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git`),
+    api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git/history?limit=20`),
+  ]);
+  if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
+  showResult("workspaceGitStatus", status);
+  byId("workspaceGitInitButton").disabled = status.initialized;
+  for (const commit of history.items || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", commit.message);
+    appendText(item, "small", `${commit.short_commit} · ${commit.created_at}`);
+    const rollback = appendText(item, "button", "Create revert commit", "button secondary");
+    rollback.type = "button";
+    rollback.addEventListener("click", async () => {
+      if (!window.confirm(`Create a local revert commit for ${commit.short_commit}? The workspace must be clean.`)) return;
+      rollback.disabled = true;
+      try {
+        const result = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git/rollback`,
+          { method: "POST", body: JSON.stringify({ commit: commit.commit }) });
+        showResult("workspaceGitStatus", { rollback: result });
+        await loadWorkspaceGit();
+      } catch (error) {
+        if (session === dashboardSession) showResult("workspaceGitStatus", error.message);
+      } finally {
+        rollback.disabled = false;
+      }
+    });
+    container.append(item);
+  }
+}
+
+async function loadWorkspaceSessions() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const session = dashboardSession;
+  const container = byId("developmentSessions");
+  container.replaceChildren();
+  if (!workspaceId) return;
+  const data = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions?limit=20`);
+  if (session !== dashboardSession || workspaceId !== byId("proposalWorkspace").value) return;
+  if (!data.sessions.length) {
+    appendText(container, "p", "No development sessions saved for this workspace.", "muted");
+    return;
+  }
+  for (const developmentSession of data.sessions) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${developmentSession.status}: ${developmentSession.objective}`);
+    const budgetTask = developmentSession.tasks.find((task) => task.execution?.budgets);
+    const budgets = budgetTask?.execution?.budgets;
+    if (budgets) {
+      const usage = developmentSession.tasks.reduce((total, task) => {
+        const counts = task.result?.usage || {};
+        return total + (counts.total_tokens ?? counts.estimated_tokens_reserved ?? 0);
+      }, 0);
+      const cap = budgets.project_token_limit ?? "unlimited";
+      appendText(item, "small", `Local-only budget: ${usage}/${cap} project tokens · ${budgets.execution_timeout_seconds}s task deadline · max ${Math.max(...developmentSession.tasks.map((task) => task.max_attempts || 0))} attempts`);
+    }
+    appendText(item, "small", `${developmentSession.session_id} · ${developmentSession.updated_at}`);
+    for (const requirement of developmentSession.requirement_validation || []) {
+      appendText(item, "p", `${requirement.requirement_id} / ${requirement.status}: ${requirement.text}`);
+      const linkedIds = new Set(requirement.task_ids || []);
+      for (const candidate of developmentSession.tasks) {
+        const result = candidate.result || {};
+        const lastAttempt = result.attempts?.at(-1);
+        const hasPassingTest = (result.status === "already_passing" && result.initial_test?.status === "passed")
+          || lastAttempt?.status === "passed";
+        if (canOperate && candidate.status === "completed" && hasPassingTest && !linkedIds.has(candidate.task_id)) {
+          const linkTask = appendText(
+            item,
+            "button",
+            `Link ${candidate.task_id} as evidence for ${requirement.requirement_id}`,
+            "button secondary",
+          );
+          linkTask.type = "button";
+          linkTask.addEventListener("click", async () => {
+            linkTask.disabled = true;
+            try {
+              const validated = await api(
+                `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/requirements/${encodeURIComponent(requirement.requirement_id)}/link-task/${encodeURIComponent(candidate.task_id)}`,
+                { method: "POST" },
+              );
+              showResult("workspaceTestResult", { requirement_validation: validated.requirement_validation });
+              await loadWorkspaceSessions();
+            } catch (error) {
+              if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+            } finally {
+              linkTask.disabled = false;
+            }
+          });
+        }
+      }
+    }
+    for (const task of developmentSession.tasks) {
+      const dependencyText = task.depends_on.length ? ` · depends on ${task.depends_on.join(", ")}` : "";
+      const tokenUsage = task.result?.usage;
+      const tokenText = tokenUsage?.total_tokens != null ? ` · ${tokenUsage.total_tokens} tokens` : "";
+      const resourceText = task.execution?.budgets?.task_token_limit ? ` · task cap ${task.execution.budgets.task_token_limit}` : "";
+      appendText(item, "p", `${task.status}: ${task.title} [${task.task_type || "debug_repair"} / ${task.agent_role || "developer"}]${dependencyText}${tokenText}${resourceText}`);
+      if (task.error) appendText(item, "small", task.error, "muted");
+      if (canOperate && task.status === "review_required") {
+        const review = appendText(item, "button", "Complete task after applying proposals", "button secondary");
+        review.type = "button";
+        review.addEventListener("click", async () => {
+          review.disabled = true;
+          try {
+            const completed = await api(
+              `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/tasks/${encodeURIComponent(task.task_id)}/complete-review`,
+              { method: "POST" },
+            );
+            showResult("workspaceTestResult", { reviewed_development_session: completed });
+            await Promise.all([loadWorkspaceSessions(), loadWorkspaceProposals()]);
+          } catch (error) {
+            if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+          } finally {
+            review.disabled = false;
+          }
+        });
+      }
+      const dependenciesComplete = task.depends_on.every((dependency) => (
+        developmentSession.tasks.find((candidate) => candidate.task_id === dependency)?.status === "completed"
+      ));
+      if (
+        canOperate && developmentSession.status === "active" && dependenciesComplete
+        && (task.task_type || "debug_repair") === "debug_repair"
+        && ["pending", "failed", "interrupted"].includes(task.status)
+      ) {
+        const queue = appendText(item, "button", "Queue isolated repair for task", "button secondary");
+        queue.type = "button";
+        queue.addEventListener("click", async () => {
+          const paths = byId("workspaceTestPaths").value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+          const sourcePath = byId("workspaceRepairPath").value.trim();
+          const model = byId("workspaceRepairModel").selectedOptions[0];
+          if (!sourcePath || !paths.includes(sourcePath) || !model?.value) {
+            showResult("workspaceTestResult", "Select a source path, test files and repair model first.");
+            return;
+          }
+          const additionalPaths = byId("workspaceRepairPaths").value
+            .split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+          const body = {
+            paths,
+            path: sourcePath,
+            provider: model.dataset.provider,
+            model: model.value,
+          };
+          const environment = byId("workspaceDependencyEnvironment").selectedOptions[0];
+          if (environment?.dataset.status === "ready") body.dependency_environment_id = environment.value;
+          if (additionalPaths.length) body.paths_to_repair = [...new Set([sourcePath, ...additionalPaths])];
+          queue.disabled = true;
+          try {
+            const queued = await api(
+              `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/tasks/${encodeURIComponent(task.task_id)}/repair-jobs`,
+              { method: "POST", body: JSON.stringify(body) },
+            );
+            showResult("workspaceTestResult", { queued_session_job: queued });
+            await Promise.all([loadWorkspaceSessions(), loadAgentJobs()]);
+          } catch (error) {
+            if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+          } finally {
+            queue.disabled = false;
+          }
+        });
+      }
+    }
+    if (
+      canOperate && developmentSession.status === "active"
+      && developmentSession.tasks.some((task) => ["pending", "failed", "interrupted", "blocked"].includes(task.status))
+      && (
+        developmentSession.tasks.some((task) => !task.execution)
+        || developmentSession.tasks.some((task) => task.status === "blocked" && task.attempts < 3)
+      )
+    ) {
+      const autoRun = appendText(item, "button", "Start or resume local lifecycle scheduling", "button secondary");
+      autoRun.type = "button";
+      autoRun.addEventListener("click", async () => {
+        const testPaths = byId("workspaceTestPaths").value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+        const sourcePaths = [
+          byId("workspaceRepairPath").value.trim(),
+          ...byId("workspaceRepairPaths").value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean),
+        ].filter(Boolean);
+        const projectLimit = byId("developmentProjectTokenLimit").value;
+        const taskLimit = byId("developmentTaskTokenLimit").value;
+        const body = {
+          test_paths: testPaths,
+          source_paths: [...new Set(sourcePaths)],
+          max_attempts: 3,
+          budgets: {
+            project_token_limit: projectLimit ? Number(projectLimit) : null,
+            task_token_limit: taskLimit ? Number(taskLimit) : null,
+            execution_timeout_seconds: Number(byId("developmentExecutionTimeout").value || 900),
+            max_spend_usd: 0,
+            provider_policy: "local_only",
+          },
+        };
+        const environment = byId("workspaceDependencyEnvironment").selectedOptions[0];
+        if (environment?.dataset.status === "ready") body.dependency_environment_id = environment.value;
+        autoRun.disabled = true;
+        try {
+          const configured = await api(
+            `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/auto-run`,
+            { method: "POST", body: JSON.stringify(body) },
+          );
+          showResult("workspaceTestResult", { automatic_scheduling: configured.status });
+          await loadWorkspaceSessions();
+        } catch (error) {
+          if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+        } finally {
+          autoRun.disabled = false;
+        }
+      });
+    }
+    if (canOperate && developmentSession.status === "completed") {
+      const reportButton = appendText(item, "button", "Generate delivery report proposal", "button secondary");
+      reportButton.type = "button";
+      reportButton.addEventListener("click", async () => {
+        reportButton.disabled = true;
+        try {
+          const report = await api(
+            `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/delivery-report`,
+            { method: "POST" },
+          );
+          showResult("workspaceTestResult", { delivery_report_proposal: report.proposal });
+          await loadWorkspaceProposals();
+        } catch (error) {
+          if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+        } finally {
+          reportButton.disabled = false;
+        }
+      });
+    }
+    if (developmentSession.logs.length) {
+      const log = document.createElement("details");
+      appendText(log, "summary", "Recent development log");
+      for (const entry of developmentSession.logs.slice(-20)) {
+        appendText(log, "p", `${entry.at} · ${entry.message}`, "muted");
+      }
+      item.append(log);
+    }
+    if (canOperate) {
+      const context = document.createElement("textarea");
+      context.rows = 2;
+      context.maxLength = 4000;
+      context.placeholder = "Save a concise project handover or architecture summary (up to 4,000 characters).";
+      const lastSummary = [...developmentSession.logs].reverse().find((entry) => entry.event === "context_summary_saved");
+      if (lastSummary) context.value = lastSummary.message;
+      item.append(context);
+      const saveContext = appendText(item, "button", "Save handover summary", "button secondary");
+      saveContext.type = "button";
+      saveContext.addEventListener("click", async () => {
+        saveContext.disabled = true;
+        try {
+          await api(
+            `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(developmentSession.session_id)}/context`,
+            { method: "POST", body: JSON.stringify({ summary: context.value }) },
+          );
+          await loadWorkspaceSessions();
+        } catch (error) {
+          if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+        } finally {
+          saveContext.disabled = false;
+        }
+      });
+    }
+    const runningTask = developmentSession.tasks.some((task) => task.status === "running");
+    if (runningTask) appendText(item, "p", "A task is running; pause or cancel after it finishes.", "muted");
+    if (canOperate && !runningTask && ["active", "paused", "interrupted", "validation_required"].includes(developmentSession.status)) {
+      const controls = document.createElement("div");
+      controls.className = "inline-controls";
+      if (developmentSession.status === "active") {
+        const pause = appendText(controls, "button", "Pause", "button secondary");
+        pause.type = "button";
+        pause.addEventListener("click", () => updateDevelopmentSession(workspaceId, developmentSession.session_id, "pause"));
+      } else if (developmentSession.status !== "validation_required") {
+        const resume = appendText(controls, "button", "Resume", "button secondary");
+        resume.type = "button";
+        resume.addEventListener("click", () => updateDevelopmentSession(workspaceId, developmentSession.session_id, "resume"));
+      }
+      const cancel = appendText(controls, "button", "Cancel session", "button secondary");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => updateDevelopmentSession(workspaceId, developmentSession.session_id, "cancel"));
+      item.append(controls);
+    }
+    container.append(item);
+  }
+}
+
+async function loadWorkspaceDependencyEnvironments() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const select = byId("workspaceDependencyEnvironment");
+  const list = byId("workspaceDependencyEnvironments");
+  select.replaceChildren();
+  list.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Use preinstalled packages only";
+  select.append(placeholder);
+  if (!workspaceId) return;
+  const data = await api(
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/dependencies/environments?limit=20`,
+  );
+  for (const environment of data.environments || []) {
+    const option = document.createElement("option");
+    option.value = environment.environment_id;
+    option.dataset.status = environment.status;
+    option.textContent = `${environment.status} · ${environment.environment_id.slice(0, 8)}`;
+    select.append(option);
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${environment.status}: ${environment.environment_id}`);
+    appendText(item, "small", `${environment.source} · ${environment.dependencies.length} direct packages`);
+    if (environment.lock?.length) {
+      appendText(item, "p", `Locked packages: ${environment.lock.length} · SHA-256 ${environment.lock_sha256}`);
+    }
+    if (environment.error) appendText(item, "p", environment.error);
+    list.append(item);
+  }
+}
+
+async function updateDevelopmentSession(workspaceId, sessionId, action) {
+  try {
+    await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/${action}`,
+      { method: "POST" },
+    );
+    await loadWorkspaceSessions();
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  }
+}
+
+async function loadWorkspacePlans() {
+  const workspaceId = byId("proposalWorkspace").value;
+  const container = byId("workspacePlans");
+  container.replaceChildren();
+  if (!workspaceId) {
+    appendText(container, "p", "Select a workspace first.", "muted");
+    return;
+  }
+  const workspace = await api(
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`,
+  );
+  const plans = (workspace.plans || []).slice(0, 5);
+  if (!plans.length) {
+    appendText(container, "p", "This workspace has no saved plans.", "muted");
+    return;
+  }
+  for (const summary of plans) {
+    const plan = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/plans/${encodeURIComponent(summary.plan_id)}`,
+    );
+    const details = document.createElement("details");
+    details.className = "list-item";
+    const heading = document.createElement("summary");
+    heading.textContent = `${summary.created_at} · ${summary.path}`;
+    details.append(heading);
+    const contents = document.createElement("pre");
+    contents.className = "result-box";
+    contents.textContent = plan.contents;
+    details.append(contents);
+    container.append(details);
+  }
+}
+
+async function loadCollaborations(append = false) {
+  const pageSize = 10;
+  const offset = append ? collaborationOffset : 0;
+  const data = await api(
+    `/api/v1/agents/collaborations?limit=${pageSize}&offset=${offset}`,
+  );
+  const container = byId("collaborationHistory");
+  if (!append) container.replaceChildren();
+  for (const run of data.collaborations || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${run.status} · ${run.agent_count} specialists`);
+    appendText(item, "small", `${run.run_id} · ${run.started_at}`);
+    appendText(item, "p", run.task);
+    const details = document.createElement("details");
+    details.className = "run-details";
+    appendText(details, "summary", "View agent results and synthesis");
+    for (const result of run.results || []) {
+      const resultPanel = document.createElement("section");
+      resultPanel.className = "run-result";
+      const state = result.success ? "completed" : "failed";
+      appendText(
+        resultPanel,
+        "strong",
+        `${result.role || "Agent"} / ${state} / ${result.provider || "unknown"}/${result.model || "unknown"}`,
+      );
+      if (result.delegated_task) {
+        appendText(resultPanel, "p", `Assigned task: ${result.delegated_task}`);
+      }
+      if (result.delegation_status) {
+        appendText(resultPanel, "p", `Delegation: ${result.delegation_status}`);
+      }
+      if (result.error) appendText(resultPanel, "p", `Error: ${result.error}`);
+      if (result.response) {
+        const response = document.createElement("pre");
+        response.className = "result-box";
+        response.textContent = result.response.slice(0, 10_000);
+        if (result.response.length > 10_000) {
+          response.textContent += "\nresponse truncated in dashboard";
+        }
+        resultPanel.append(response);
+      }
+      details.append(resultPanel);
+    }
+    if (run.synthesis) {
+      const synthesisPanel = document.createElement("section");
+      synthesisPanel.className = "run-result";
+      appendText(
+        synthesisPanel,
+        "strong",
+        `Synthesis / ${run.synthesis.success ? "completed" : "failed"}`,
+      );
+      if (run.synthesis.error) {
+        appendText(synthesisPanel, "p", `Error: ${run.synthesis.error}`);
+      }
+      if (run.synthesis.response) {
+        const response = document.createElement("pre");
+        response.className = "result-box";
+        response.textContent = run.synthesis.response.slice(0, 10_000);
+        if (run.synthesis.response.length > 10_000) {
+          response.textContent += "\nresponse truncated in dashboard";
+        }
+        synthesisPanel.append(response);
+      }
+      details.append(synthesisPanel);
+    }
+    item.append(details);
+    container.append(item);
+  }
+  collaborationOffset = offset + (data.collaborations || []).length;
+  byId("collaborationOlderButton").disabled =
+    (data.collaborations || []).length < pageSize;
+}
+
+async function loadBenchmarks() {
+  const data = await api("/api/v1/benchmarks/?limit=10");
+  const container = byId("benchmarkHistory");
+  container.replaceChildren();
+  for (const run of data.benchmarks || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${run.score_percent ?? "Unscored"}% · ${run.model_id}`);
+    appendText(item, "small", `${run.provider} · ${run.completed_at} · ${run.passed_tests}/${run.total_tests} passed`);
+    container.append(item);
+  }
+}
+
+async function loadAlerts(append = false) {
+  const pageSize = 10;
+  const offset = append ? alertOffset : 0;
+  const data = await api(`/api/v1/alerts/?limit=${pageSize}&offset=${offset}`);
+  const container = byId("alertHistory");
+  if (!append) container.replaceChildren();
+  for (const alert of data.alerts || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${alert.importance} Â· ${alert.title}`);
+    appendText(item, "small", `${alert.status} Â· ${alert.provider}/${alert.model_id} Â· ${alert.created_at}`);
+    appendText(item, "p", alert.message);
+    if (canOperate && alert.status !== "acknowledged") {
+      const button = appendText(item, "button", "Acknowledge alert", "button secondary");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await api(`/api/v1/alerts/${alert.id}/status?status=acknowledged`, {
+            method: "PATCH",
+          });
+          await loadAlerts();
+        } catch (error) {
+          button.disabled = false;
+          appendText(item, "p", error.message, "status-line");
+        }
+      });
+    }
+    container.append(item);
+  }
+  alertOffset = offset + (data.alerts || []).length;
+  byId("alertOlderButton").disabled = (data.alerts || []).length < pageSize;
+}
+
+async function loadChangeHistory(append = false) {
+  const pageSize = 10;
+  const offset = append ? changeOffset : 0;
+  const data = await api(`/api/v1/change-history/?limit=${pageSize}&offset=${offset}`);
+  const container = byId("changeHistory");
+  if (!append) container.replaceChildren();
+  for (const event of data.events || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${event.importance} Â· ${event.change_type} Â· ${event.model_id}`);
+    appendText(item, "small", `${event.provider} Â· ${event.created_at}`);
+    appendText(item, "p", event.description || event.reason || "No change description provided.");
+    container.append(item);
+  }
+  changeOffset = offset + (data.events || []).length;
+  byId("changeOlderButton").disabled = (data.events || []).length < pageSize;
+}
+
+async function loadExecutions(append = false) {
+  const pageSize = 10;
+  const offset = append ? executionOffset : 0;
+  const data = await api(`/api/v1/executions/?limit=${pageSize}&offset=${offset}`);
+  const container = byId("executionHistory");
+  if (!append) container.replaceChildren();
+  for (const execution of data.executions || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(
+      item,
+      "strong",
+      `${execution.success ? "Succeeded" : "Failed"} / ${execution.provider}/${execution.model_id}`,
+    );
+    appendText(item, "small", `${execution.created_at} / ${execution.execution_time_ms ?? "unknown"} ms`);
+    if (execution.error) appendText(item, "p", `Error: ${execution.error}`);
+    const details = document.createElement("details");
+    details.className = "run-details";
+    appendText(details, "summary", "View prompt and response");
+    const prompt = document.createElement("pre");
+    prompt.className = "result-box";
+    prompt.textContent = (execution.prompt || "").slice(0, 5000);
+    if ((execution.prompt || "").length > 5000) prompt.textContent += "\nprompt truncated in dashboard";
+    appendText(details, "strong", "Prompt");
+    details.append(prompt);
+    const response = document.createElement("pre");
+    response.className = "result-box";
+    response.textContent = (execution.response || "").slice(0, 10_000);
+    if ((execution.response || "").length > 10_000) response.textContent += "\nresponse truncated in dashboard";
+    appendText(details, "strong", "Response");
+    details.append(response);
+    item.append(details);
+    container.append(item);
+  }
+  executionOffset = offset + (data.executions || []).length;
+  byId("executionOlderButton").disabled = (data.executions || []).length < pageSize;
+}
+
+async function refreshAll() {
+  const checks = await Promise.allSettled([
+    loadProviders(),
+    loadModels(),
+    loadWorkspaces(),
+    loadCollaborations(),
+    loadAgentJobs(),
+    loadResourceSnapshot(),
+    loadBenchmarks(),
+    loadAlerts(),
+    loadChangeHistory(),
+    loadExecutions(),
+  ]);
+  const failed = checks.filter((item) => item.status === "rejected");
+  if (failed.length) {
+    setConnectionStatus(`Connected as ${accessRole}; ${failed.length} dashboard section(s) could not refresh.`, "error");
+  } else {
+    setConnectionStatus(`Connected to the local NADS API as ${accessRole}.`, "success");
+  }
+}
+
+connectionForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  dashboardSession += 1;
+  apiKey = apiKeyInput.value;
+  setConnectionStatus("Checking API access…");
+  try {
+    const access = await api("/api/v1/access/session");
+    accessRole = access.role;
+    dashboard.hidden = false;
+    byId("refreshButton").disabled = false;
+    byId("disconnectButton").disabled = false;
+    setOperatorAccess(access.can_operate);
+    await refreshAll();
+  } catch (error) {
+    apiKey = "";
+    accessRole = "";
+    dashboard.hidden = true;
+    byId("refreshButton").disabled = true;
+    byId("disconnectButton").disabled = true;
+    setOperatorAccess(false);
+    apiKeyInput.value = "";
+    setConnectionStatus(error.message, "error");
+  }
+});
+
+byId("disconnectButton").addEventListener("click", () => {
+  dashboardSession += 1;
+  apiKey = "";
+  accessRole = "";
+  apiKeyInput.value = "";
+  dashboard.hidden = true;
+  byId("refreshButton").disabled = true;
+  byId("discoveryButton").disabled = true;
+  byId("disconnectButton").disabled = true;
+  setOperatorAccess(false);
+  modelInventory = [];
+  for (const elementId of [
+    "providerStatus",
+    "modelRows",
+    "workspaceList",
+    "workspaceProposals",
+    "workspaceDependencyEnvironments",
+    "workspacePlans",
+    "collaborationHistory",
+    "agentJobs",
+    "benchmarkHistory",
+    "benchmarkTrend",
+    "alertHistory",
+    "changeHistory",
+    "executionHistory",
+  ]) {
+    byId(elementId).replaceChildren();
+  }
+  clearMediaResult("speechGenerationResult", "No speech generated.");
+  clearMediaResult("videoGenerationResult", "No video generated.");
+  byId("imageAnalysisResult").textContent = "No image analysis yet.";
+  byId("audioTranscriptionResult").textContent = "No transcription yet.";
+  for (const formId of [
+    "customProviderForm",
+    "workspaceTestForm",
+    "imageAnalysisForm",
+    "audioTranscriptionForm",
+    "speechGenerationForm",
+    "videoGenerationForm",
+  ]) {
+    byId(formId).reset();
+  }
+  byId("huggingfaceModels").replaceChildren();
+  byId("workspaceDependencyEnvironment").replaceChildren();
+  for (const [elementId, message] of [
+    ["taskResult", "No task run yet."],
+    ["collaborationResult", "No collaboration run yet."],
+    ["benchmarkResult", "No benchmark run yet."],
+    ["benchmarkComparison", "Select two models to compare their stored benchmark history."],
+    ["proposalDiff", "No proposal generated."],
+    ["customProviderResult", "No custom model registered."],
+    ["workspaceTestResult", "No workspace test run yet."],
+  ]) {
+    byId(elementId).textContent = message;
+  }
+  pendingProposal = null;
+  byId("agentJobStatus").textContent = "";
+  setConnectionStatus("Disconnected; the API key was cleared from page memory.");
+});
+
+byId("refreshButton").addEventListener("click", refreshAll);
+byId("workspaceRefreshButton").addEventListener("click", loadWorkspaces);
+byId("exportWorkspaceButton").addEventListener("click", async (event) => {
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!workspaceId || !apiKey) {
+    showResult("workspaceTestResult", "Connect and select a workspace before exporting.");
+    return;
+  }
+  const button = event.currentTarget;
+  button.disabled = true;
+  let objectUrl = null;
+  try {
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/export`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.detail || `Workspace export failed (${response.status}).`);
+    }
+    objectUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `nads-${workspaceId}.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    showResult("workspaceTestResult", "Workspace export downloaded.");
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    button.disabled = !canOperate;
+  }
+});
+byId("proposalWorkspace").addEventListener("change", () => {
+  Promise.all([
+    loadWorkspaceProposals(), loadWorkspaceCheckpoints(), loadWorkspaceSessions(), loadWorkspaceGit(),
+    loadWorkspaceDependencyEnvironments(),
+  ]).catch((error) => {
+    showResult("workspaceTestResult", error.message);
+  });
+});
+byId("requestDependencyEnvironmentButton").addEventListener("click", async () => {
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!canOperate || !workspaceId) {
+    showResult("workspaceTestResult", "Select a workspace before requesting an environment.");
+    return;
+  }
+  try {
+    const request = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/dependencies/install-requests`,
+      { method: "POST" },
+    );
+    showResult("workspaceTestResult", { pending_approval: request });
+    await loadWorkspaceDependencyEnvironments();
+    byId("workspaceDependencyEnvironment").value = request.environment_id;
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  }
+});
+byId("approveDependencyEnvironmentButton").addEventListener("click", async () => {
+  const workspaceId = byId("proposalWorkspace").value;
+  const selected = byId("workspaceDependencyEnvironment").selectedOptions[0];
+  if (!canOperate || !workspaceId || !selected?.value || selected.dataset.status !== "pending_approval") {
+    showResult("workspaceTestResult", "Select a pending dependency request before approving downloads.");
+    return;
+  }
+  const button = byId("approveDependencyEnvironmentButton");
+  button.disabled = true;
+  showResult("workspaceTestResult", "Approved package acquisition is running in an isolated Docker container...");
+  try {
+    const environment = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/dependencies/environments/${encodeURIComponent(selected.value)}/approve`,
+      { method: "POST" },
+    );
+    showResult("workspaceTestResult", { dependency_environment: environment });
+    await loadWorkspaceDependencyEnvironments();
+    byId("workspaceDependencyEnvironment").value = environment.environment_id;
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+    await loadWorkspaceDependencyEnvironments().catch(() => {});
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("developmentSessionForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const workspaceId = byId("proposalWorkspace").value;
+  const tasks = byId("developmentSessionTasks").value.split(/\r?\n/)
+    .map((line) => line.trim()).filter(Boolean).map((line) => {
+      const [taskId = "", title = "", dependencies = "", taskType = "debug_repair", agentRole = "developer", targets = ""] = line.split("|").map((part) => part.trim());
+      return {
+        task_id: taskId,
+        title,
+        depends_on: dependencies ? dependencies.split(",").map((dependency) => dependency.trim()).filter(Boolean) : [],
+        task_type: taskType || "debug_repair",
+        agent_role: agentRole || "developer",
+        target_paths: targets ? targets.split(",").map((path) => path.trim()).filter(Boolean) : [],
+      };
+    });
+  if (!workspaceId || tasks.some((task) => !task.task_id || !task.title)) {
+    showResult("workspaceTestResult", "Select a workspace and define tasks as task-id | title | dependencies | task-type | agent-role | target-paths.");
+    return;
+  }
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const result = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions`, {
+      method: "POST",
+      body: JSON.stringify({
+        objective: byId("developmentSessionObjective").value.trim(),
+        requirements: byId("developmentSessionRequirements").value
+          .split(/\r?\n/).map((requirement) => requirement.trim()).filter(Boolean),
+        tasks,
+      }),
+    });
+    byId("developmentSessionForm").reset();
+    showResult("workspaceTestResult", { development_session: result });
+    await loadWorkspaceSessions();
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("planDevelopmentSessionButton").addEventListener("click", async (event) => {
+  if (!canOperate) return;
+  const workspaceId = byId("proposalWorkspace").value;
+  const selectedModel = byId("workspaceRepairModel").selectedOptions[0];
+  const objective = byId("developmentSessionObjective").value.trim();
+  if (!workspaceId || !selectedModel?.value || !objective) {
+    showResult("workspaceTestResult", "Select a workspace and model, then enter a project objective.");
+    return;
+  }
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sessions/plan`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          provider: selectedModel.dataset.provider,
+          model: selectedModel.value,
+          objective,
+          requirements: byId("developmentSessionRequirements").value
+            .split(/\r?\n/).map((requirement) => requirement.trim()).filter(Boolean),
+        }),
+      },
+    );
+    showResult("workspaceTestResult", { planned_development_session: result });
+    await loadWorkspaceSessions();
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("refreshWorkspaceCheckpointsButton").addEventListener("click", () => {
+  loadWorkspaceCheckpoints().catch((error) => showResult("workspaceTestResult", error.message));
+});
+byId("workspaceGitRefreshButton").addEventListener("click", () => {
+  loadWorkspaceGit().catch((error) => showResult("workspaceGitStatus", error.message));
+});
+byId("workspaceGitInitButton").addEventListener("click", async (event) => {
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!canOperate || !workspaceId) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const status = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git/init`, { method: "POST" });
+    showResult("workspaceGitStatus", status);
+    await loadWorkspaceGit();
+  } catch (error) {
+    showResult("workspaceGitStatus", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("workspaceGitCheckpointButton").addEventListener("click", async (event) => {
+  const workspaceId = byId("proposalWorkspace").value;
+  const message = byId("workspaceGitMessage").value.trim();
+  if (!canOperate || !workspaceId || !message) {
+    showResult("workspaceGitStatus", "Select a workspace and enter a one-line checkpoint message.");
+    return;
+  }
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const checkpoint = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git/checkpoints`,
+      { method: "POST", body: JSON.stringify({ message }) });
+    byId("workspaceGitMessage").value = "";
+    showResult("workspaceGitStatus", { checkpoint });
+    await loadWorkspaceGit();
+  } catch (error) {
+    showResult("workspaceGitStatus", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("workspaceGitDiffButton").addEventListener("click", async () => {
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!canOperate || !workspaceId) return;
+  try {
+    showResult("workspaceGitStatus", await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/git/diff`));
+  } catch (error) {
+    showResult("workspaceGitStatus", error.message);
+  }
+});
+byId("createWorkspaceCheckpointButton").addEventListener("click", async (event) => {
+  const workspaceId = byId("proposalWorkspace").value;
+  const label = byId("workspaceCheckpointLabel").value.trim();
+  const paths = byId("workspaceTestPaths").value
+    .split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+  if (!canOperate || !workspaceId || !label || !paths.length) {
+    showResult("workspaceTestResult", "Choose a workspace, checkpoint label, and files to capture.");
+    return;
+  }
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const checkpoint = await api(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/checkpoints`, {
+      method: "POST",
+      body: JSON.stringify({ label, paths }),
+    });
+    byId("workspaceCheckpointLabel").value = "";
+    showResult("workspaceTestResult", checkpoint);
+    await loadWorkspaceCheckpoints();
+  } catch (error) {
+    showResult("workspaceTestResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+byId("workspaceProposalsButton").addEventListener("click", () => {
+  loadWorkspaceProposals().catch((error) => setConnectionStatus(error.message, "error"));
+});
+byId("workspacePlansButton").addEventListener("click", async () => {
+  try {
+    await loadWorkspacePlans();
+  } catch (error) {
+    byId("workspacePlans").replaceChildren();
+    appendText(byId("workspacePlans"), "p", error.message, "muted");
+  }
+});
+byId("collaborationRefreshButton").addEventListener("click", loadCollaborations);
+byId("collaborationOlderButton").addEventListener("click", () => loadCollaborations(true));
+byId("alertRefreshButton").addEventListener("click", () => loadAlerts());
+byId("alertOlderButton").addEventListener("click", () => loadAlerts(true));
+byId("changeRefreshButton").addEventListener("click", () => loadChangeHistory());
+byId("changeOlderButton").addEventListener("click", () => loadChangeHistory(true));
+byId("executionRefreshButton").addEventListener("click", () => loadExecutions());
+byId("executionOlderButton").addEventListener("click", () => loadExecutions(true));
+byId("modelSearch").addEventListener("input", renderModels);
+byId("modelProviderFilter").addEventListener("change", renderModels);
+
+byId("discoveryButton").addEventListener("click", async () => {
+  byId("discoveryButton").disabled = true;
+  setConnectionStatus("Syncing discovered model inventory…");
+  try {
+    const result = await api("/api/v1/discovery/sync?query=AI&limit=10", {
+      method: "POST",
+    });
+    await Promise.all([loadModels(), loadProviders()]);
+    setConnectionStatus(
+      `Inventory sync completed: ${result.models_processed ?? 0} models processed.`,
+      "success",
+    );
+  } catch (error) {
+    setConnectionStatus(error.message, "error");
+  } finally {
+    byId("discoveryButton").disabled = false;
+  }
+});
+
+byId("customProviderForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const button = byId("customProviderForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const registered = await api("/api/v1/models/custom", {
+      method: "POST",
+      body: JSON.stringify({
+        model_id: byId("customModelId").value.trim(),
+        name: byId("customModelName").value.trim(),
+        api_endpoint: byId("customModelEndpoint").value.trim(),
+      }),
+    });
+    if (!canOperate) return;
+    showResult(
+      "customProviderResult",
+      `Registered ${registered.name} (${registered.model_id}).`,
+    );
+    byId("customProviderForm").reset();
+    try {
+      await loadModels();
+    } catch (error) {
+      setConnectionStatus(`Custom model registered; inventory could not refresh: ${error.message}`, "error");
+    }
+  } catch (error) {
+    if (canOperate) showResult("customProviderResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("taskForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const providerType = byId("taskProviderType").value;
+  const payload = {
+    task: byId("taskInput").value,
+    record_history: true,
+  };
+  if (providerType) payload.provider_type = providerType;
+  try {
+    showResult("taskResult", await api("/api/v1/intelligence/execute", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }));
+    await loadCollaborations();
+  } catch (error) {
+    showResult("taskResult", error.message);
+  }
+});
+
+byId("imageAnalysisForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const button = byId("imageAnalysisForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const file = byId("imageFile").files[0];
+    const encoded = await encodeFileBase64(file, 5_000_000, [
+      "image/jpeg", "image/png", "image/webp",
+    ]);
+    const payload = {
+      prompt: byId("imagePrompt").value,
+      mime_type: encoded.mimeType,
+      image_base64: encoded.data,
+    };
+    if (byId("imageModel").value.trim()) payload.model = byId("imageModel").value.trim();
+    const result = await api("/api/v1/executions/image-analysis", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!canOperate) return;
+    showResult("imageAnalysisResult", result.success ? result.response : result.error);
+    await refreshExecutionsAfterMedia();
+  } catch (error) {
+    if (canOperate) showResult("imageAnalysisResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("audioTranscriptionForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const button = byId("audioTranscriptionForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const file = byId("audioFile").files[0];
+    const encoded = await encodeFileBase64(file, 5_000_000, [
+      "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm",
+    ]);
+    const payload = {
+      mime_type: encoded.mimeType,
+      audio_base64: encoded.data,
+    };
+    if (byId("transcriptionModel").value.trim()) {
+      payload.model = byId("transcriptionModel").value.trim();
+    }
+    if (byId("audioLanguage").value) payload.language = byId("audioLanguage").value;
+    const result = await api("/api/v1/executions/audio-transcription", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!canOperate) return;
+    showResult("audioTranscriptionResult", result.success ? result.response : result.error);
+    await refreshExecutionsAfterMedia();
+  } catch (error) {
+    if (canOperate) showResult("audioTranscriptionResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("speechGenerationForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const button = byId("speechGenerationForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await api("/api/v1/executions/speech-generation", {
+      method: "POST",
+      body: JSON.stringify({
+        model: byId("speechModel").value,
+        text: byId("speechText").value,
+        voice: byId("speechVoice").value,
+        response_format: byId("speechFormat").value,
+      }),
+    });
+    if (!canOperate) return;
+    renderGeneratedMedia("speechGenerationResult", result, "audio");
+    await refreshExecutionsAfterMedia();
+  } catch (error) {
+    if (canOperate) clearMediaResult("speechGenerationResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("videoGenerationForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const button = byId("videoGenerationForm").querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const payload = {
+      model: byId("videoModel").value,
+      prompt: byId("videoPrompt").value,
+      num_frames: Number(byId("videoFrames").value),
+      num_inference_steps: Number(byId("videoSteps").value),
+      guidance_scale: Number(byId("videoGuidance").value),
+    };
+    const negativePrompt = byId("videoNegativePrompt").value.trim();
+    if (negativePrompt) payload.negative_prompt = [negativePrompt];
+    const seed = byId("videoSeed").value;
+    if (seed !== "") payload.seed = Number(seed);
+    const result = await api("/api/v1/executions/video-generation", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!canOperate) return;
+    renderGeneratedMedia("videoGenerationResult", result, "video");
+    await refreshExecutionsAfterMedia();
+  } catch (error) {
+    if (canOperate) clearMediaResult("videoGenerationResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("benchmarkForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const modelSelect = byId("benchmarkModel");
+  const selected = modelSelect.selectedOptions[0];
+  if (!selected?.value) return;
+  const payload = {
+    provider: selected.dataset.provider,
+    model_id: selected.value,
+  };
+  const category = byId("benchmarkCategory").value;
+  if (category !== "all") payload.categories = [category];
+  try {
+    showResult("benchmarkResult", await api("/api/v1/benchmarks/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }));
+    await loadBenchmarks();
+  } catch (error) {
+    showResult("benchmarkResult", error.message);
+  }
+});
+
+byId("benchmarkCompareForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const firstModel = byId("compareModelA").value;
+  const secondModel = byId("compareModelB").value;
+  if (!firstModel || !secondModel) return;
+  const query = new URLSearchParams();
+  query.append("model_ids", firstModel);
+  query.append("model_ids", secondModel);
+  const category = byId("benchmarkCompareCategory").value;
+  if (category !== "all") query.set("category", category);
+  try {
+    showResult(
+      "benchmarkComparison",
+      await api(`/api/v1/benchmarks/compare?${query.toString()}`),
+    );
+  } catch (error) {
+    showResult("benchmarkComparison", error.message);
+  }
+});
+
+byId("benchmarkTrendForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const modelId = byId("trendModel").value;
+  const category = byId("trendCategory").value;
+  if (!modelId) return;
+  const query = new URLSearchParams({ model_id: modelId, category, limit: "20" });
+  const container = byId("benchmarkTrend");
+  container.replaceChildren();
+  try {
+    const data = await api(`/api/v1/benchmarks/trends?${query.toString()}`);
+    if (!data.trend?.length) {
+      appendText(container, "p", "No benchmark runs are available for this model and category.", "muted");
+      return;
+    }
+    const levels = "._-=+*#@";
+    const points = data.trend.map((run) => {
+      const score = Number(run.score_percent);
+      const index = Math.max(0, Math.min(levels.length - 1, Math.floor(score / 12.5)));
+      return levels[index];
+    });
+    const chart = appendText(
+      container,
+      "pre",
+      `Oldest to newest: ${points.join("")}`,
+      "result-box",
+    );
+    chart.setAttribute("aria-label", `${category} scores in chronological order: ${data.trend.map((run) => `${run.score_percent} percent`).join(", ")}`);
+    for (const run of data.trend) {
+      const item = document.createElement("article");
+      item.className = "list-item";
+      appendText(item, "strong", `${run.score_percent}% Â· ${run.completed_at}`);
+      appendText(item, "small", `${run.passed_tests}/${run.total_tests} ${category} tests passed`);
+      container.append(item);
+    }
+  } catch (error) {
+    appendText(container, "p", error.message, "muted");
+  }
+});
+
+async function loadAgentJobs() {
+  const session = dashboardSession;
+  const data = await api("/api/v1/agents/jobs?limit=10");
+  if (session !== dashboardSession) return;
+  const container = byId("agentJobs");
+  byId("agentJobStatus").textContent = "";
+  // Preserve focus while the dashboard polls.
+  if (container.contains(document.activeElement)) return;
+  container.replaceChildren();
+  for (const job of data.jobs) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    const jobType = job.job_type === "workspace_repair" ? "workspace repair" : "collaboration";
+    appendText(item, "strong", `${jobType}: ${job.status} / ${job.task_excerpt}`);
+    appendText(item, "small", job.created_at);
+    if (job.error) appendText(item, "p", job.error);
+    if (job.job_type === "workspace_repair" && job.result) {
+      const result = appendText(item, "button", "View repair result", "button secondary");
+      result.type = "button";
+      result.addEventListener("click", () => showResult("workspaceTestResult", job.result));
+    }
+    if (job.status === "queued" && canOperate) {
+      const cancel = appendText(item, "button", "Cancel queued job", "button secondary");
+      cancel.type = "button";
+      cancel.addEventListener("click", async () => {
+        cancel.disabled = true;
+        try {
+          await api(`/api/v1/agents/jobs/${encodeURIComponent(job.job_id)}/cancel`, {
+            method: "POST",
+          });
+          if (session === dashboardSession) {
+            cancel.blur();
+            await loadAgentJobs();
+          }
+        } catch (error) {
+          if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+        } finally {
+          cancel.disabled = false;
+        }
+      });
+    }
+    if (job.run_id && job.job_type !== "workspace_repair") {
+      const view = appendText(item, "button", "View collaboration", "button secondary");
+      view.type = "button";
+      view.addEventListener("click", async () => {
+        try {
+          const run = await api(`/api/v1/agents/collaborations/${encodeURIComponent(job.run_id)}`);
+          if (session === dashboardSession) showResult("collaborationResult", run);
+        } catch (error) {
+          if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+        }
+      });
+    }
+    container.append(item);
+  }
+}
+
+async function loadResourceSnapshot() {
+  const container = byId("resourceSnapshot");
+  if (!canOperate) {
+    container.textContent = "Operator access is required to inspect local resource data.";
+    return;
+  }
+  const session = dashboardSession;
+  const [data, history] = await Promise.all([
+    api("/api/v1/resources"),
+    api("/api/v1/resources/history?limit=12"),
+  ]);
+  if (session === dashboardSession) showResult("resourceSnapshot", { ...data, history: history.items });
+}
+
+let pollingAgentJobs = false;
+setInterval(async () => {
+  if (dashboard.hidden || document.hidden || pollingAgentJobs) return;
+  pollingAgentJobs = true;
+  const session = dashboardSession;
+  try {
+    await Promise.all([loadAgentJobs(), loadWorkspaceSessions(), loadResourceSnapshot()]);
+  } catch (error) {
+    if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+  } finally {
+    pollingAgentJobs = false;
+  }
+}, 5000);
+
+byId("collaborationForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const session = dashboardSession;
+  const queued = event.submitter?.id === "queueCollaborationButton";
+  const buttons = byId("collaborationForm").querySelectorAll('button[type="submit"]');
+  for (const button of buttons) button.disabled = true;
+  try {
+    const roles = byId("agentRoles").value
+      .split(",")
+      .map((role) => role.trim())
+      .filter(Boolean);
+    const result = await api(queued ? "/api/v1/agents/jobs" : "/api/v1/agents/collaborate", {
+      method: "POST",
+      body: JSON.stringify({
+        task: byId("collaborationTask").value,
+        agent_count: Number(byId("agentCount").value),
+        ...(roles.length ? { agent_roles: roles } : {}),
+        record_history: true,
+        decompose_task: byId("decomposeTask").checked,
+      }),
+    });
+    if (session !== dashboardSession) return;
+    showResult("collaborationResult", result);
+  } catch (error) {
+    if (session === dashboardSession) showResult("collaborationResult", error.message);
+    return;
+  } finally {
+    if (session === dashboardSession) {
+      for (const button of buttons) button.disabled = !canOperate;
+    }
+  }
+  try {
+    if (queued) await loadAgentJobs();
+    else await loadCollaborations();
+  } catch (error) {
+    if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+  }
+});
+
+byId("workspaceForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const session = dashboardSession;
+  const generate = event.submitter?.id === "generateProjectButton";
+  const model = byId("projectModel").selectedOptions[0];
+  const payload = {
+    name: byId("workspaceName").value,
+    description: byId("workspaceDescription").value,
+  };
+  if (generate && (!model?.value || !payload.description.trim())) {
+    setConnectionStatus("Choose a model and enter a brief to generate a project draft.", "error");
+    return;
+  }
+  const buttons = byId("workspaceForm").querySelectorAll('button[type="submit"]');
+  for (const button of buttons) button.disabled = true;
+  try {
+    if (generate) {
+      payload.provider = model.dataset.provider;
+      payload.model = model.value;
+    }
+    const result = await api(generate ? "/api/v1/workspaces/generate" : "/api/v1/workspaces/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (session !== dashboardSession) return;
+    byId("workspaceForm").reset();
+    await loadWorkspaces();
+    if (session !== dashboardSession) return;
+    byId("proposalWorkspace").value = (result.workspace || result).workspace_id;
+    await loadWorkspaceDependencyEnvironments();
+    if (generate) {
+      await loadWorkspaceProposals();
+      setConnectionStatus("Project draft saved. Review its proposals before applying.", "success");
+    } else {
+      setConnectionStatus("Workspace created.", "success");
+    }
+  } catch (error) {
+    if (session === dashboardSession) setConnectionStatus(error.message, "error");
+  } finally {
+    if (session === dashboardSession) {
+      for (const button of buttons) button.disabled = !canOperate;
+    }
+  }
+});
+
+byId("proposalForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const modelSelect = byId("proposalModel");
+  const selected = modelSelect.selectedOptions[0];
+  const workspaceId = byId("proposalWorkspace").value;
+  if (!workspaceId || !selected?.value) return;
+  try {
+    const generated = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/proposals/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          path: byId("proposalPath").value,
+          provider: selected.dataset.provider,
+          model: selected.value,
+          instructions: byId("proposalInstructions").value,
+        }),
+      },
+    );
+    const proposalId = generated.proposal.proposal_id;
+    const proposal = await api(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/proposals/${encodeURIComponent(proposalId)}`,
+    );
+    pendingProposal = { workspaceId, proposalId };
+    byId("applyProposalButton").disabled = false;
+    showResult(
+      "proposalDiff",
+      `${proposal.path} · ${proposal.generator?.provider || "provider"}/${proposal.generator?.model || "model"}\n\n${proposal.diff || proposal.content}`,
+    );
+  } catch (error) {
+    showResult("proposalDiff", error.message);
+  }
+});
+
+byId("workspaceTestForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const session = dashboardSession;
+  const workspaceId = byId("proposalWorkspace").value;
+  const paths = byId("workspaceTestPaths").value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+  if (!workspaceId || !paths.length) {
+    showResult("workspaceTestResult", "Select a workspace and enter the Python file paths.");
+    return;
+  }
+  const repair = ["repairWorkspaceButton", "queueRepairButton"].includes(event.submitter?.id);
+  const queuedRepair = event.submitter?.id === "queueRepairButton";
+  const payload = { paths };
+  const environment = byId("workspaceDependencyEnvironment").selectedOptions[0];
+  if (environment?.dataset.status === "ready") payload.dependency_environment_id = environment.value;
+  if (repair) {
+    const model = byId("workspaceRepairModel").selectedOptions[0];
+    payload.path = byId("workspaceRepairPath").value.trim();
+    const additionalPaths = byId("workspaceRepairPaths").value
+      .split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+    if (additionalPaths.length) {
+      payload.paths_to_repair = [...new Set([payload.path, ...additionalPaths])];
+    }
+    if (!model?.value || !paths.includes(payload.path)) {
+      showResult("workspaceTestResult", "Choose a repair model and a source file listed above.");
+      return;
+    }
+    payload.provider = model.dataset.provider;
+    payload.model = model.value;
+  }
+  const buttons = byId("workspaceTestForm").querySelectorAll('button[type="submit"]');
+  for (const button of buttons) button.disabled = true;
+  showResult("workspaceTestResult", "Running workspace tests...");
+  try {
+    const url = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/test-runs`;
+    const repairUrl = queuedRepair ? `${url}/repair/jobs` : `${url}/repair`;
+    const result = await api(repair ? repairUrl : url, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (session !== dashboardSession) return;
+    showResult("workspaceTestResult", queuedRepair ? { queued_job: result } : result);
+    if (queuedRepair) await loadAgentJobs();
+    if (result.proposal || result.proposals?.length) await loadWorkspaceProposals();
+  } catch (error) {
+    if (session === dashboardSession) showResult("workspaceTestResult", error.message);
+  } finally {
+    if (session === dashboardSession) {
+      for (const button of buttons) button.disabled = !canOperate;
+    }
+  }
+});
+
+byId("applyProposalButton").addEventListener("click", async () => {
+  if (!pendingProposal) return;
+  try {
+    const applied = await api(
+      `/api/v1/workspaces/${encodeURIComponent(pendingProposal.workspaceId)}/proposals/${encodeURIComponent(pendingProposal.proposalId)}/apply`,
+      { method: "POST" },
+    );
+    showResult("proposalDiff", JSON.stringify(applied, null, 2));
+    pendingProposal = null;
+    byId("applyProposalButton").disabled = true;
+  } catch (error) {
+    showResult("proposalDiff", error.message);
+  }
+});

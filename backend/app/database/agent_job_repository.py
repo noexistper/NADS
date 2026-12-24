@@ -1,0 +1,160 @@
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+from sqlalchemy import select, update
+
+from app.database.connection import SessionLocal
+from app.database.models.agent_job import AgentJob
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class AgentJobRepository:
+    def __init__(self, session_factory=SessionLocal):
+        self.sessions = session_factory
+
+    @staticmethod
+    def _summary(job: AgentJob) -> dict:
+        return {
+            "job_id": job.job_id,
+            "job_type": job.payload.get("job_type", "collaboration"),
+            "task_excerpt": str(
+                job.payload.get("task")
+                or job.payload.get("session_task", {}).get("title")
+                or job.payload.get("task_type")
+                or "Development task"
+            )[:200],
+            "status": job.status,
+            "created_at": job.created_at,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+            "run_id": job.run_id,
+            "error": job.error,
+            "result": job.result,
+        }
+
+    def enqueue(self, payload: dict) -> dict:
+        with self.sessions.begin() as db:
+            job = AgentJob(
+                job_id=uuid4().hex,
+                status="queued",
+                payload=payload,
+                created_at=utc_now().isoformat(),
+            )
+            db.add(job)
+            return self._summary(job)
+
+    def get(self, job_id: str) -> dict | None:
+        with self.sessions() as db:
+            job = db.get(AgentJob, job_id)
+            return self._summary(job) if job is not None else None
+
+    def list_all(self, limit: int, offset: int, status: str | None) -> list[dict]:
+        query = select(AgentJob)
+        if status is not None:
+            query = query.where(AgentJob.status == status)
+        query = query.order_by(AgentJob.created_at.desc(), AgentJob.job_id.desc())
+        with self.sessions() as db:
+            return [
+                self._summary(job)
+                for job in db.scalars(query.offset(offset).limit(limit))
+            ]
+
+    def active_payloads(self) -> list[dict]:
+        with self.sessions() as db:
+            return [
+                {**dict(job.payload), "job_id": job.job_id, "status": job.status}
+                for job in db.scalars(
+                    select(AgentJob).where(AgentJob.status.in_({"queued", "running"}))
+                )
+            ]
+
+    def claim_next(self, lease_seconds: int) -> tuple[str, dict] | None:
+        now = utc_now()
+        next_id = (
+            select(AgentJob.job_id)
+            .where(AgentJob.status == "queued")
+            .order_by(AgentJob.created_at, AgentJob.job_id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        claim = (
+            update(AgentJob)
+            .where(AgentJob.job_id == next_id, AgentJob.status == "queued")
+            .values(
+                status="running",
+                started_at=now.isoformat(),
+                expires_at=(now + timedelta(seconds=lease_seconds)).isoformat(),
+                run_id=AgentJob.job_id,
+            )
+            .returning(AgentJob.job_id, AgentJob.payload)
+        )
+        with self.sessions.begin() as db:
+            row = db.execute(claim).first()
+            return (row.job_id, row.payload) if row is not None else None
+
+    def finish(
+        self, job_id: str, status: str, error: str | None = None,
+        result: dict | None = None,
+        clear_snapshot: bool = False,
+    ) -> None:
+        with self.sessions.begin() as db:
+            values = {
+                "status": status,
+                "error": error,
+                "result": result,
+                "finished_at": utc_now().isoformat(),
+            }
+            if clear_snapshot:
+                job = db.get(AgentJob, job_id)
+                if job is not None and "snapshot" in job.payload:
+                    payload = dict(job.payload)
+                    payload.pop("snapshot", None)
+                    values["payload"] = payload
+            db.execute(
+                update(AgentJob)
+                .where(AgentJob.job_id == job_id, AgentJob.status == "running")
+                .values(**values)
+            )
+
+    def cancel(self, job_id: str) -> bool:
+        with self.sessions.begin() as db:
+            job = db.get(AgentJob, job_id)
+            if job is None or job.status != "queued":
+                return False
+            payload = dict(job.payload)
+            payload.pop("snapshot", None)
+            result = db.execute(
+                update(AgentJob)
+                .where(AgentJob.job_id == job_id, AgentJob.status == "queued")
+                .values(
+                    status="cancelled",
+                    payload=payload,
+                    finished_at=utc_now().isoformat(),
+                )
+            )
+            return result.rowcount == 1
+
+    def recover_expired(self) -> list[tuple[str, dict]]:
+        now = utc_now().isoformat()
+        recovered = []
+        with self.sessions.begin() as db:
+            jobs = db.scalars(
+                select(AgentJob).where(
+                    AgentJob.status == "running", AgentJob.expires_at <= now,
+                )
+            )
+            for job in jobs:
+                payload = dict(job.payload)
+                recovered.append((job.job_id, payload))
+                payload.pop("snapshot", None)
+                job.payload = payload
+                job.status = "interrupted"
+                job.error = "Worker lease expired. Submit a new job to run it again."
+                job.finished_at = now
+        return recovered
+
+
+agent_job_repository = AgentJobRepository()

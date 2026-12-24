@@ -1,0 +1,113 @@
+
+import httpx
+import os
+from typing import Any
+
+from app.providers.base import BaseProvider
+
+OLLAMA_URL = "http://localhost:11434"
+DEFAULT_CONTEXT_TOKENS = 4096
+MAX_CONTEXT_TOKENS = 4096
+
+
+def _configured_context_limit() -> int:
+    raw_value = os.getenv("NADS_OLLAMA_NUM_CTX", str(DEFAULT_CONTEXT_TOKENS))
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("NADS_OLLAMA_NUM_CTX must be an integer from 512 to 4096.") from error
+    if not 512 <= value <= MAX_CONTEXT_TOKENS:
+        raise ValueError("NADS_OLLAMA_NUM_CTX must be an integer from 512 to 4096.")
+    return value
+
+
+class OllamaProvider(BaseProvider):
+
+    provider_name = "ollama"
+
+    async def is_available(self) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+                response = await client.get(
+                    f"{OLLAMA_URL}/api/tags"
+                )
+                return response.status_code == 200
+
+        except httpx.HTTPError:
+            return False
+
+    async def discover_models(self) -> list[dict[str, Any]]:
+
+        async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
+            response = await client.get(
+                f"{OLLAMA_URL}/api/tags"
+            )
+            response.raise_for_status()
+            data = response.json()
+
+        models = []
+
+        for item in data.get("models", []):
+            details = item.get("details", {})
+
+            models.append({
+                "model_id": f"ollama:{item['name']}",
+                "name": item["name"],
+                "provider": "ollama",
+                "provider_type": "local",
+                "status": "available",
+                "size_bytes": item.get("size"),
+                "parameter_size": details.get("parameter_size"),
+                "quantization": details.get("quantization_level"),
+                "architecture": details.get("family"),
+                "context_length": details.get("context_length"),
+                "capabilities": item.get("capabilities", []),
+                "tags": [details.get("family", "local")]
+            })
+
+        return models
+
+    async def generate(
+        self,
+        model: str,
+        prompt: str,
+        **kwargs: Any
+    ) -> dict[str, Any]:
+
+        if model.startswith("ollama:"):
+            model = model.removeprefix("ollama:")
+
+        payload = {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            # Thinking can consume a small output budget without producing a
+            # final answer. Callers can explicitly opt in with think=True.
+            "think": kwargs.get("think", False),
+        }
+        if kwargs.get("format") is not None:
+            payload["format"] = kwargs["format"]
+
+        options = dict(kwargs.get("options") or {})
+        context_limit = _configured_context_limit()
+        requested_context = options.get("num_ctx", context_limit)
+        if isinstance(requested_context, bool) or not isinstance(requested_context, int) or requested_context < 1:
+            raise ValueError("Ollama options.num_ctx must be a positive integer.")
+        options["num_ctx"] = min(requested_context, context_limit)
+        if kwargs.get("instructions"):
+            payload["system"] = kwargs["instructions"]
+        if kwargs.get("max_output_tokens") is not None:
+            payload["options"] = {
+                **options,
+                "num_predict": kwargs["max_output_tokens"],
+            }
+        else:
+            payload["options"] = options
+
+        async with httpx.AsyncClient(timeout=180.0, trust_env=False) as client:
+            response = await client.post(
+                f"{OLLAMA_URL}/api/generate",
+                json=payload
+            )
+            response.raise_for_status()
+            return response.json()

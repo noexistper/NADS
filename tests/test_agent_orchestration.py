@@ -1,0 +1,750 @@
+import asyncio
+from datetime import datetime, timezone
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.api.agents as agents_api
+import app.intelligence.model_allocator as allocator_module
+import app.orchestration.agent_selector as selector_module
+from app.database.collaboration_repository import CollaborationRepository
+from app.database.connection import Base
+from app.database.models.collaboration_run import CollaborationRun
+from app.intelligence.model_registry import ModelRegistry
+from app.orchestration.collaboration_engine import CollaborationEngine
+from app.schemas.execution import ExecutionResult
+from app.schemas.model import (
+    ModelCapabilities,
+    ModelRecord,
+    ModelStatus,
+    ProviderType,
+)
+
+
+class FakeRepository:
+    def __init__(self):
+        self.runs = {}
+
+    def create(self, run):
+        self.runs[run["run_id"]] = dict(run)
+        return dict(run)
+
+    def update(self, run_id, **updates):
+        self.runs[run_id].update(updates)
+        return dict(self.runs[run_id])
+
+    def get(self, run_id):
+        return self.runs.get(run_id)
+
+    def list_all(self, limit=50, status=None):
+        runs = list(self.runs.values())
+        if status is not None:
+            runs = [run for run in runs if run["status"] == status]
+        return runs[:limit]
+
+
+class FakeProviderManager:
+    def __init__(self, fail_role=None):
+        self.calls = []
+        self.active = 0
+        self.max_active = 0
+        self.fail_role = fail_role
+
+    async def generate(self, **kwargs):
+        self.calls.append(kwargs)
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        await asyncio.sleep(0.01)
+        self.active -= 1
+
+        if kwargs["prompt"].startswith("Synthesize"):
+            response = "Agreement: use a small, tested implementation."
+        else:
+            role_line = next(
+                line
+                for line in kwargs["prompt"].splitlines()
+                if line.startswith("Assigned role:")
+            )
+            role = role_line.removeprefix("Assigned role: ")
+            if role == self.fail_role:
+                return ExecutionResult(
+                    success=False,
+                    provider=kwargs["provider_name"],
+                    model_id=kwargs["model"],
+                    response="",
+                    error="mock failure",
+                )
+            response = f"Contribution from {role}."
+
+        return ExecutionResult(
+            success=True,
+            provider=kwargs["provider_name"],
+            model_id=kwargs["model"],
+            response=response,
+            execution_time_ms=10.0,
+        )
+
+
+class DecomposingProviderManager(FakeProviderManager):
+    def __init__(self, plan_response):
+        super().__init__()
+        self.plan_response = plan_response
+
+    async def generate(self, **kwargs):
+        if kwargs["prompt"].startswith("Create one independent subtask"):
+            self.calls.append(kwargs)
+            if isinstance(self.plan_response, Exception):
+                raise self.plan_response
+            return ExecutionResult(
+                success=True,
+                provider=kwargs["provider_name"],
+                model_id=kwargs["model"],
+                response=self.plan_response,
+            )
+        return await super().generate(**kwargs)
+
+
+def create_client():
+    app = FastAPI()
+    app.include_router(agents_api.router)
+    return TestClient(app)
+
+
+def test_collaboration_runs_agents_concurrently_and_persists_synthesis():
+    repository = FakeRepository()
+    provider_manager = FakeProviderManager()
+    engine = CollaborationEngine(provider_manager, repository)
+
+    result = asyncio.run(engine.run(
+        task="Design an offline notes tool.",
+        agents=[
+            {"role": "architect", "provider": "ollama", "model": "model-a"},
+            {"role": "reviewer", "provider": "openai", "model": "model-b"},
+        ],
+        synthesizer_provider="ollama",
+        synthesizer_model="model-c",
+        record_history=False,
+    ))
+
+    assert result["status"] == "completed"
+    assert len(result["results"]) == 2
+    assert result["synthesis"]["response"].startswith("Agreement:")
+    assert provider_manager.max_active == 2
+    assert len(provider_manager.calls) == 3
+    assert all(call["record_history"] is False for call in provider_manager.calls)
+    assert repository.get(result["run_id"])["completed_at"] is not None
+
+
+def test_collaboration_records_partial_agent_failure_without_losing_successes():
+    repository = FakeRepository()
+    engine = CollaborationEngine(
+        FakeProviderManager(fail_role="reviewer"),
+        repository,
+    )
+
+    result = asyncio.run(engine.run(
+        task="Review this design.",
+        agents=[
+            {"role": "architect", "provider": "ollama", "model": "model-a"},
+            {"role": "reviewer", "provider": "openai", "model": "model-b"},
+        ],
+        synthesizer_provider="ollama",
+        synthesizer_model="model-c",
+    ))
+
+    assert result["status"] == "partial"
+    assert [item["success"] for item in result["results"]] == [True, False]
+    assert result["synthesis"]["success"] is True
+
+
+def test_collaboration_decomposes_and_persists_role_specific_subtasks():
+    repository = FakeRepository()
+    provider_manager = DecomposingProviderManager(
+        '```json\n{"tasks":['
+        '{"task":"Map the system boundaries."},'
+        '{"task":"Identify reliability risks."}]}'
+        '\n```'
+    )
+    engine = CollaborationEngine(provider_manager, repository)
+
+    result = asyncio.run(engine.run(
+        task="Review this service architecture.",
+        agents=[
+            {"role": "architect", "provider": "ollama", "model": "model-a"},
+            {"role": "reviewer", "provider": "openai", "model": "model-b"},
+        ],
+        synthesizer_provider="ollama",
+        synthesizer_model="model-c",
+        record_history=False,
+        decompose_task=True,
+    ))
+
+    assert result["status"] == "completed"
+    assert [agent["delegation_status"] for agent in result["agents"]] == [
+        "planned",
+        "planned",
+    ]
+    assert [agent["delegated_task"] for agent in result["agents"]] == [
+        "Map the system boundaries.",
+        "Identify reliability risks.",
+    ]
+    agent_calls = [
+        call for call in provider_manager.calls
+        if call["prompt"].startswith("Work independently")
+    ]
+    assert "Map the system boundaries." in agent_calls[0]["prompt"]
+    assert "Identify reliability risks." in agent_calls[1]["prompt"]
+    assert len(provider_manager.calls) == 4
+    assert all(call["record_history"] is False for call in provider_manager.calls)
+    synthesis_call = next(
+        call for call in provider_manager.calls
+        if call["prompt"].startswith("Synthesize")
+    )
+    assert "delegated_task" in synthesis_call["prompt"]
+    assert repository.get(result["run_id"])["agents"] == result["agents"]
+
+
+def test_invalid_decomposition_falls_back_to_shared_original_task():
+    repository = FakeRepository()
+    provider_manager = DecomposingProviderManager('{"tasks": []}')
+    engine = CollaborationEngine(provider_manager, repository)
+
+    result = asyncio.run(engine.run(
+        task="Review this service architecture.",
+        agents=[
+            {"role": "architect", "provider": "ollama", "model": "model-a"},
+            {"role": "reviewer", "provider": "openai", "model": "model-b"},
+        ],
+        synthesizer_provider="ollama",
+        synthesizer_model="model-c",
+        decompose_task=True,
+    ))
+
+    assert result["status"] == "completed"
+    assert all(agent["delegation_status"] == "fallback" for agent in result["agents"])
+    agent_calls = [
+        call for call in provider_manager.calls
+        if call["prompt"].startswith("Work independently")
+    ]
+    assert all("Review this service architecture." in call["prompt"] for call in agent_calls)
+    assert all("delegated_task" not in agent for agent in result["agents"])
+
+
+def test_decomposition_provider_error_falls_back_without_stopping_collaboration():
+    repository = FakeRepository()
+    provider_manager = DecomposingProviderManager(RuntimeError("planner failed"))
+    engine = CollaborationEngine(provider_manager, repository)
+
+    result = asyncio.run(engine.run(
+        task="Review this service architecture.",
+        agents=[
+            {"role": "architect", "provider": "ollama", "model": "model-a"},
+            {"role": "reviewer", "provider": "openai", "model": "model-b"},
+        ],
+        synthesizer_provider="ollama",
+        synthesizer_model="model-c",
+        decompose_task=True,
+    ))
+
+    assert result["status"] == "completed"
+    assert all(agent["delegation_status"] == "fallback" for agent in result["agents"])
+    assert len(result["results"]) == 2
+
+
+def test_collaboration_api_is_key_gated_and_checks_registered_providers(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "agents-test-key")
+    calls = []
+
+    class FakeEngine:
+        async def run(self, **kwargs):
+            calls.append(kwargs)
+            return {
+                "run_id": "a" * 32,
+                "status": "completed",
+                "results": [],
+            }
+
+    monkeypatch.setattr(agents_api, "collaboration_engine", FakeEngine())
+    monkeypatch.setattr(
+        agents_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider in {"ollama", "openai"} else None,
+    )
+    client = create_client()
+    payload = {
+        "task": "Review the API design.",
+        "agents": [
+            {"role": "architect", "provider": "ollama", "model": "a"},
+            {"role": "reviewer", "provider": "openai", "model": "b"},
+        ],
+        "synthesizer_provider": "ollama",
+        "synthesizer_model": "c",
+        "record_history": False,
+        "decompose_task": True,
+    }
+
+    unauthorized = client.post("/api/v1/agents/collaborate", json=payload)
+    response = client.post(
+        "/api/v1/agents/collaborate",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json=payload,
+    )
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    assert calls[0]["record_history"] is False
+    assert calls[0]["decompose_task"] is True
+    assert len(calls[0]["agents"]) == 2
+
+    mismatched_roles = client.post(
+        "/api/v1/agents/collaborate",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json={
+            "task": "Review the API design.",
+            "agent_roles": ["architect", "reviewer", "tester"],
+        },
+    )
+    assert mismatched_roles.status_code == 422
+
+    payload["synthesizer_provider"] = "missing"
+    unknown = client.post(
+        "/api/v1/agents/collaborate",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json=payload,
+    )
+    assert unknown.status_code == 404
+
+
+def test_agent_selector_uses_distinct_models_and_records_allocation_evidence(
+    monkeypatch,
+):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="test:model-a",
+            name="Model A",
+            provider="ollama",
+            provider_type=ProviderType.LOCAL,
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(reasoning=True),
+        ),
+        ModelRecord(
+            model_id="test:model-b",
+            name="Model B",
+            provider="openai",
+            provider_type=ProviderType.CLOUD,
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(reasoning=True),
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    allocator = allocator_module.ModelAllocator()
+    monkeypatch.setattr(
+        selector_module.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider in {"ollama", "openai"} else None,
+    )
+
+    class FakeBenchmarks:
+        def compare(self, model_ids, category=None):
+            return [
+                {
+                    "model_id": model_id,
+                    "benchmark_runs": 1,
+                    "average_score_percent": (
+                        90.0 if model_id.endswith("b") else 30.0
+                    ),
+                }
+                for model_id in model_ids
+            ]
+
+    selector = selector_module.AgentSelector(
+        allocator=allocator,
+        analyzer=selector_module.task_analyzer,
+        providers=selector_module.provider_manager,
+        benchmarks=FakeBenchmarks(),
+    )
+
+    result = selector.select(
+        "Compare these two design approaches.",
+        count=2,
+        roles=["architecture reviewer", "security analyst"],
+    )
+
+    assert result["status"] == "selected"
+    assert len({agent["model"] for agent in result["agents"]}) == 2
+    assert all(
+        agent["selection_method"] == "capability_and_benchmark_ranking"
+        for agent in result["agents"]
+    )
+    assert all("evaluation" in agent["allocation_evidence"] for agent in result["agents"])
+    assert result["agents"][0]["model"] == "test:model-b"
+    assert [agent["role"] for agent in result["agents"]] == [
+        "architecture reviewer",
+        "security analyst",
+    ]
+
+
+def test_agent_selector_uses_category_matched_execution_history(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="test:model-a",
+            name="Model A",
+            provider="ollama",
+            provider_type=ProviderType.LOCAL,
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(reasoning=True),
+        ),
+        ModelRecord(
+            model_id="test:model-b",
+            name="Model B",
+            provider="openai",
+            provider_type=ProviderType.CLOUD,
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(reasoning=True),
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class EmptyBenchmarks:
+        def compare(self, model_ids, category=None):
+            return [
+                {
+                    "model_id": model_id,
+                    "benchmark_runs": 0,
+                    "average_score_percent": None,
+                }
+                for model_id in model_ids
+            ]
+
+    class FakeExecutionHistory:
+        def recent_for_models(self, model_ids):
+            return [
+                {
+                    "model_id": model_id,
+                    "prompt": "Compare these two design approaches.",
+                    "success": model_id.endswith("a"),
+                    "execution_time_ms": 20.0,
+                }
+                for model_id in model_ids
+                for _ in range(3)
+            ]
+
+    monkeypatch.setattr(
+        selector_module.provider_manager,
+        "get_provider",
+        lambda provider: object(),
+    )
+    selector = selector_module.AgentSelector(
+        allocator=allocator_module.ModelAllocator(),
+        analyzer=selector_module.task_analyzer,
+        providers=selector_module.provider_manager,
+        benchmarks=EmptyBenchmarks(),
+        execution_history=FakeExecutionHistory(),
+    )
+
+    result = selector.select("Compare these two design approaches.", count=2)
+
+    assert result["agents"][0]["model"] == "test:model-a"
+    evidence = result["agents"][0]["allocation_evidence"]["execution_history"]
+    assert evidence["categories"] == ["reasoning"]
+    assert evidence["matched_executions"] == 3
+    assert evidence["success_rate_percent"] == 100.0
+    assert evidence["selection_score_percent"] == 71.43
+
+
+def test_agent_selector_excludes_recently_unavailable_provider_and_breaks_ties_by_price(
+    monkeypatch,
+):
+    registry = ModelRegistry()
+    for name, provider, rate in [
+        ("offline", "ollama", 0),
+        ("unknown", "openai", None),
+        ("expensive", "openai", 5),
+        ("affordable", "openai", 1),
+    ]:
+        registry.register(ModelRecord(
+            model_id=f"{provider}:{name}",
+            name=name,
+            provider=provider,
+            provider_type=ProviderType.CLOUD,
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(reasoning=True),
+            cost_per_million_input_tokens=rate,
+            cost_per_million_output_tokens=rate,
+        ))
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    monkeypatch.setattr(selector_module.provider_manager, "get_provider", lambda _: object())
+
+    class EmptyBenchmarks:
+        def compare(self, model_ids, category=None):
+            return []
+
+    selector = selector_module.AgentSelector(
+        allocator=allocator_module.ModelAllocator(),
+        analyzer=selector_module.task_analyzer,
+        providers=selector_module.provider_manager,
+        benchmarks=EmptyBenchmarks(),
+        availability=lambda provider: provider != "ollama",
+    )
+    result = selector.select("Compare these designs.", count=2)
+    assert [agent["model"] for agent in result["agents"]] == [
+        "openai:affordable", "openai:expensive",
+    ]
+    evidence = result["agents"][0]["allocation_evidence"]
+    assert evidence["combined_price_per_million"] == 2
+    assert evidence["recent_provider_available"] is True
+    assert any(item["model_id"] == "ollama:offline" for item in result["rejected_models"])
+
+
+def test_agent_selector_falls_back_when_benchmark_history_is_unavailable(
+    monkeypatch,
+):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="test:model-a",
+            name="Model A",
+            provider="ollama",
+            provider_type=ProviderType.LOCAL,
+            status=ModelStatus.AVAILABLE,
+        ),
+        ModelRecord(
+            model_id="test:model-b",
+            name="Model B",
+            provider="openai",
+            provider_type=ProviderType.CLOUD,
+            status=ModelStatus.AVAILABLE,
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    allocator = allocator_module.ModelAllocator()
+    monkeypatch.setattr(
+        selector_module.provider_manager,
+        "get_provider",
+        lambda provider: object(),
+    )
+
+    class BrokenBenchmarks:
+        def compare(self, model_ids, category=None):
+            raise RuntimeError("benchmark storage unavailable")
+
+    selector = selector_module.AgentSelector(
+        allocator=allocator,
+        analyzer=selector_module.task_analyzer,
+        providers=selector_module.provider_manager,
+        benchmarks=BrokenBenchmarks(),
+    )
+    result = selector.select("Review this project.", count=2)
+
+    assert result["status"] == "selected"
+    assert all(
+        agent["allocation_evidence"]["benchmark"]["benchmark_runs"] == 0
+        for agent in result["agents"]
+    )
+
+
+def test_collaboration_api_can_select_models_automatically(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "agents-test-key")
+    captured = []
+    selection_calls = []
+
+    class FakeSelector:
+        def select(self, **kwargs):
+            selection_calls.append(kwargs)
+            return {
+                "status": "selected",
+                "agents": [
+                    {
+                        "role": "independent analyst",
+                        "provider": "ollama",
+                        "model": "model-a",
+                        "selection_method": "capability_and_benchmark_ranking",
+                        "allocation_evidence": {"reasons": ["available"]},
+                    },
+                    {
+                        "role": "critical reviewer",
+                        "provider": "openai",
+                        "model": "model-b",
+                        "selection_method": "capability_and_benchmark_ranking",
+                        "allocation_evidence": {"reasons": ["available"]},
+                    },
+                ],
+            }
+
+    class FakeEngine:
+        async def run(self, **kwargs):
+            captured.append(kwargs)
+            return {"status": "completed", "agents": kwargs["agents"]}
+
+    monkeypatch.setattr(agents_api, "agent_selector", FakeSelector())
+    monkeypatch.setattr(agents_api, "collaboration_engine", FakeEngine())
+    monkeypatch.setattr(
+        agents_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider in {"ollama", "openai"} else None,
+    )
+
+    response = create_client().post(
+        "/api/v1/agents/collaborate",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json={
+            "task": "Compare these two design approaches.",
+            "agent_roles": ["architecture reviewer", "security analyst"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert selection_calls[0]["roles"] == [
+        "architecture reviewer",
+        "security analyst",
+    ]
+    assert captured[0]["synthesizer_provider"] == "ollama"
+    assert captured[0]["synthesizer_model"] == "model-a"
+    assert captured[0]["agents"][0]["selection_method"] == (
+        "capability_and_benchmark_ranking"
+    )
+
+
+def test_collaboration_api_persists_integrated_run_for_history_routes(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "agents-test-key")
+    database_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=database_engine)
+    repository = CollaborationRepository(
+        session_factory=sessionmaker(
+            bind=database_engine,
+            expire_on_commit=False,
+        ),
+        initializer=lambda: None,
+    )
+    provider_manager = FakeProviderManager()
+    monkeypatch.setattr(
+        agents_api,
+        "collaboration_engine",
+        CollaborationEngine(provider_manager, repository),
+    )
+    monkeypatch.setattr(agents_api, "collaboration_repository", repository)
+    monkeypatch.setattr(
+        agents_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider in {"ollama", "openai"} else None,
+    )
+    client = create_client()
+
+    response = client.post(
+        "/api/v1/agents/collaborate",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json={
+            "task": "Review this design for a local notes application.",
+            "agents": [
+                {"role": "architect", "provider": "ollama", "model": "model-a"},
+                {"role": "reviewer", "provider": "openai", "model": "model-b"},
+            ],
+            "synthesizer_provider": "ollama",
+            "synthesizer_model": "model-a",
+            "record_history": False,
+            "decompose_task": False,
+        },
+    )
+
+    run_id = response.json()["run_id"]
+    listed = client.get(
+        "/api/v1/agents/collaborations?status=completed",
+        headers={"Authorization": "Bearer agents-test-key"},
+    )
+    retrieved = client.get(
+        f"/api/v1/agents/collaborations/{run_id}",
+        headers={"Authorization": "Bearer agents-test-key"},
+    )
+    next_page = client.get(
+        "/api/v1/agents/collaborations?limit=10&offset=1",
+        headers={"Authorization": "Bearer agents-test-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert listed.json()["count"] == 1
+    assert retrieved.json()["synthesis"]["success"] is True
+    assert next_page.json()["collaborations"] == []
+    assert len(retrieved.json()["results"]) == 2
+    assert len(provider_manager.calls) == 3
+    assert all(call["record_history"] is False for call in provider_manager.calls)
+    database_engine.dispose()
+
+
+def test_collaboration_repository_persists_and_lists_without_project_database(
+):
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    repository = CollaborationRepository(
+        session_factory=session_factory,
+        initializer=lambda: None,
+    )
+    started_at = datetime.now(timezone.utc).isoformat()
+    run = repository.create({
+        "run_id": "b" * 32,
+        "status": "running",
+        "task": "Test persistence.",
+        "agent_count": 2,
+        "agents": [{"role": "architect", "model": "a"}],
+        "results": [],
+        "synthesis": None,
+        "started_at": started_at,
+    })
+    completed = repository.update(
+        run["run_id"],
+        status="completed",
+        agents=[{"role": "architect", "delegation_status": "planned"}],
+        results=[{"success": True, "response": "done"}],
+        completed_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+    assert repository.get(run["run_id"])["status"] == "completed"
+    assert completed["results"][0]["response"] == "done"
+    assert completed["agents"][0]["delegation_status"] == "planned"
+    assert repository.list_all()[0]["run_id"] == run["run_id"]
+    engine.dispose()
+
+
+def test_collaboration_repository_marks_stale_running_runs_interrupted():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    repository = CollaborationRepository(
+        session_factory=session_factory,
+        initializer=lambda: None,
+    )
+    repository.create({
+        "run_id": "c" * 32,
+        "status": "running",
+        "task": "Interrupted run.",
+        "agent_count": 2,
+        "agents": [],
+        "results": [],
+        "synthesis": None,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    assert repository.recover_running() == 1
+    interrupted = repository.get("c" * 32)
+    assert interrupted["status"] == "interrupted"
+    assert interrupted["completed_at"] is not None
+    assert repository.list_all(status="running") == []
+    engine.dispose()

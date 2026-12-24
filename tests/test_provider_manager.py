@@ -1,0 +1,177 @@
+import asyncio
+
+from app.providers.provider_manager import ProviderManager
+
+
+class MockProvider:
+    def __init__(self, provider_name, result):
+        self.provider_name = provider_name
+        self.result = result
+
+    async def is_available(self):
+        return True
+
+    async def discover_models(self):
+        return []
+
+    async def generate(self, model, prompt, **kwargs):
+        return self.result
+
+
+def run_generation(manager, provider_name, model):
+    return asyncio.run(
+        manager.generate(
+            provider_name=provider_name,
+            model=model,
+            prompt="Say hello",
+        )
+    )
+
+
+def test_ollama_response_is_normalized_and_history_is_recorded(monkeypatch):
+    manager = ProviderManager()
+    manager.register(
+        MockProvider(
+            "ollama",
+            {
+                "model": "qwen3.5:9b",
+                "response": "Hello from Ollama",
+                "done": True,
+                "done_reason": "stop",
+                "prompt_eval_count": 8,
+                "eval_count": 3,
+                "total_duration": 1200000,
+                "load_duration": 100000,
+                "prompt_eval_duration": 200000,
+                "eval_duration": 900000,
+            },
+        )
+    )
+    recorded = []
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda result, prompt: recorded.append((result, prompt)),
+    )
+
+    result = run_generation(manager, "ollama", "qwen3.5:9b")
+
+    assert result.success is True
+    assert result.response == "Hello from Ollama"
+    assert result.model_id == "qwen3.5:9b"
+    assert result.usage.prompt_tokens == 8
+    assert result.usage.completion_tokens == 3
+    assert result.usage.total_tokens == 11
+    assert result.finish_reason == "stop"
+    assert result.execution_time_ms is not None
+    assert result.execution_time_ms >= 0
+    assert result.metadata["total_duration_ns"] == 1200000
+    assert result.metadata["load_duration_ns"] == 100000
+    assert recorded == [(result, "Say hello")]
+
+
+def test_openai_response_is_normalized_without_losing_provider_metadata(
+    monkeypatch,
+):
+    manager = ProviderManager()
+    manager.register(
+        MockProvider(
+            "openai",
+            {
+                "provider": "openai",
+                "model": "gpt-example",
+                "response_id": "resp_123",
+                "output": "Hello from OpenAI",
+                "usage": {
+                    "input_tokens": 12,
+                    "output_tokens": 5,
+                    "total_tokens": 17,
+                    "input_tokens_details": {"cached_tokens": 2},
+                },
+                "raw_response": {
+                    "id": "resp_123",
+                    "status": "completed",
+                },
+            },
+        )
+    )
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda *args, **kwargs: None,
+    )
+
+    result = run_generation(manager, "openai", "gpt-example")
+
+    assert result.success is True
+    assert result.response == "Hello from OpenAI"
+    assert result.model_id == "gpt-example"
+    assert result.usage.prompt_tokens == 12
+    assert result.usage.completion_tokens == 5
+    assert result.usage.total_tokens == 17
+    assert result.finish_reason == "stop"
+    assert result.execution_time_ms is not None
+    assert result.execution_time_ms >= 0
+    assert result.metadata["provider_metadata"]["provider"] == "openai"
+    assert result.metadata["provider_metadata"]["response_id"] == "resp_123"
+    assert result.metadata["provider_metadata"]["id"] == "resp_123"
+    assert result.metadata["provider_metadata"]["status"] == "completed"
+    assert result.metadata["provider_metadata"]["usage_details"] == {
+        "input_tokens_details": {"cached_tokens": 2}
+    }
+
+
+def test_total_usage_is_derived_when_provider_omits_it(monkeypatch):
+    manager = ProviderManager()
+    manager.register(
+        MockProvider(
+            "openai",
+            {
+                "model": "gpt-example",
+                "output": "Done",
+                "usage": {
+                    "input_tokens": 4,
+                    "output_tokens": 6,
+                },
+            },
+        )
+    )
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda *args, **kwargs: None,
+    )
+
+    result = run_generation(manager, "openai", "gpt-example")
+
+    assert result.usage.prompt_tokens == 4
+    assert result.usage.completion_tokens == 6
+    assert result.usage.total_tokens == 10
+
+
+def test_record_history_false_skips_automatic_history(monkeypatch):
+    manager = ProviderManager()
+    manager.register(
+        MockProvider(
+            "ollama",
+            {"model": "test-model", "response": "Done", "done": True},
+        )
+    )
+    recorded = []
+    monkeypatch.setattr(
+        manager,
+        "_record_execution",
+        lambda result, prompt: recorded.append((result, prompt)),
+    )
+
+    result = asyncio.run(
+        manager.generate(
+            provider_name="ollama",
+            model="test-model",
+            prompt="Run without history",
+            record_history=False,
+        )
+    )
+
+    assert result.success is True
+    assert recorded == []

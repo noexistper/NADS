@@ -1,0 +1,461 @@
+import base64
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app.api.execution_history as execution_api
+from app.schemas.execution import (
+    EmbeddingResult,
+    ExecutionResult,
+    SpeechGenerationResult,
+    VideoGenerationResult,
+)
+
+
+def create_client():
+    app = FastAPI()
+    app.include_router(execution_api.router)
+    return TestClient(app)
+
+
+def test_execution_api_is_disabled_without_nads_api_key(monkeypatch):
+    monkeypatch.delenv("NADS_API_KEY", raising=False)
+
+    response = create_client().post(
+        "/api/v1/executions/generate",
+        json={
+            "provider": "ollama",
+            "model": "test-model",
+            "prompt": "Say hello",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "NADS_API_KEY" in response.json()["detail"]
+
+
+def test_execution_api_rejects_invalid_bearer_token(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+
+    response = create_client().post(
+        "/api/v1/executions/generate",
+        headers={"Authorization": "Bearer wrong-token"},
+        json={
+            "provider": "ollama",
+            "model": "test-model",
+            "prompt": "Say hello",
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_execution_api_forwards_generation_and_history_options(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            success=True,
+            provider="ollama",
+            model_id="test-model",
+            response="Hello",
+        )
+
+    monkeypatch.setattr(execution_api.provider_manager, "generate", fake_generate)
+
+    response = create_client().post(
+        "/api/v1/executions/generate",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "ollama",
+            "model": "test-model",
+            "prompt": "Say hello",
+            "options": {"temperature": 0.1},
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Hello"
+    assert calls == [
+        {
+            "provider_name": "ollama",
+            "model": "test-model",
+            "prompt": "Say hello",
+            "record_history": False,
+            "options": {"temperature": 0.1},
+        }
+    ]
+
+
+def test_embedding_api_forwards_bounded_inputs_and_history_control(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_embed(**kwargs):
+        calls.append(kwargs)
+        return EmbeddingResult(
+            provider="huggingface",
+            model_id="example/embed-model",
+            embeddings=[[0.1, 0.2]],
+            dimensions=2,
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+    monkeypatch.setattr(execution_api.provider_manager, "embed", fake_embed)
+
+    response = create_client().post(
+        "/api/v1/executions/embeddings",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "example/embed-model",
+            "inputs": ["A small test sentence."],
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["embeddings"] == [[0.1, 0.2]]
+    assert calls == [{
+        "provider_name": "huggingface",
+        "model": "example/embed-model",
+        "inputs": ["A small test sentence."],
+        "record_history": False,
+    }]
+
+
+def test_image_analysis_api_validates_and_forwards_base64_image(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            provider="huggingface",
+            model_id="org/vision-model",
+            response="A small test image.",
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+    monkeypatch.setattr(execution_api.provider_manager, "generate", fake_generate)
+    image_data = base64.b64encode(b"\x89PNG\r\n\x1a\npayload").decode("ascii")
+
+    response = create_client().post(
+        "/api/v1/executions/image-analysis",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "org/vision-model",
+            "prompt": "Describe this image.",
+            "mime_type": "image/png",
+            "image_base64": image_data,
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "A small test image."
+    assert calls[0]["provider_name"] == "huggingface"
+    assert calls[0]["prompt"] == "Describe this image."
+    assert calls[0]["image_data_urls"] == [
+        f"data:image/png;base64,{image_data}"
+    ]
+    assert calls[0]["record_history"] is False
+
+
+def test_image_analysis_api_allocates_confirmed_vision_model_when_unspecified(
+    monkeypatch,
+):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+    allocation_calls = []
+    allocation = {
+        "status": "allocated",
+        "candidate_count": 2,
+        "selected_model": {
+            "provider": "huggingface",
+            "model_id": "huggingface:org/vision-model",
+        },
+    }
+    monkeypatch.setattr(
+        execution_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or allocation,
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            provider="huggingface",
+            model_id="org/vision-model",
+            response="A small test image.",
+        )
+
+    monkeypatch.setattr(execution_api.provider_manager, "generate", fake_generate)
+    image_data = base64.b64encode(b"\x89PNG\r\n\x1a\npayload").decode("ascii")
+    response = create_client().post(
+        "/api/v1/executions/image-analysis",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "prompt": "Describe this image.",
+            "mime_type": "image/png",
+            "image_base64": image_data,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["model_id"] == "org/vision-model"
+    assert response.json()["metadata"]["model_selection"] == {
+        "method": "capability_allocator",
+        "required_capabilities": ["vision"],
+        "candidate_count": 2,
+    }
+    assert allocation_calls == [{
+        "required_capabilities": ["vision"],
+        "provider_type": "huggingface",
+        "min_context_length": None,
+    }]
+    assert calls[0]["model"] == "huggingface:org/vision-model"
+
+
+def test_audio_transcription_api_validates_and_forwards_audio(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_transcribe_audio(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            provider="huggingface",
+            model_id="org/asr-model",
+            response="A mocked audio transcript.",
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "transcribe_audio",
+        fake_transcribe_audio,
+    )
+    audio = b"RIFF1234WAVEmock-audio"
+    encoded_audio = base64.b64encode(audio).decode("ascii")
+
+    response = create_client().post(
+        "/api/v1/executions/audio-transcription",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "org/asr-model",
+            "mime_type": "audio/wav",
+            "audio_base64": encoded_audio,
+            "language": "en",
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "A mocked audio transcript."
+    assert calls == [{
+        "provider_name": "huggingface",
+        "model": "org/asr-model",
+        "audio": audio,
+        "mime_type": "audio/wav",
+        "language": "en",
+        "record_history": False,
+    }]
+
+
+def test_audio_transcription_api_allocates_confirmed_audio_model_when_unspecified(
+    monkeypatch,
+):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    allocation_calls = []
+    transcribe_calls = []
+    allocation = {
+        "status": "allocated",
+        "candidate_count": 1,
+        "selected_model": {
+            "provider": "huggingface",
+            "model_id": "huggingface:org/asr-model",
+        },
+    }
+    monkeypatch.setattr(
+        execution_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or allocation,
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+
+    async def fake_transcribe_audio(**kwargs):
+        transcribe_calls.append(kwargs)
+        return ExecutionResult(
+            provider="huggingface",
+            model_id="org/asr-model",
+            response="A mocked audio transcript.",
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "transcribe_audio",
+        fake_transcribe_audio,
+    )
+    audio = base64.b64encode(b"RIFF1234WAVEmock-audio").decode("ascii")
+    response = create_client().post(
+        "/api/v1/executions/audio-transcription",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "mime_type": "audio/wav",
+            "audio_base64": audio,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["metadata"]["model_selection"] == {
+        "method": "capability_allocator",
+        "required_capabilities": ["audio"],
+        "candidate_count": 1,
+    }
+    assert allocation_calls == [{
+        "required_capabilities": ["audio"],
+        "provider_type": "huggingface",
+        "min_context_length": None,
+    }]
+    assert transcribe_calls[0]["model"] == "huggingface:org/asr-model"
+
+
+def test_audio_transcription_api_rejects_mime_mismatch(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    response = create_client().post(
+        "/api/v1/executions/audio-transcription",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "org/asr-model",
+            "mime_type": "audio/wav",
+            "audio_base64": base64.b64encode(b"not a wave file").decode("ascii"),
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_speech_generation_api_forwards_text_voice_and_history_control(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_synthesize_speech(**kwargs):
+        calls.append(kwargs)
+        return SpeechGenerationResult(
+            provider="huggingface",
+            model_id="org/tts-model",
+            audio_base64="SUQz",
+            mime_type="audio/mpeg",
+            audio_bytes=3,
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "synthesize_speech",
+        fake_synthesize_speech,
+    )
+    response = create_client().post(
+        "/api/v1/executions/speech-generation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "org/tts-model",
+            "text": "Hello from NADS.",
+            "voice": "af_heart",
+            "response_format": "mp3",
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["audio_base64"] == "SUQz"
+    assert calls == [{
+        "provider_name": "huggingface",
+        "model": "org/tts-model",
+        "text": "Hello from NADS.",
+        "voice": "af_heart",
+        "response_format": "mp3",
+        "record_history": False,
+    }]
+
+
+def test_video_generation_api_forwards_bounded_generation_options(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_generate_video(**kwargs):
+        calls.append(kwargs)
+        return VideoGenerationResult(
+            provider="huggingface",
+            model_id="org/video-model",
+            video_base64="AAAAGGZ0eXBtcDQy",
+            mime_type="video/mp4",
+            video_bytes=12,
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "huggingface" else None,
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "generate_video",
+        fake_generate_video,
+    )
+    response = create_client().post(
+        "/api/v1/executions/video-generation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "model": "org/video-model",
+            "prompt": "A calm forest with a slow camera pan.",
+            "negative_prompt": ["blurry"],
+            "num_frames": 17,
+            "num_inference_steps": 20,
+            "guidance_scale": 5.0,
+            "seed": 42,
+            "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["mime_type"] == "video/mp4"
+    assert calls == [{
+        "provider_name": "huggingface",
+        "model": "org/video-model",
+        "prompt": "A calm forest with a slow camera pan.",
+        "negative_prompt": ["blurry"],
+        "num_frames": 17,
+        "num_inference_steps": 20,
+        "guidance_scale": 5.0,
+        "seed": 42,
+        "record_history": False,
+    }]

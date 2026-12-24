@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>NADS Operator Dashboard</title>
+  <link rel="stylesheet" href="/dashboard/assets/styles.css">
+  <script src="/dashboard/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">NOEXIOS AUTONOMOUS DEVELOPMENT SYSTEM</p>
+      <h1>NADS operator dashboard</h1>
+    </div>
+    <button id="refreshButton" class="button secondary" type="button" disabled>
+      Refresh data
+    </button>
+  </header>
+
+  <main>
+    <section class="panel connection-panel" aria-labelledby="connectionHeading">
+      <div>
+        <p class="eyebrow">LOCAL API CONNECTION</p>
+        <h2 id="connectionHeading">Connect with your NADS API key</h2>
+        <p class="muted">The key stays in this page's memory and is cleared when you disconnect or reload.</p>
+      </div>
+      <form id="connectionForm" class="connection-form">
+        <label for="apiKey">NADS API key</label>
+        <div class="inline-controls">
+          <input id="apiKey" type="password" autocomplete="off" spellcheck="false" required>
+          <button class="button primary" type="submit">Connect</button>
+          <button id="disconnectButton" class="button secondary" type="button" disabled>Disconnect</button>
+        </div>
+      </form>
+      <p id="connectionStatus" class="status-line" role="status" aria-live="polite">Not connected</p>
+    </section>
+
+    <div id="dashboard" hidden>
+      <section class="overview-grid" aria-label="System overview">
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PROVIDERS</p>
+              <h2>Provider status</h2>
+            </div>
+          </div>
+          <div id="providerStatus" class="provider-grid"></div>
+        </article>
+
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">MODEL REGISTRY</p>
+              <h2>Available inventory</h2>
+            </div>
+            <div class="inline-controls">
+              <span id="modelCount" class="count-badge">0 models</span>
+              <button id="discoveryButton" class="button secondary" type="button" disabled>Sync inventory</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <div class="inventory-filters">
+              <label class="sr-only" for="modelSearch">Filter model names and IDs</label>
+              <input id="modelSearch" type="search" placeholder="Filter model names and IDs">
+              <label class="sr-only" for="modelProviderFilter">Filter by provider</label>
+              <select id="modelProviderFilter"><option value="">All providers</option></select>
+            </div>
+            <table>
+              <thead>
+                <tr><th>Model</th><th>Provider</th><th>Status</th><th>Confirmed capabilities</th></tr>
+              </thead>
+              <tbody id="modelRows"></tbody>
+            </table>
+          </div>
+          <h3 class="subheading">Register a custom model</h3>
+          <form id="customProviderForm" class="stack-form">
+            <label for="customModelId">Model ID</label>
+            <input id="customModelId" maxlength="450" required placeholder="company/model-name">
+            <label for="customModelName">Display name</label>
+            <input id="customModelName" maxlength="512" required placeholder="Company model">
+            <label for="customModelEndpoint">OpenAI-compatible API endpoint</label>
+            <input id="customModelEndpoint" type="url" maxlength="2048" required placeholder="https://api.example.com/v1">
+            <p class="muted compact-note">Remote endpoints must use HTTPS; HTTP is limited to localhost. The custom endpoint key stays in the backend process environment.</p>
+            <button class="button secondary" type="submit">Register custom model</button>
+          </form>
+          <pre id="customProviderResult" class="result-box" aria-live="polite">No custom model registered.</pre>
+          <form id="benchmarkForm" class="stack-form">
+            <label for="benchmarkModel">Benchmark model</label>
+            <select id="benchmarkModel" required></select>
+            <label for="benchmarkCategory">Benchmark category</label>
+            <select id="benchmarkCategory">
+              <option value="all">All categories</option>
+              <option value="reasoning">Reasoning</option>
+              <option value="coding">Coding</option>
+              <option value="summarisation">Summarisation</option>
+            </select>
+            <button class="button secondary" type="submit">Run benchmark</button>
+            <p class="muted compact-note">Benchmark inference can use provider API quota.</p>
+          </form>
+          <pre id="benchmarkResult" class="result-box" aria-live="polite">No benchmark run yet.</pre>
+          <h3 class="subheading">Recent benchmark runs</h3>
+          <div id="benchmarkHistory" class="item-list"></div>
+          <h3 class="subheading">Compare benchmark history</h3>
+          <form id="benchmarkCompareForm" class="stack-form">
+            <label for="compareModelA">First model</label>
+            <select id="compareModelA" required></select>
+            <label for="compareModelB">Second model</label>
+            <select id="compareModelB" required></select>
+            <label for="benchmarkCompareCategory">Category</label>
+            <select id="benchmarkCompareCategory">
+              <option value="all">All categories</option>
+              <option value="reasoning">Reasoning</option>
+              <option value="coding">Coding</option>
+              <option value="summarisation">Summarisation</option>
+            </select>
+            <button class="button secondary" type="submit">Compare models</button>
+          </form>
+          <pre id="benchmarkComparison" class="result-box" aria-live="polite">Select two models to compare their stored benchmark history.</pre>
+          <h3 class="subheading">Category score trend</h3>
+          <form id="benchmarkTrendForm" class="stack-form">
+            <label for="trendModel">Model</label>
+            <select id="trendModel" required></select>
+            <label for="trendCategory">Category</label>
+            <select id="trendCategory">
+              <option value="reasoning">Reasoning</option>
+              <option value="coding">Coding</option>
+              <option value="summarisation">Summarisation</option>
+            </select>
+            <button class="button secondary" type="submit">View score trend</button>
+          </form>
+          <div id="benchmarkTrend" class="item-list" aria-live="polite"></div>
+        </article>
+      </section>
+
+      <section class="action-grid">
+        <article class="panel">
+          <p class="eyebrow">HUGGING FACE VISION</p>
+          <h2>Analyze an image</h2>
+          <p class="muted">Enter a vision model or leave it blank for capability based allocation. One JPEG, PNG, or WebP image up to 5 MB.</p>
+          <form id="imageAnalysisForm" class="stack-form">
+            <label for="imageModel">Hugging Face model</label>
+            <input id="imageModel" list="huggingfaceModels" maxlength="512" placeholder="optional; auto-select confirmed vision model">
+            <label for="imagePrompt">Question about the image</label>
+            <textarea id="imagePrompt" rows="3" maxlength="10000" required placeholder="Describe the objects and setting"></textarea>
+            <label for="imageFile">Image file</label>
+            <input id="imageFile" type="file" accept="image/jpeg,image/png,image/webp" required>
+            <button class="button primary" type="submit">Analyze image</button>
+          </form>
+          <pre id="imageAnalysisResult" class="result-box" aria-live="polite">No image analysis yet.</pre>
+        </article>
+
+        <article class="panel">
+          <p class="eyebrow">HUGGING FACE SPEECH</p>
+          <h2>Transcribe audio</h2>
+          <p class="muted">Enter an ASR model or leave it blank for capability based allocation. Upload WAV, MP3, FLAC, OGG, MP4/M4A, or WebM up to 5 MB.</p>
+          <form id="audioTranscriptionForm" class="stack-form">
+            <label for="transcriptionModel">Hugging Face ASR model</label>
+            <input id="transcriptionModel" list="huggingfaceModels" maxlength="512" placeholder="optional; auto-select confirmed audio model">
+            <label for="audioLanguage">Language (optional)</label>
+            <input id="audioLanguage" maxlength="2" pattern="[a-z]{2}" placeholder="en">
+            <label for="audioFile">Audio file</label>
+            <input id="audioFile" type="file" accept="audio/flac,audio/mp4,audio/mpeg,audio/ogg,audio/wav,audio/webm,.m4a" required>
+            <button class="button primary" type="submit">Transcribe audio</button>
+          </form>
+          <pre id="audioTranscriptionResult" class="result-box" aria-live="polite">No transcription yet.</pre>
+        </article>
+      </section>
+
+      <section class="action-grid">
+        <article class="panel">
+          <p class="eyebrow">HUGGING FACE SPEECH</p>
+          <h2>Generate speech</h2>
+          <form id="speechGenerationForm" class="stack-form">
+            <label for="speechModel">Hugging Face text-to-speech model</label>
+            <input id="speechModel" list="huggingfaceModels" maxlength="512" required placeholder="hexgrad/Kokoro-82M">
+            <label for="speechText">Text</label>
+            <textarea id="speechText" rows="4" maxlength="10000" required></textarea>
+            <label for="speechVoice">Model voice</label>
+            <input id="speechVoice" maxlength="128" required value="af_heart">
+            <label for="speechFormat">Audio format</label>
+            <select id="speechFormat">
+              <option value="mp3">MP3</option>
+              <option value="wav">WAV</option>
+              <option value="flac">FLAC</option>
+              <option value="opus">Opus</option>
+              <option value="aac">AAC</option>
+              <option value="pcm">PCM</option>
+            </select>
+            <button class="button primary" type="submit">Generate speech</button>
+          </form>
+          <div id="speechGenerationResult" class="media-result" aria-live="polite">No speech generated.</div>
+        </article>
+
+        <article class="panel">
+          <p class="eyebrow">HUGGING FACE VIDEO</p>
+          <h2>Generate a video</h2>
+          <p class="muted">Text-to-video requests can take several minutes and may use provider quota.</p>
+          <form id="videoGenerationForm" class="stack-form">
+            <label for="videoModel">Hugging Face text-to-video model</label>
+            <input id="videoModel" list="huggingfaceModels" maxlength="512" required placeholder="org/video-model">
+            <label for="videoPrompt">Prompt</label>
+            <textarea id="videoPrompt" rows="4" maxlength="10000" required></textarea>
+            <label for="videoNegativePrompt">Negative prompt (optional)</label>
+            <input id="videoNegativePrompt" maxlength="1000" placeholder="blurry">
+            <div class="media-options">
+              <label for="videoFrames">Frames (1–81)<input id="videoFrames" type="number" min="1" max="81" value="17"></label>
+              <label for="videoSteps">Inference steps (1–50)<input id="videoSteps" type="number" min="1" max="50" value="30"></label>
+              <label for="videoGuidance">Guidance (0–20)<input id="videoGuidance" type="number" min="0" max="20" step="0.1" value="5"></label>
+              <label for="videoSeed">Seed (optional)<input id="videoSeed" type="number" min="0" max="2147483647"></label>
+            </div>
+            <button class="button primary" type="submit">Generate video</button>
+          </form>
+          <div id="videoGenerationResult" class="media-result" aria-live="polite">No video generated.</div>
+        </article>
+      </section>
+      <datalist id="huggingfaceModels"></datalist>
+
+      <section class="action-grid">
+        <article class="panel">
+          <p class="eyebrow">TASK EXECUTION</p>
+          <h2>Run a text task</h2>
+          <p class="muted">NADS analyzes the task, allocates a compatible model, and returns the result.</p>
+          <form id="taskForm" class="stack-form">
+            <label for="taskInput">Task</label>
+            <textarea id="taskInput" rows="5" maxlength="10000" required placeholder="Describe what you want NADS to do"></textarea>
+            <label for="taskProviderType">Provider type filter</label>
+            <select id="taskProviderType">
+              <option value="">Any provider type</option>
+              <option value="local">Local</option>
+              <option value="cloud">Cloud</option>
+              <option value="huggingface">Hugging Face</option>
+              <option value="custom">Custom</option>
+            </select>
+            <button class="button primary" type="submit">Analyze and run</button>
+          </form>
+          <pre id="taskResult" class="result-box" aria-live="polite">No task run yet.</pre>
+        </article>
+
+        <article class="panel">
+          <p class="eyebrow">MULTI-MODEL COLLABORATION</p>
+          <h2>Ask agents to collaborate</h2>
+          <p class="muted">NADS selects distinct runnable models, gathers their views, and synthesizes the results. Optional decomposition makes an extra provider request.</p>
+          <form id="collaborationForm" class="stack-form">
+            <label for="collaborationTask">Task</label>
+            <textarea id="collaborationTask" rows="5" maxlength="20000" required placeholder="Describe a task for multiple models"></textarea>
+            <label for="agentCount">Number of specialist models</label>
+            <select id="agentCount">
+              <option value="2">2 models</option>
+              <option value="3">3 models</option>
+              <option value="4">4 models</option>
+            </select>
+            <label for="agentRoles">Specialist roles (optional, comma separated)</label>
+            <input id="agentRoles" type="text" maxlength="403" placeholder="e.g. architecture reviewer, security analyst">
+            <label class="checkbox-control" for="decomposeTask">
+              <input id="decomposeTask" type="checkbox">
+              Ask a model to create separate subtasks for each specialist
+            </label>
+            <div class="inline-controls">
+              <button class="button primary" type="submit">Start collaboration</button>
+              <button class="button secondary" type="submit" id="queueCollaborationButton">Queue collaboration</button>
+            </div>
+          </form>
+          <pre id="collaborationResult" class="result-box" aria-live="polite">No collaboration run yet.</pre>
+          <h3 class="subheading">Agent jobs</h3>
+          <p class="muted compact-note">Queued jobs run in the background and can use provider quota.</p>
+          <p id="agentJobStatus" class="status-line" role="status"></p>
+          <div id="agentJobs" class="item-list"></div>
+            <h3 class="subheading">Local resource monitor</h3>
+            <p class="muted compact-note">Read-only host, Ollama, Docker, worker and workspace workload snapshot.</p>
+            <pre id="resourceSnapshot" class="result-box" aria-live="polite">Connect as an operator to view local resource data.</pre>
+        </article>
+      </section>
+
+      <section class="action-grid">
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">DEVELOPMENT WORKSPACES</p>
+              <h2>Local project workspaces</h2>
+            </div>
+            <button id="workspaceRefreshButton" class="button secondary" type="button">Refresh</button>
+            <button id="exportWorkspaceButton" class="button secondary" type="button">Export selected workspace</button>
+          </div>
+          <form id="workspaceForm" class="stack-form">
+            <label for="workspaceName">Project name</label>
+            <input id="workspaceName" maxlength="120" required>
+            <label for="workspaceDescription">Project brief</label>
+            <textarea id="workspaceDescription" rows="3" maxlength="5000"></textarea>
+            <label for="projectModel">Model for project drafts</label>
+            <select id="projectModel"></select>
+            <div class="inline-controls">
+              <button class="button primary" type="submit">Create workspace</button>
+              <button class="button secondary" type="submit" id="generateProjectButton">Generate project draft</button>
+            </div>
+          </form>
+          <div id="workspaceList" class="item-list"></div>
+          <div class="divider"></div>
+          <p class="eyebrow">REVIEW GATE</p>
+          <h3>Generate a file change proposal</h3>
+          <form id="proposalForm" class="stack-form">
+            <label for="proposalWorkspace">Workspace</label>
+            <select id="proposalWorkspace" required></select>
+          <button id="workspacePlansButton" class="button secondary" type="button">View saved plans</button>
+          <div id="workspacePlans" class="item-list"></div>
+          <button id="workspaceProposalsButton" class="button secondary" type="button">View saved proposals</button>
+          <div id="workspaceProposals" class="item-list"></div>
+          <h3 class="subheading">Project checkpoints</h3>
+          <div class="inline-controls">
+            <input id="workspaceCheckpointLabel" maxlength="120" placeholder="Checkpoint label">
+            <button id="createWorkspaceCheckpointButton" class="button secondary" type="button">Capture selected files</button>
+            <button id="refreshWorkspaceCheckpointsButton" class="button secondary" type="button">Refresh checkpoints</button>
+          </div>
+          <div id="workspaceCheckpoints" class="item-list"></div>
+          <h3 class="subheading">Local Git checkpoints</h3>
+          <p class="muted compact-note">Git operations stay in this workspace. Checkpoints commit safe readable project files; rollback creates a new revert commit. No remote push is available.</p>
+          <div class="inline-controls">
+            <button id="workspaceGitInitButton" class="button secondary" type="button">Initialize local Git</button>
+            <input id="workspaceGitMessage" maxlength="120" placeholder="Checkpoint message">
+            <button id="workspaceGitCheckpointButton" class="button secondary" type="button">Create Git checkpoint</button>
+            <button id="workspaceGitDiffButton" class="button secondary" type="button">Show workspace diff</button>
+            <button id="workspaceGitRefreshButton" class="button secondary" type="button">Refresh Git status</button>
+          </div>
+          <pre id="workspaceGitStatus" class="result-box" aria-live="polite">Select a workspace to inspect local Git status.</pre>
+          <div id="workspaceGitHistory" class="item-list"></div>
+          <h3 class="subheading">Development sessions</h3>
+          <form id="developmentSessionForm" class="stack-form">
+            <label for="developmentSessionObjective">Project objective</label>
+            <textarea id="developmentSessionObjective" rows="2" maxlength="5000" required></textarea>
+            <label for="developmentSessionRequirements">Requirements (one per line)</label>
+            <textarea id="developmentSessionRequirements" rows="2" maxlength="10000"></textarea>
+            <label for="developmentSessionTasks">Task plan (id | title | dependencies | task type | role | target paths)</label>
+            <textarea id="developmentSessionTasks" rows="3" maxlength="9000" required placeholder="implement | Implement core behavior | | implementation | developer | tasks.py&#10;test | Run isolated tests | implement | isolated_test | tester |"></textarea>
+            <div class="inline-controls">
+              <label for="developmentProjectTokenLimit">Project token limit (blank = unlimited)</label>
+              <input id="developmentProjectTokenLimit" type="number" min="256" max="10000000" step="1" placeholder="No project cap">
+              <label for="developmentTaskTokenLimit">Per model task token limit (blank = unlimited)</label>
+              <input id="developmentTaskTokenLimit" type="number" min="256" max="1000000" step="1" placeholder="No task cap">
+              <label for="developmentExecutionTimeout">Task deadline (seconds)</label>
+              <input id="developmentExecutionTimeout" type="number" min="30" max="900" step="1" value="900">
+            </div>
+            <div class="inline-controls">
+              <button class="button secondary" type="submit">Save development session</button>
+              <button id="planDevelopmentSessionButton" class="button secondary" type="button">Plan tasks with selected model</button>
+            </div>
+          </form>
+          <div id="developmentSessions" class="item-list"></div>
+            <label for="proposalModel">Provider and model</label>
+            <select id="proposalModel" required></select>
+            <label for="proposalPath">Workspace file path</label>
+            <input id="proposalPath" maxlength="2000" required placeholder="src/main.py">
+            <label for="proposalInstructions">Requested change</label>
+            <textarea id="proposalInstructions" rows="3" maxlength="20000" required></textarea>
+            <button class="button primary" type="submit">Generate unapplied proposal</button>
+          </form>
+          <pre id="proposalDiff" class="result-box" aria-live="polite">No proposal generated.</pre>
+          <button id="applyProposalButton" class="button primary" type="button" disabled>Apply reviewed proposal</button>
+          <h3 class="subheading">Test workspace files</h3>
+          <p class="muted compact-note">Use the selected workspace above. Tests require a configured local Docker runner.</p>
+          <div class="inline-controls">
+            <button id="requestDependencyEnvironmentButton" class="button secondary" type="button">Request dependency environment</button>
+            <select id="workspaceDependencyEnvironment" aria-label="Approved dependency environment"></select>
+            <button id="approveDependencyEnvironmentButton" class="button secondary" type="button">Approve and download packages</button>
+          </div>
+          <p class="muted compact-note">Downloads start only after explicit approval. Packages are fetched as pure-Python wheels into an isolated Docker volume, then installed offline in network-disabled test containers.</p>
+          <div id="workspaceDependencyEnvironments" class="item-list"></div>
+          <form id="workspaceTestForm" class="stack-form">
+            <label for="workspaceTestPaths">Python files, one path per line</label>
+            <textarea id="workspaceTestPaths" maxlength="26000" rows="3" required placeholder="src/main.py&#10;tests/test_main.py"></textarea>
+            <label for="workspaceRepairPath">Source file to repair (optional)</label>
+            <input id="workspaceRepairPath" maxlength="255" placeholder="src/main.py">
+            <label for="workspaceRepairPaths">Additional source files to repair (optional, one per line)</label>
+            <textarea id="workspaceRepairPaths" maxlength="2600" rows="2" placeholder="src/helper.py"></textarea>
+            <label for="workspaceRepairModel">Repair model</label>
+            <select id="workspaceRepairModel"></select>
+            <div class="inline-controls">
+              <button class="button secondary" type="submit">Run isolated tests</button>
+              <button class="button secondary" type="submit" id="repairWorkspaceButton">Test and propose a repair</button>
+              <button class="button secondary" type="submit" id="queueRepairButton">Queue repair job</button>
+            </div>
+            <p class="muted compact-note">Repair sends selected source files and failure output to the selected provider and may use quota. Queued repair snapshots are retained with the job until it runs.</p>
+          </form>
+          <pre id="workspaceTestResult" class="result-box" aria-live="polite">No workspace test run yet.</pre>
+        </article>
+
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">AUDIT HISTORY</p>
+              <h2>Recent collaborations</h2>
+            </div>
+            <button id="collaborationRefreshButton" class="button secondary" type="button">Refresh</button>
+          </div>
+          <div id="collaborationHistory" class="item-list"></div>
+          <button id="collaborationOlderButton" class="button secondary" type="button" disabled>Load older collaborations</button>
+        </article>
+      </section>
+      <section class="action-grid">
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">MONITORING</p>
+              <h2>Model alerts</h2>
+            </div>
+            <button id="alertRefreshButton" class="button secondary" type="button">Refresh</button>
+          </div>
+          <div id="alertHistory" class="item-list"></div>
+          <button id="alertOlderButton" class="button secondary" type="button" disabled>Load older alerts</button>
+        </article>
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">MODEL INVENTORY</p>
+              <h2>Recent model changes</h2>
+            </div>
+            <button id="changeRefreshButton" class="button secondary" type="button">Refresh</button>
+          </div>
+          <div id="changeHistory" class="item-list"></div>
+          <button id="changeOlderButton" class="button secondary" type="button" disabled>Load older changes</button>
+        </article>
+        <article class="panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PROVIDER EXECUTIONS</p>
+              <h2>Recent execution history</h2>
+            </div>
+            <button id="executionRefreshButton" class="button secondary" type="button">Refresh</button>
+          </div>
+          <div id="executionHistory" class="item-list"></div>
+          <button id="executionOlderButton" class="button secondary" type="button" disabled>Load older executions</button>
+        </article>
+      </section>
+      <p class="muted cost-note">Cloud provider requests can use paid API quotas. NADS stores collaboration and execution history according to its current backend settings.</p>
+    </div>
+  </main>
+</body>
+</html>

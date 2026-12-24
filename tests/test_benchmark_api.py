@@ -1,0 +1,150 @@
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app.api.benchmarks as benchmark_api
+
+
+RUN = {
+    "benchmark_id": "bench-test-1",
+    "provider": "ollama",
+    "model_id": "ollama:test-model",
+    "total_tests": 2,
+    "successful_tests": 2,
+    "failed_tests": 0,
+    "passed_tests": 1,
+    "scored_failed_tests": 1,
+    "score_percent": 50.0,
+    "category_scores": {"reasoning": 50.0},
+    "duration_ms": 20.0,
+    "scoring_method": "deterministic_reference_v1",
+    "results": [],
+    "started_at": "2026-01-01T00:00:00+00:00",
+    "completed_at": "2026-01-01T00:00:01+00:00",
+}
+
+
+class FakeEngine:
+    def __init__(self):
+        self.calls = []
+
+    async def run_benchmark(self, **kwargs):
+        self.calls.append(kwargs)
+        return dict(RUN)
+
+
+class FakeRepository:
+    def __init__(self):
+        self.saved = []
+        self.comparison_requests = []
+        self.trend_requests = []
+
+    def create(self, run):
+        self.saved.append(run)
+        return run
+
+    def get(self, benchmark_id):
+        return next(
+            (run for run in self.saved if run["benchmark_id"] == benchmark_id),
+            None,
+        )
+
+    def list_all(self, **kwargs):
+        return list(self.saved)
+
+    def compare(self, model_ids, category=None):
+        self.comparison_requests.append((model_ids, category))
+        return [{"model_id": model_id} for model_id in model_ids]
+
+    def trend(self, model_id, category, limit=20):
+        self.trend_requests.append((model_id, category, limit))
+        return [{"model_id": model_id, "category": category, "score_percent": 75.0}]
+
+
+def create_client():
+    app = FastAPI()
+    app.include_router(benchmark_api.router)
+    return TestClient(app)
+
+
+def test_benchmark_api_runs_persists_and_compares(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    engine = FakeEngine()
+    repository = FakeRepository()
+    monkeypatch.setattr(benchmark_api, "benchmark_engine", engine)
+    monkeypatch.setattr(benchmark_api, "benchmark_repository", repository)
+    monkeypatch.setattr(
+        benchmark_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "ollama" else None,
+    )
+    client = create_client()
+    headers = {"Authorization": "Bearer test-nads-key"}
+
+    run_response = client.post(
+        "/api/v1/benchmarks/run",
+        headers=headers,
+        json={
+            "provider": "ollama",
+            "model_id": "ollama:test-model",
+            "categories": ["reasoning"],
+        },
+    )
+
+    assert run_response.status_code == 200
+    assert run_response.json()["score_percent"] == 50.0
+    assert repository.saved == [RUN]
+    assert engine.calls == [{
+        "provider": "ollama",
+        "model_id": "ollama:test-model",
+        "categories": ["reasoning"],
+    }]
+
+    list_response = client.get("/api/v1/benchmarks/", headers=headers)
+    comparison_response = client.get(
+        "/api/v1/benchmarks/compare?model_ids=ollama%3Atest-model",
+        headers=headers,
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json()["count"] == 1
+    assert comparison_response.status_code == 200
+    assert comparison_response.json()["comparison"] == [
+        {"model_id": "ollama:test-model"}
+    ]
+
+    category_response = client.get(
+        "/api/v1/benchmarks/compare?model_ids=ollama%3Atest-model&category=coding",
+        headers=headers,
+    )
+    assert category_response.status_code == 200
+    assert repository.comparison_requests[-1] == (["ollama:test-model"], "coding")
+
+    trend_response = client.get(
+        "/api/v1/benchmarks/trends?model_id=ollama%3Atest-model&category=reasoning&limit=12",
+        headers=headers,
+    )
+    assert trend_response.status_code == 200
+    assert trend_response.json()["count"] == 1
+    assert repository.trend_requests[-1] == (
+        "ollama:test-model",
+        "reasoning",
+        12,
+    )
+
+
+def test_benchmark_api_rejects_unknown_provider(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    monkeypatch.setattr(
+        benchmark_api.provider_manager,
+        "get_provider",
+        lambda provider: None,
+    )
+
+    response = create_client().post(
+        "/api/v1/benchmarks/run",
+        headers={"Authorization": "Bearer test-nads-key"},
+        json={"provider": "missing", "model_id": "model"},
+    )
+
+    assert response.status_code == 404
+

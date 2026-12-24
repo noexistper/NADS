@@ -1,0 +1,230 @@
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.database.agent_job_repository import agent_job_repository
+from app.database.collaboration_repository import collaboration_repository
+from app.intelligence.task_analyzer import task_analyzer
+from app.orchestration.agent_selector import (
+    UNSUPPORTED_MODALITY_CATEGORIES,
+    agent_selector,
+)
+from app.orchestration.collaboration_engine import CollaborationEngine
+from app.providers import provider_manager
+from app.security.api_key import require_api_key, require_operator
+
+
+AgentRole = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+router = APIRouter(
+    prefix="/api/v1/agents",
+    tags=["Agent Orchestration"],
+    dependencies=[Depends(require_api_key)],
+)
+
+
+class CollaborationAgentRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    role: str = Field(min_length=1, max_length=100)
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=512)
+
+
+class CollaborationRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    task: str = Field(min_length=1, max_length=20000)
+    agents: list[CollaborationAgentRequest] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=4,
+    )
+    agent_count: int = Field(default=2, ge=2, le=4)
+    agent_roles: list[AgentRole] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=4,
+    )
+    agent_provider_type: str | None = Field(default=None, max_length=50)
+    min_context_length: int | None = Field(default=None, ge=1)
+    synthesizer_provider: str | None = Field(default=None, max_length=100)
+    synthesizer_model: str | None = Field(default=None, max_length=512)
+    max_output_tokens: int = Field(default=2048, ge=1, le=4096)
+    record_history: bool = True
+    decompose_task: bool = False
+
+
+collaboration_engine = CollaborationEngine(
+    provider_manager=provider_manager,
+    repository=collaboration_repository,
+)
+
+
+def prepare_collaboration(request: CollaborationRequest) -> dict:
+    analysis = task_analyzer.analyze(request.task)
+    unsupported_categories = sorted(
+        UNSUPPORTED_MODALITY_CATEGORIES.intersection(
+            analysis["task_categories"]
+        )
+    )
+    if unsupported_categories:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Collaboration currently accepts text-only tasks.",
+                "unsupported_categories": unsupported_categories,
+            },
+        )
+
+    if request.agents is None:
+        if request.agent_roles is not None and len(request.agent_roles) != request.agent_count:
+            raise HTTPException(
+                status_code=422,
+                detail="agent_roles must contain exactly agent_count roles.",
+            )
+        if request.agent_roles is not None and any(
+            not role for role in request.agent_roles
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="agent_roles cannot contain blank values.",
+            )
+        if request.agent_roles is not None and len({
+            role.casefold() for role in request.agent_roles
+        }) != len(request.agent_roles):
+            raise HTTPException(
+                status_code=422,
+                detail="agent_roles must be unique.",
+            )
+        selection = agent_selector.select(
+            task=request.task,
+            count=request.agent_count,
+            provider_type=request.agent_provider_type,
+            min_context_length=request.min_context_length,
+            roles=request.agent_roles,
+        )
+        if selection["status"] != "selected":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "NADS could not select enough runnable models.",
+                    "agent_selection": selection,
+                },
+            )
+        agent_specs = selection["agents"]
+    else:
+        if request.agent_roles is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="agent_roles can only be supplied when agents are selected automatically.",
+            )
+        agent_specs = [agent.model_dump() for agent in request.agents]
+
+    if (request.synthesizer_provider is None) != (
+        request.synthesizer_model is None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="synthesizer_provider and synthesizer_model must be supplied together.",
+        )
+    synthesizer_provider = request.synthesizer_provider or agent_specs[0]["provider"]
+    synthesizer_model = request.synthesizer_model or agent_specs[0]["model"]
+
+    configured_models = [
+        *agent_specs,
+        {"provider": synthesizer_provider},
+    ]
+    missing_providers = sorted({
+        agent["provider"]
+        for agent in configured_models
+        if provider_manager.get_provider(agent["provider"]) is None
+    })
+    if missing_providers:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "message": "One or more requested providers are not registered.",
+                "providers": missing_providers,
+            },
+        )
+
+    return {
+        "task": request.task,
+        "agents": agent_specs,
+        "synthesizer_provider": synthesizer_provider,
+        "synthesizer_model": synthesizer_model,
+        "max_output_tokens": request.max_output_tokens,
+        "record_history": request.record_history,
+        "decompose_task": request.decompose_task,
+    }
+
+
+@router.post("/collaborate", dependencies=[Depends(require_operator)])
+async def run_collaboration(request: CollaborationRequest):
+    return await collaboration_engine.run(**prepare_collaboration(request))
+
+
+@router.post("/jobs", status_code=202, dependencies=[Depends(require_operator)])
+def queue_collaboration(request: CollaborationRequest):
+    return agent_job_repository.enqueue(prepare_collaboration(request))
+
+
+JobStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "interrupted"]
+
+
+@router.get("/jobs")
+def list_agent_jobs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: JobStatus | None = None,
+):
+    jobs = agent_job_repository.list_all(limit=limit, offset=offset, status=status)
+    return {"count": len(jobs), "jobs": jobs}
+
+
+@router.get("/jobs/{job_id}")
+def get_agent_job(job_id: str):
+    job = agent_job_repository.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Agent job not found.")
+    return job
+
+
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_operator)])
+def cancel_agent_job(job_id: str):
+    if agent_job_repository.cancel(job_id):
+        return get_agent_job(job_id)
+    get_agent_job(job_id)
+    raise HTTPException(status_code=409, detail="Only queued agent jobs can be cancelled.")
+
+
+@router.get("/collaborations")
+def list_collaborations(
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    status: Literal[
+        "running",
+        "completed",
+        "partial",
+        "failed",
+        "cancelled",
+        "interrupted",
+    ] | None = None,
+):
+    runs = collaboration_repository.list_all(
+        limit=limit,
+        status=status,
+        offset=offset,
+    )
+    return {"count": len(runs), "collaborations": runs}
+
+
+@router.get("/collaborations/{run_id}")
+def get_collaboration(run_id: str):
+    run = collaboration_repository.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Collaboration run not found.")
+    return run
