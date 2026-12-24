@@ -29,6 +29,7 @@ class OllamaProvider(BaseProvider):
     execution_scope = "local"
     supports_streaming = True
     supports_resource_reporting = True
+    supports_model_unloading = True
 
     def authentication_status(self) -> str:
         return "not_required"
@@ -215,3 +216,27 @@ class OllamaProvider(BaseProvider):
             "resident_model_count": len(safe_models),
             "models": safe_models,
         }
+
+    async def unload_model(self, model: str) -> dict[str, Any]:
+        """Unload a resident model from memory; leave its on-disk model intact."""
+        if not isinstance(model, str) or not model.strip() or len(model) > 512:
+            raise ValueError("A bounded model identity is required for unloading.")
+        requested = model.strip().removeprefix("ollama:").casefold()
+        report = await self.get_resource_report()
+        resident = next((
+            item for item in report["models"]
+            if requested in {
+                str(item.get("name", "")).removeprefix("ollama:").casefold(),
+                str(item.get("model", "")).removeprefix("ollama:").casefold(),
+            }
+        ), None)
+        if resident is None:
+            return {"state": "not_resident", "model": model}
+        resident_name = resident.get("name") or resident.get("model")
+        async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
+            response = await client.post(
+                f"{OLLAMA_URL}/api/generate",
+                json={"model": resident_name, "prompt": "", "stream": False, "keep_alive": 0},
+            )
+            response.raise_for_status()
+        return {"state": "unloaded", "model": resident_name}

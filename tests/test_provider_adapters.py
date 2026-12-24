@@ -162,6 +162,30 @@ def test_ollama_resource_report_exposes_bounded_resident_vram_evidence(monkeypat
     assert calls[0][2] == {}
 
 
+def test_ollama_unloads_only_a_reported_resident_model(monkeypatch):
+    calls = []
+    clients = [
+        FakeAsyncClient([FakeResponse({"models": [{"name": "private-r42", "model": "private-r42"}]})],
+                        FakeResponse({"done": True, "done_reason": "unload"}), calls),
+        FakeAsyncClient([], FakeResponse({"done": True}), calls),
+        FakeAsyncClient([FakeResponse({"models": []})], FakeResponse({}), calls),
+    ]
+    monkeypatch.setattr("app.providers.ollama.httpx.AsyncClient", lambda **kwargs: clients.pop(0))
+    provider = OllamaProvider()
+
+    unloaded = asyncio.run(provider.unload_model("ollama:private-r42"))
+    absent = asyncio.run(provider.unload_model("private-r99"))
+
+    assert provider.adapter_contract()["model_unloading"] is True
+    assert unloaded == {"state": "unloaded", "model": "private-r42"}
+    assert absent == {"state": "not_resident", "model": "private-r99"}
+    post_calls = [call for call in calls if call[0] == "POST"]
+    assert len(post_calls) == 1
+    assert post_calls[0][2]["json"] == {
+        "model": "private-r42", "prompt": "", "stream": False, "keep_alive": 0,
+    }
+
+
 def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
     calls = []
 

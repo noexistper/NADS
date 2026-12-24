@@ -15,6 +15,7 @@ class DispatchAdapter(BaseProvider):
     supports_usage_reporting = True
     supports_pricing_reporting = True
     supports_rate_limit_reporting = True
+    supports_model_unloading = True
 
     async def is_available(self):
         return True
@@ -46,6 +47,9 @@ class DispatchAdapter(BaseProvider):
     async def get_rate_limit_report(self):
         return {"remaining_requests": 11, "reset_after_seconds": 45}
 
+    async def unload_model(self, model):
+        return {"state": "unloaded", "model": model}
+
 
 def test_stream_and_provider_report_routes_are_operator_protected_and_normalized(monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "dispatch-admin-key")
@@ -55,6 +59,11 @@ def test_stream_and_provider_report_routes_are_operator_protected_and_normalized
     monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
     monkeypatch.setattr(executions_api, "provider_manager", manager)
     monkeypatch.setattr(providers_api, "provider_manager", manager)
+    audit_events = []
+    monkeypatch.setattr(
+        providers_api, "model_change_repository",
+        type("AuditStub", (), {"save_many": lambda self, events: audit_events.extend(events)})(),
+    )
     app = FastAPI()
     app.include_router(executions_api.router)
     app.include_router(providers_api.router)
@@ -93,6 +102,14 @@ def test_stream_and_provider_report_routes_are_operator_protected_and_normalized
                         headers=operator)
     assert limits.status_code == 200
     assert limits.json()["report"]["remaining_requests"] == 11
+
+    assert client.post("/api/v1/providers/synthetic-dispatch/models/unload", headers=reader,
+                       json={"model_id": "private-r9"}).status_code == 403
+    assert client.post("/api/v1/providers/synthetic-dispatch/models/unload", headers=operator,
+                       json={"model_id": "private-r9"}).json()["result"] == {
+                           "state": "unloaded", "model": "private-r9",
+                       }
+    assert audit_events[0]["change_type"] == "model_unloaded"
 
 
 def test_provider_rate_admission_uses_http_429_and_does_not_dispatch(monkeypatch):

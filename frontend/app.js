@@ -307,6 +307,8 @@ async function loadProviders() {
     const reportOutput = document.createElement("pre");
     reportOutput.className = "result-box compact-note";
     reportOutput.setAttribute("aria-live", "polite");
+    const residencyActions = document.createElement("div");
+    residencyActions.className = "button-row";
     if (provider.execution_scope === "local" && provider.adapter_contract?.resource_reporting === true) {
       localResourceReportTargets.push({ provider: provider.provider, output: reportOutput });
     }
@@ -325,6 +327,37 @@ async function loadProviders() {
             `/api/v1/providers/${encodeURIComponent(provider.provider)}/reports/${reportType}`,
           );
           reportOutput.textContent = JSON.stringify(report, null, 2);
+          if (reportType === "resources") {
+            residencyActions.replaceChildren();
+            const canUnload = canOperate && provider.adapter_contract?.model_unloading === true;
+            for (const resident of report.report?.models || []) {
+              const modelId = resident.name || resident.model;
+              if (!canUnload || typeof modelId !== "string" || !modelId) continue;
+              const unload = appendText(residencyActions, "button", `Unload ${modelId}`, "button secondary");
+              unload.type = "button";
+              unload.addEventListener("click", async () => {
+                const confirmed = window.confirm(
+                  `Unload ${modelId} from ${provider.provider}? This can affect other applications using the same runtime and does not delete the model.`,
+                );
+                if (!confirmed) return;
+                unload.disabled = true;
+                try {
+                  const result = await api(
+                    `/api/v1/providers/${encodeURIComponent(provider.provider)}/models/unload`,
+                    { method: "POST", body: JSON.stringify({ model_id: modelId }) },
+                  );
+                  const refreshed = await api(
+                    `/api/v1/providers/${encodeURIComponent(provider.provider)}/reports/resources`,
+                  );
+                  reportOutput.textContent = JSON.stringify({ unload: result, resources: refreshed }, null, 2);
+                  residencyActions.replaceChildren();
+                } catch (error) {
+                  reportOutput.textContent = error.message;
+                  unload.disabled = false;
+                }
+              });
+            }
+          }
         } catch (error) {
           reportOutput.textContent = error.message;
         } finally {
@@ -333,7 +366,7 @@ async function loadProviders() {
       });
       reports.append(button);
     }
-    card.append(reports, reportOutput);
+    card.append(reports, reportOutput, residencyActions);
     container.append(card);
   }
   if (canOperate) await refreshLocalResourceReports();

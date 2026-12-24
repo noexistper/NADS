@@ -476,6 +476,22 @@ class ProviderManager:
         return {"provider": provider.provider_name, "report_type": report_type,
                 "state": "reported", "report": report}
 
+    async def unload_model(self, provider_name: str, model: str) -> dict[str, Any]:
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        if not provider.adapter_contract().get("model_unloading"):
+            raise ValueError("Provider does not support model unloading.")
+        if not isinstance(model, str) or not model.strip() or len(model) > 512:
+            raise ValueError("A bounded model identity is required for unloading.")
+        result = await provider.unload_model(model.strip())
+        if not isinstance(result, dict):
+            raise ValueError("Provider returned an invalid model-unload result.")
+        serialized = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        if len(serialized.encode("utf-8")) > 8_192:
+            raise ValueError("Provider model-unload result exceeds the response limit.")
+        return {"provider": provider.provider_name, "result": self._sanitize_provider_report(result)}
+
     @classmethod
     def _sanitize_provider_report(cls, value: Any, depth: int = 0) -> Any:
         if depth > 8:

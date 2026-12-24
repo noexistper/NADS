@@ -27,6 +27,7 @@ class BaseProvider(ABC):
     supports_usage_reporting: bool = False
     supports_pricing_reporting: bool = False
     supports_rate_limit_reporting: bool = False
+    supports_model_unloading: bool = False
 
     @abstractmethod
     async def is_available(self) -> bool:
@@ -51,6 +52,7 @@ class BaseProvider(ABC):
             "usage_reporting": ("get_usage_report", self.supports_usage_reporting),
             "pricing_reporting": ("get_pricing_report", self.supports_pricing_reporting),
             "rate_limit_reporting": ("get_rate_limit_report", self.supports_rate_limit_reporting),
+            "model_unloading": ("unload_model", self.supports_model_unloading),
         }
         warnings = []
         feature_support = {}
@@ -109,6 +111,10 @@ class BaseProvider(ABC):
     async def get_rate_limit_report(self) -> dict[str, Any]:
         """Return provider limit state; admission adapters must report remaining_requests."""
         raise NotImplementedError(f"Provider {self.provider_name} does not report rate limits.")
+
+    async def unload_model(self, model: str) -> dict[str, Any]:
+        """Request provider-side unload without deleting the model from its inventory."""
+        raise NotImplementedError(f"Provider {self.provider_name} does not support model unloading.")
 
     @abstractmethod
     async def discover_models(self) -> list[dict[str, Any]]:
