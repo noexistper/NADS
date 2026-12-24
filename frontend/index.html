@@ -319,6 +319,11 @@
           <pre id="collaborationResult" class="result-box" aria-live="polite">No collaboration run yet.</pre>
           <h3 class="subheading">Agent jobs</h3>
           <p class="muted compact-note">Queued jobs run in the background and can use provider quota.</p>
+          <label for="agentJobWorkspaceFilter">Workflow scope</label>
+          <select id="agentJobWorkspaceFilter">
+            <option value="all">All workflows</option>
+            <option value="unscoped">General workflows</option>
+          </select>
           <p id="agentJobStatus" class="status-line" role="status"></p>
           <div id="agentJobs" class="item-list"></div>
             <h3 class="subheading">Local resource monitor</h3>

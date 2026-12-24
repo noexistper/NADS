@@ -449,6 +449,23 @@ async function loadWorkspaces() {
   container.replaceChildren();
   const workspaceSelect = byId("proposalWorkspace");
   const selectedWorkspace = workspaceSelect.value;
+  const jobWorkspaceFilter = byId("agentJobWorkspaceFilter");
+  const selectedJobFilter = jobWorkspaceFilter.value || "all";
+  jobWorkspaceFilter.replaceChildren();
+  for (const [value, label] of [["all", "All workflows"], ["unscoped", "General workflows"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    jobWorkspaceFilter.append(option);
+  }
+  for (const workspace of data.workspaces || []) {
+    const option = document.createElement("option");
+    option.value = `workspace:${workspace.workspace_id}`;
+    option.textContent = workspace.name;
+    jobWorkspaceFilter.append(option);
+  }
+  jobWorkspaceFilter.value = [...jobWorkspaceFilter.options].some((item) => item.value === selectedJobFilter)
+    ? selectedJobFilter : "all";
   workspaceSelect.replaceChildren();
   const placeholder = document.createElement("option");
   placeholder.value = "";
@@ -2001,7 +2018,11 @@ byId("benchmarkTrendForm").addEventListener("submit", async (event) => {
 
 async function loadAgentJobs() {
   const session = dashboardSession;
-  const data = await api("/api/v1/agents/jobs?limit=10");
+  const selectedScope = byId("agentJobWorkspaceFilter").value || "all";
+  const query = new URLSearchParams({ limit: "20" });
+  if (selectedScope === "unscoped") query.set("unscoped", "true");
+  else if (selectedScope.startsWith("workspace:")) query.set("workspace_id", selectedScope.slice("workspace:".length));
+  const data = await api(`/api/v1/agents/jobs?${query.toString()}`);
   if (session !== dashboardSession) return;
   const container = byId("agentJobs");
   byId("agentJobStatus").textContent = "";
@@ -2212,6 +2233,10 @@ async function loadAgentJobs() {
     container.append(item);
   }
 }
+
+byId("agentJobWorkspaceFilter").addEventListener("change", () => {
+  loadAgentJobs().catch((error) => { byId("agentJobStatus").textContent = error.message; });
+});
 
 async function loadResourceSnapshot() {
   const container = byId("resourceSnapshot");

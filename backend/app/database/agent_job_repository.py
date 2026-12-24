@@ -59,6 +59,7 @@ class AgentJobRepository:
         return {
             "job_id": job.job_id,
             "job_type": job.payload.get("job_type", "collaboration"),
+            "workspace_id": job.payload.get("workspace_id"),
             "task_excerpt": str(
                 job.payload.get("task")
                 or job.payload.get("session_task", {}).get("title")
@@ -157,10 +158,17 @@ class AgentJobRepository:
             job.payload = payload
             return True
 
-    def list_all(self, limit: int, offset: int, status: str | None) -> list[dict]:
+    def list_all(
+        self, limit: int, offset: int, status: str | None,
+        workspace_id: str | None = None, unscoped: bool = False,
+    ) -> list[dict]:
         query = select(AgentJob)
         if status is not None:
             query = query.where(AgentJob.status == status)
+        if workspace_id is not None:
+            query = query.where(AgentJob.payload["workspace_id"].as_string() == workspace_id)
+        elif unscoped:
+            query = query.where(AgentJob.payload["workspace_id"].as_string().is_(None))
         query = query.order_by(AgentJob.created_at.desc(), AgentJob.job_id.desc())
         with self.sessions() as db:
             return [

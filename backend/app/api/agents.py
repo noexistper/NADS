@@ -284,8 +284,14 @@ def list_agent_jobs(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     status: JobStatus | None = None,
+    workspace_id: str | None = Query(default=None, min_length=1, max_length=128),
+    unscoped: bool = False,
 ):
-    jobs = agent_job_repository.list_all(limit=limit, offset=offset, status=status)
+    if workspace_id is not None and unscoped:
+        raise HTTPException(status_code=422, detail="Choose a workspace filter or the unscoped workflow filter.")
+    jobs = agent_job_repository.list_all(
+        limit=limit, offset=offset, status=status, workspace_id=workspace_id, unscoped=unscoped,
+    )
     return {"count": len(jobs), "jobs": jobs}
 
 

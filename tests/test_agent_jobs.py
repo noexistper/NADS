@@ -56,6 +56,17 @@ def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     assert repo.claim_next(60) is None
 
 
+def test_agent_job_listing_filters_workspace_and_unscoped_workflows(sessions):
+    repo = AgentJobRepository(sessions)
+    alpha = repo.enqueue({"task": "Alpha project", "workspace_id": "workspace-alpha"})
+    repo.enqueue({"task": "Beta project", "workspace_id": "workspace-beta"})
+    general = repo.enqueue({"task": "General collaboration"})
+
+    assert [job["job_id"] for job in repo.list_all(20, 0, None, workspace_id="workspace-alpha")] == [alpha["job_id"]]
+    assert [job["job_id"] for job in repo.list_all(20, 0, None, unscoped=True)] == [general["job_id"]]
+    assert repo.list_all(20, 0, None)[0]["workspace_id"] is None
+
+
 def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(sessions):
     repo = AgentJobRepository(sessions)
     job = repo.enqueue({
@@ -323,6 +334,11 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert jobs.get_payload(job_id)["budget_user_id"].startswith("credential_")
     assert client.post(f"/api/v1/agents/jobs/{job_id}/cancel", headers=viewer).status_code == 403
     assert client.get("/api/v1/agents/jobs?status=queued", headers=viewer).json()["count"] == 1
+    assert client.get("/api/v1/agents/jobs?unscoped=true", headers=viewer).json()["count"] == 1
+    assert client.get("/api/v1/agents/jobs?workspace_id=workspace-missing", headers=viewer).json()["count"] == 0
+    assert client.get(
+        "/api/v1/agents/jobs?workspace_id=workspace-missing&unscoped=true", headers=viewer,
+    ).status_code == 422
     assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=viewer).status_code == 403
     assert client.post(f"/api/v1/agents/jobs/{job_id}/pause", headers=admin).json()["status"] == "paused"
     reassigned = client.put(
