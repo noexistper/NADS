@@ -4,7 +4,7 @@ NADS (NoExiOS Autonomous Development System) is a local-first, general-purpose A
 
 ## Current status
 
-The project is in active Version 1.0 development and is **not yet production-ready**. The latest weighted estimate is 65.13%; the latest full regression recorded 412 passing tests and 10 expected environment-dependent skips. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for the component scoring and [PROJECT_HANDOVER.md](documentation/PROJECT_HANDOVER.md) for the recovery checkpoint and limitations.
+The project is in active Version 1.0 development and is **not yet production-ready**. The latest weighted estimate is 65.13%; the latest full regression recorded 415 passing tests and 10 expected environment-dependent skips. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for the component scoring and [PROJECT_HANDOVER.md](documentation/PROJECT_HANDOVER.md) for the recovery checkpoint and limitations.
 
 ## Run locally on Windows
 

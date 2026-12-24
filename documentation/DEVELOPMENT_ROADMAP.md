@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Provider-agnostic multimodal execution selection (2026-12-24)
+
+- Code checkpoint: `4bda8ed Generalize multimodal provider selection`.
+- Image analysis, audio transcription, speech generation and video generation no longer constrain provider identity to a fixed provider literal. Explicit provider restrictions use the allocator's open provider-name filter; blank provider/model fields allow policy-constrained capability allocation across registered adapters.
+- Allocation checks both evidence-backed model capabilities and adapter implementation of the requested operation. The dashboard lists registered models and providers dynamically and supports custom values.
+- Synthetic unseen provider/model tests cover each modality and operation routing. Targeted tests: **22 passed**; full regression: **415 passed, 10 expected skips**; JS syntax/whitespace checks passed. No live inference or paid provider calls were used.
+- Weighted completion remains **65.13%** (previous **65.13%**) because general-purpose multimodal workflow, artifact transfer, and provider feature completeness remain open.
+
 ## Isolated application startup and data roots (2026-12-24)
 
 - Code checkpoint: `58e60e4 Configure isolated NADS data roots`.
