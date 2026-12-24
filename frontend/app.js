@@ -2034,6 +2034,59 @@ async function loadAgentJobs() {
         resultButton.type = "button";
         resultButton.addEventListener("click", () => showResult("workspaceTestResult", job.result));
       }
+      if (
+        canOperate && ["paused", "interrupted"].includes(job.status) &&
+        (job.pipeline_stages || []).some((stage) => stage.state !== "completed")
+      ) {
+        const editor = document.createElement("div");
+        editor.className = "stack-form";
+        appendText(editor, "strong", "Replace models on unfinished stages");
+        const assignments = [];
+        for (const stage of job.pipeline_stages) {
+          if (stage.state === "completed") continue;
+          appendText(editor, "span", `Stage ${stage.index + 1}`);
+          const select = document.createElement("select");
+          select.setAttribute("aria-label", `Model for stage ${stage.index + 1}`);
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = "Select a registered model";
+          select.append(placeholder);
+          for (const model of modelInventory) {
+            const option = document.createElement("option");
+            option.value = model.model_id;
+            option.textContent = `${model.provider} · ${model.name || model.model_id}`;
+            select.append(option);
+          }
+          select.value = stage.model_id || "";
+          assignments.push({ stageIndex: stage.index, select });
+          editor.append(select);
+        }
+        const save = appendText(editor, "button", "Save pipeline assignments", "button secondary");
+        save.type = "button";
+        save.addEventListener("click", async () => {
+          save.disabled = true;
+          try {
+            await api(`/api/v1/agents/jobs/${encodeURIComponent(job.job_id)}/pipeline-stages`, {
+              method: "PUT",
+              body: JSON.stringify({
+                stages: assignments.map(({ stageIndex, select }) => ({
+                  stage_index: stageIndex,
+                  model_id: select.value,
+                })),
+              }),
+            });
+            if (session === dashboardSession) await loadAgentJobs();
+          } catch (error) {
+            if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
+          } finally {
+            save.disabled = !canOperate;
+          }
+        });
+        editor.append(save);
+        item.append(editor);
+        const history = job.pipeline_reassignment_history || [];
+        if (history.length) appendText(item, "small", `${history.length} audited pipeline reassignment change(s).`);
+      }
     }
     if (job.job_type === "workspace_repair" && job.result) {
       const result = appendText(item, "button", "View repair result", "button secondary");

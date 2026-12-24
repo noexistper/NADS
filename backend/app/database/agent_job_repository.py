@@ -85,6 +85,9 @@ class AgentJobRepository:
             "stage_count": len(job.payload.get("stages", [])),
             "pipeline_stages": AgentJobRepository._pipeline_stages(job)
             if job.payload.get("job_type") == "artifact_pipeline" else [],
+            "pipeline_reassignment_history": list(
+                job.payload.get("pipeline_reassignment_history", [])
+            )[-20:],
         }
 
     def enqueue(self, payload: dict) -> dict:
@@ -339,6 +342,65 @@ class AgentJobRepository:
                 },
             })
             payload["reassignment_history"] = history[-19:]
+            job.payload = payload
+            return True
+
+    def reassign_pipeline_stages(self, job_id: str, assignments: list[dict]) -> bool:
+        """Replace only incomplete stages of a paused pipeline and retain a bounded audit trail."""
+        if not isinstance(assignments, list) or not assignments or len(assignments) > 8:
+            return False
+        indexes = [item.get("stage_index") for item in assignments if isinstance(item, dict)]
+        if (
+            len(indexes) != len(assignments)
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in indexes)
+            or len(set(indexes)) != len(indexes)
+        ):
+            return False
+        with self.sessions.begin() as db:
+            job = db.get(AgentJob, job_id)
+            if (
+                job is None or job.status not in {"paused", "interrupted"}
+                or job.payload.get("job_type") != "artifact_pipeline"
+            ):
+                return False
+            payload = dict(job.payload)
+            stages = [dict(stage) for stage in payload.get("stages", [])]
+            completed = list(payload.get("completed_stages", []))
+            old = []
+            changed = []
+            for assignment in assignments:
+                index = assignment["stage_index"]
+                model_id = assignment.get("model_id")
+                provider = assignment.get("provider")
+                if (
+                    not isinstance(model_id, str) or not model_id.strip()
+                    or not isinstance(provider, str) or not provider.strip()
+                    or index < len(completed) or index >= len(stages)
+                ):
+                    return False
+                stage = stages[index]
+                old.append({
+                    "stage_index": index,
+                    "provider": stage.get("provider"),
+                    "model_id": stage.get("model_id"),
+                })
+                changed.append({
+                    "stage_index": index,
+                    "provider": provider,
+                    "model_id": model_id,
+                })
+                stage["provider"] = provider
+                stage["model_id"] = model_id
+            payload["stages"] = stages
+            history = payload.get("pipeline_reassignment_history")
+            history = list(history) if isinstance(history, list) else []
+            history.append({
+                "at": utc_now().isoformat(),
+                "actor_id": get_current_principal_id(),
+                "from": old,
+                "to": changed,
+            })
+            payload["pipeline_reassignment_history"] = history[-20:]
             job.payload = payload
             return True
 

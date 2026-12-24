@@ -86,6 +86,8 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "/api/v1/executions/video-generation" in script.text
     assert "/api/v1/agents/jobs" in script.text
     assert "/artifacts/dispatch-pipeline/jobs" in script.text
+    assert "/pipeline-stages" in script.text
+    assert "Save pipeline assignments" in script.text
     assert "Pipeline progress:" in script.text
     assert "View pipeline outputs" in script.text
     assert "loadWorkspaceArtifacts" in script.text

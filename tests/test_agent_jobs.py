@@ -21,6 +21,7 @@ from app.database.models.development_session import DevelopmentSession
 from app.orchestration.agent_job_worker import AgentJobWorker
 from app.orchestration.collaboration_engine import CollaborationEngine
 from app.schemas.execution import ExecutionResult
+from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
 from app.workspaces.service import WorkspaceService
 from app.security.api_key import principal_scope
 
@@ -99,6 +100,89 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
     repo.claim_next(600)
     repo.finish(job["job_id"], "interrupted", "retry boundary")
     assert not repo.resume(job["job_id"], paid_execution_authorized=False)
+
+
+def test_pipeline_reassignment_is_audited_and_completed_stages_are_immutable(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({
+        "job_type": "artifact_pipeline",
+        "stages": [
+            {"model_id": "private:a", "provider": "private"},
+            {"model_id": "private:b", "provider": "private"},
+        ],
+    })
+    claim = repo.claim_next(600)
+    first = {
+        "index": 0, "provider": "private", "model_id": "private:a", "success": True,
+        "output": {"parts": []},
+    }
+    assert repo.checkpoint_pipeline_stage(job["job_id"], claim[1]["_lease_id"], first)
+    repo.finish(job["job_id"], "interrupted", "operator pause", lease_id=claim[1]["_lease_id"])
+
+    with principal_scope("credential_test_operator"):
+        assert repo.reassign_pipeline_stages(job["job_id"], [{
+            "stage_index": 1, "provider": "private-next", "model_id": "private:c",
+        }])
+    payload = repo.get_payload(job["job_id"])
+    assert payload["stages"][0]["model_id"] == "private:a"
+    assert payload["stages"][1]["model_id"] == "private:c"
+    assert payload["pipeline_reassignment_history"][-1]["actor_id"] == "credential_test_operator"
+    assert not repo.reassign_pipeline_stages(job["job_id"], [{
+        "stage_index": 0, "provider": "private-next", "model_id": "private:d",
+    }])
+    assert not repo.reassign_pipeline_stages(job["job_id"], [
+        {"stage_index": 1, "provider": "private-next", "model_id": "private:e"},
+        {"stage_index": 1, "provider": "private-next", "model_id": "private:f"},
+    ])
+
+
+def test_pipeline_stage_reassignment_api_is_operator_only_and_model_agnostic(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "pipeline-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "pipeline-reader-key")
+    model = ModelRecord(
+        model_id="future-provider:custom-r47", name="Custom R47",
+        provider="future-provider", provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(), metadata=ModelMetadata(),
+    )
+
+    class FakeJobs:
+        def get(self, job_id):
+            return {"job_id": job_id, "job_type": "artifact_pipeline", "status": "interrupted"}
+
+        def get_payload(self, job_id):
+            return {"stages": [
+                {"provider": "existing", "model_id": "done-model"},
+                {"provider": "existing", "model_id": "pending-model"},
+            ], "completed_stages": [{"index": 0}]}
+
+        def reassign_pipeline_stages(self, job_id, assignments):
+            self.job_id = job_id
+            self.assignments = assignments
+            return True
+
+    jobs = FakeJobs()
+    monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(
+        agents_api, "model_repository",
+        type("FakeModelRepository", (), {
+            "get": lambda self, model_id: model.model_dump(mode="json") if model_id == model.model_id else None,
+        })(),
+    )
+    monkeypatch.setattr(agents_api.provider_manager, "get_provider", lambda provider: object())
+    test_app = FastAPI()
+    test_app.include_router(agents_api.router)
+    client = TestClient(test_app)
+    path = "/api/v1/agents/jobs/pipeline-job/pipeline-stages"
+    payload = {"stages": [{"stage_index": 1, "model_id": model.model_id}]}
+
+    denied = client.put(path, headers={"Authorization": "Bearer pipeline-reader-key"}, json=payload)
+    assert denied.status_code == 403
+    response = client.put(path, headers={"Authorization": "Bearer pipeline-admin-key"}, json=payload)
+
+    assert response.status_code == 200, response.text
+    assert jobs.assignments == [{
+        "stage_index": 1, "provider": "future-provider", "model_id": "future-provider:custom-r47",
+    }]
 
 
 def test_agent_worker_dispatches_persistent_artifact_pipeline_handler(sessions):

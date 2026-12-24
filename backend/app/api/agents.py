@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.database.agent_job_repository import agent_job_repository
 from app.database.collaboration_repository import collaboration_repository
+from app.database.model_repository import model_repository
 from app.intelligence.task_analyzer import task_analyzer
 from app.orchestration.agent_selector import (
     UNSUPPORTED_MODALITY_CATEGORIES,
@@ -15,6 +16,7 @@ from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
 from app.database.model_selection_policy_repository import model_selection_policy_repository
+from app.schemas.model import ModelRecord
 
 
 AgentRole = Annotated[str, Field(min_length=1, max_length=100)]
@@ -77,6 +79,19 @@ class AgentJobReassignmentRequest(BaseModel):
         if (self.synthesizer_provider is None) != (self.synthesizer_model is None):
             raise ValueError("synthesizer_provider and synthesizer_model must be supplied together.")
         return self
+
+
+class AgentPipelineStageAssignment(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    stage_index: int = Field(ge=0, le=7)
+    model_id: str = Field(min_length=1, max_length=512)
+
+
+class AgentPipelineReassignmentRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    stages: list[AgentPipelineStageAssignment] = Field(min_length=1, max_length=8)
 
 
 collaboration_engine = CollaborationEngine(
@@ -352,6 +367,40 @@ def reassign_agent_job(job_id: str, request: AgentJobReassignmentRequest):
         raise HTTPException(
             status_code=409,
             detail="Only a paused or interrupted collaboration can be reassigned; roles and participant count must remain unchanged.",
+        )
+    return get_agent_job(job_id)
+
+
+@router.put("/jobs/{job_id}/pipeline-stages", dependencies=[Depends(require_operator)])
+def reassign_pipeline_job_stages(job_id: str, request: AgentPipelineReassignmentRequest):
+    job = agent_job_repository.get(job_id)
+    payload = agent_job_repository.get_payload(job_id)
+    if job is None or payload is None:
+        raise HTTPException(status_code=404, detail="Agent job not found.")
+    if job.get("job_type") != "artifact_pipeline" or job.get("status") not in {"paused", "interrupted"}:
+        raise HTTPException(status_code=409, detail="Only a paused or interrupted model pipeline can be reassigned.")
+    assignments = []
+    for stage in request.stages:
+        if stage.stage_index >= len(payload.get("stages", [])):
+            raise HTTPException(status_code=422, detail="Pipeline stage index is out of range.")
+        stored = model_repository.get(stage.model_id)
+        if stored is None:
+            raise HTTPException(status_code=404, detail=f"Model not found: {stage.model_id}.")
+        try:
+            model = ModelRecord.model_validate(stored)
+        except Exception as error:
+            raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+        if provider_manager.get_provider(model.provider) is None:
+            raise HTTPException(status_code=404, detail=f"Provider not registered: {model.provider}.")
+        assignments.append({
+            "stage_index": stage.stage_index,
+            "provider": model.provider,
+            "model_id": model.model_id,
+        })
+    if not agent_job_repository.reassign_pipeline_stages(job_id, assignments):
+        raise HTTPException(
+            status_code=409,
+            detail="Completed stages are immutable; reassign only distinct unfinished stages of a paused pipeline.",
         )
     return get_agent_job(job_id)
 
