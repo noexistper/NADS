@@ -83,7 +83,7 @@ Recurring daily/monthly budgets are the current milestone after adapter capabili
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: the current migration/key hardening follows `c4f4edf Carry scoped budgets across period windows`; it preserves prior usage and reservation links.
+- Latest implementation checkpoint: `5fb2119 Make periodic budget keys collision safe`; periodic rows and reservation links migrate without losing prior-window balances.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
