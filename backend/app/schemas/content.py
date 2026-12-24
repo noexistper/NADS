@@ -46,7 +46,13 @@ class ContentPart(BaseModel):
 
     @model_validator(mode="after")
     def validate_payload(self):
-        has_inline = self.inline_data is not None
+        inline_was_provided = "inline_data" in self.model_fields_set
+        # JSON null is a valid inline value. A serialized artifact envelope may
+        # also contain inline_data:null beside its artifact reference, which
+        # must continue to mean that no inline payload was supplied.
+        has_inline = inline_was_provided and (
+            self.inline_data is not None or self.artifact is None
+        )
         if has_inline == (self.artifact is not None):
             raise ValueError("Provide exactly one of inline_data or artifact.")
         if has_inline:

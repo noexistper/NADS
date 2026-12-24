@@ -297,6 +297,21 @@ def test_artifact_dispatch_supports_declared_structured_json_input_and_output():
     assert output_part["artifact"]["artifact_id"] == "artifact:output01"
 
 
+def test_json_null_is_a_present_inline_payload():
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json",
+        "media_type": "application/json", "inline_data": None,
+    }])
+    providers = JsonFakeProviders()
+
+    asyncio.run(ArtifactDispatchService(FakeArtifacts(), providers).dispatch(
+        workspace_id="workspace-a", model=make_json_model(), envelope=envelope,
+        output_format="application/json",
+    ))
+
+    assert 'structured_data input (application/json):\nnull' in providers.calls[0]["prompt"]
+
+
 def test_trusted_registered_adapter_handles_an_unknown_typed_format():
     custom_format = "application/x-private-record-r17"
     model = make_model()
