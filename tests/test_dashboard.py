@@ -46,7 +46,11 @@ def test_dashboard_page_is_local_static_content_with_security_headers():
     assert 'id="audioTranscriptionForm"' in response.text
     assert 'id="speechGenerationForm"' in response.text
     assert 'id="videoGenerationForm"' in response.text
-    assert 'id="huggingfaceModels"' in response.text
+    assert 'id="imageProvider"' in response.text
+    assert 'id="transcriptionProvider"' in response.text
+    assert 'id="speechProvider"' in response.text
+    assert 'id="videoProvider"' in response.text
+    assert 'id="registeredModels"' in response.text
     assert 'value="summarisation"' in response.text
     assert "content-security-policy" in response.headers
     assert "default-src 'self'" in response.headers["content-security-policy"]
@@ -107,6 +111,10 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "URL.revokeObjectURL" in script.text
     assert "imageAnalysisForm" in script.text
     assert "videoGenerationForm" in script.text
+    assert 'payload.provider = byId("imageProvider").value.trim()' in script.text
+    assert 'payload.provider = byId("transcriptionProvider").value.trim()' in script.text
+    assert 'payload.provider = byId("speechProvider").value.trim()' in script.text
+    assert 'payload.provider = byId("videoProvider").value.trim()' in script.text
     assert 'method: "PATCH"' in script.text
     assert stylesheet.status_code == 200
     assert "@media" in stylesheet.text

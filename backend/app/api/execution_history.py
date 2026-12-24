@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.intelligence.model_allocator import model_allocator
+from app.intelligence.model_registry import model_registry
 from app.database.connection import get_db
 from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
@@ -54,7 +55,7 @@ class EmbeddingRequest(BaseModel):
 class ImageAnalysisRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
-    provider: Literal["huggingface"] = "huggingface"
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1, max_length=512)
     min_context_length: int | None = Field(default=None, ge=1)
     prompt: str = Field(min_length=1, max_length=10000)
@@ -97,7 +98,7 @@ class ImageAnalysisRequest(BaseModel):
 class AudioTranscriptionRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
-    provider: Literal["huggingface"] = "huggingface"
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1, max_length=512)
     min_context_length: int | None = Field(default=None, ge=1)
     mime_type: Literal[
@@ -155,8 +156,9 @@ class AudioTranscriptionRequest(BaseModel):
 class SpeechGenerationRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
-    provider: Literal["huggingface"] = "huggingface"
-    model: str = Field(min_length=1, max_length=512)
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
+    model: str | None = Field(default=None, min_length=1, max_length=512)
+    min_context_length: int | None = Field(default=None, ge=1)
     text: str = Field(min_length=1, max_length=10000)
     voice: str = Field(min_length=1, max_length=128)
     response_format: Literal["aac", "flac", "mp3", "opus", "pcm", "wav"] = "mp3"
@@ -171,8 +173,9 @@ VideoNegativePrompt = Annotated[str, Field(min_length=1, max_length=1000)]
 class VideoGenerationRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
-    provider: Literal["huggingface"] = "huggingface"
-    model: str = Field(min_length=1, max_length=512)
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
+    model: str | None = Field(default=None, min_length=1, max_length=512)
+    min_context_length: int | None = Field(default=None, ge=1)
     prompt: str = Field(min_length=1, max_length=10000)
     negative_prompt: list[VideoNegativePrompt] | None = Field(
         default=None,
@@ -191,30 +194,38 @@ def resolve_media_model(
     model_id: str | None,
     capability: str,
     min_context_length: int | None,
+    provider_name: str | None = None,
+    required_operation: str = "generation",
 ) -> tuple[str, str, dict[str, Any] | None]:
     if model_id:
-        return "huggingface", model_id, None
+        registered_model = model_registry.get(model_id)
+        resolved_provider = provider_name or (
+            registered_model.provider if registered_model is not None else "huggingface"
+        )
+        return resolved_provider, model_id, None
 
     allocation = model_allocator.allocate(
         required_capabilities=[capability],
-        provider_type="huggingface",
+        provider_name=provider_name,
         min_context_length=min_context_length,
+        require_execution_adapter=True,
+        required_operation=required_operation,
     )
     selected = allocation.get("selected_model")
     if allocation.get("status") != "allocated" or not selected:
         raise HTTPException(
             status_code=422,
             detail={
-                "message": f"No available Hugging Face model supports {capability}.",
+                "message": f"No executable model supports {capability} and {required_operation}.",
                 "model_allocation": allocation,
             },
         )
     provider_name = selected.get("provider")
     selected_model_id = selected.get("model_id")
-    if provider_name != "huggingface" or not selected_model_id:
+    if not provider_name or not selected_model_id:
         raise HTTPException(
             status_code=422,
-            detail="Model allocation did not return a runnable Hugging Face model.",
+            detail="Model allocation did not return a runnable provider/model pair.",
         )
     return provider_name, selected_model_id, allocation
 
@@ -328,6 +339,8 @@ async def analyze_image(request: ImageAnalysisRequest):
         request.model,
         "vision",
         request.min_context_length,
+        request.provider,
+        "generation",
     )
     if provider_manager.get_provider(provider) is None:
         raise HTTPException(
@@ -370,6 +383,8 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
         request.model,
         "audio",
         request.min_context_length,
+        request.provider,
+        "audio_transcription",
     )
     if provider_manager.get_provider(provider) is None:
         raise HTTPException(
@@ -407,15 +422,19 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
     dependencies=[Depends(require_operator)],
 )
 async def generate_speech(request: SpeechGenerationRequest):
-    if provider_manager.get_provider(request.provider) is None:
+    provider, model, allocation = resolve_media_model(
+        request.model, "speech_generation", request.min_context_length,
+        request.provider, "speech_generation",
+    )
+    if provider_manager.get_provider(provider) is None:
         raise HTTPException(
             status_code=404,
-            detail=f"Provider not registered: {request.provider}",
+            detail=f"Provider not registered: {provider}",
         )
     try:
-        return await provider_manager.synthesize_speech(
-            provider_name=request.provider,
-            model=request.model,
+        result = await provider_manager.synthesize_speech(
+            provider_name=provider,
+            model=model,
             text=request.text,
             voice=request.voice,
             response_format=request.response_format,
@@ -423,6 +442,13 @@ async def generate_speech(request: SpeechGenerationRequest):
             **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+        if allocation is not None:
+            result.metadata["model_selection"] = {
+                "method": "capability_allocator",
+                "required_capabilities": ["speech_generation"],
+                "candidate_count": allocation.get("candidate_count", 0),
+            }
+        return result
     except ProviderExecutionNotAuthorized as error:
         raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:
@@ -435,15 +461,19 @@ async def generate_speech(request: SpeechGenerationRequest):
     dependencies=[Depends(require_operator)],
 )
 async def generate_video(request: VideoGenerationRequest):
-    if provider_manager.get_provider(request.provider) is None:
+    provider, model, allocation = resolve_media_model(
+        request.model, "video_generation", request.min_context_length,
+        request.provider, "video_generation",
+    )
+    if provider_manager.get_provider(provider) is None:
         raise HTTPException(
             status_code=404,
-            detail=f"Provider not registered: {request.provider}",
+            detail=f"Provider not registered: {provider}",
         )
     try:
-        return await provider_manager.generate_video(
-            provider_name=request.provider,
-            model=request.model,
+        result = await provider_manager.generate_video(
+            provider_name=provider,
+            model=model,
             prompt=request.prompt,
             negative_prompt=request.negative_prompt,
             num_frames=request.num_frames,
@@ -454,6 +484,13 @@ async def generate_video(request: VideoGenerationRequest):
             **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+        if allocation is not None:
+            result.metadata["model_selection"] = {
+                "method": "capability_allocator",
+                "required_capabilities": ["video_generation"],
+                "candidate_count": allocation.get("candidate_count", 0),
+            }
+        return result
     except ProviderExecutionNotAuthorized as error:
         raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ValueError as error:

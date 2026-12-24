@@ -26,6 +26,8 @@ class ModelAllocator:
         include_candidates: bool = False,
         resource_policy=None,
         require_execution_adapter: bool = False,
+        provider_name: str | None = None,
+        required_operation: str | None = None,
     ) -> dict[str, Any]:
 
         models = model_registry.list_all()
@@ -96,7 +98,28 @@ class ModelAllocator:
                 })
                 continue
 
+            if required_operation is not None:
+                adapter = provider_manager.get_provider(model.provider)
+                supported_operations = (
+                    adapter.adapter_contract().get("operations", [])
+                    if adapter is not None else []
+                )
+                if required_operation not in supported_operations:
+                    rejected.append({
+                        "model_id": model.model_id,
+                        "reason": "The registered execution adapter does not support the required operation.",
+                        "required_operation": required_operation,
+                    })
+                    continue
+
             # Optional provider filter.
+            if provider_name and model.provider.casefold() != provider_name.casefold():
+                rejected.append({
+                    "model_id": model.model_id,
+                    "reason": "Provider name does not match.",
+                })
+                continue
+
             if (
                 provider_type
                 and model.provider_type != provider_type

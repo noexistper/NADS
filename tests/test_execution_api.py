@@ -187,8 +187,8 @@ def test_image_analysis_api_allocates_confirmed_vision_model_when_unspecified(
         "status": "allocated",
         "candidate_count": 2,
         "selected_model": {
-            "provider": "huggingface",
-            "model_id": "huggingface:org/vision-model",
+            "provider": "private-vision-gateway",
+            "model_id": "vision-lab/model-r17",
         },
     }
     monkeypatch.setattr(
@@ -199,14 +199,14 @@ def test_image_analysis_api_allocates_confirmed_vision_model_when_unspecified(
     monkeypatch.setattr(
         execution_api.provider_manager,
         "get_provider",
-        lambda provider: object() if provider == "huggingface" else None,
+        lambda provider: object() if provider == "private-vision-gateway" else None,
     )
 
     async def fake_generate(**kwargs):
         calls.append(kwargs)
         return ExecutionResult(
-            provider="huggingface",
-            model_id="org/vision-model",
+            provider="private-vision-gateway",
+            model_id="vision-lab/model-r17",
             response="A small test image.",
         )
 
@@ -223,7 +223,7 @@ def test_image_analysis_api_allocates_confirmed_vision_model_when_unspecified(
     )
 
     assert response.status_code == 200
-    assert response.json()["model_id"] == "org/vision-model"
+    assert response.json()["model_id"] == "vision-lab/model-r17"
     assert response.json()["metadata"]["model_selection"] == {
         "method": "capability_allocator",
         "required_capabilities": ["vision"],
@@ -231,10 +231,13 @@ def test_image_analysis_api_allocates_confirmed_vision_model_when_unspecified(
     }
     assert allocation_calls == [{
         "required_capabilities": ["vision"],
-        "provider_type": "huggingface",
+        "provider_name": None,
         "min_context_length": None,
+        "require_execution_adapter": True,
+        "required_operation": "generation",
     }]
-    assert calls[0]["model"] == "huggingface:org/vision-model"
+    assert calls[0]["provider_name"] == "private-vision-gateway"
+    assert calls[0]["model"] == "vision-lab/model-r17"
 
 
 def test_audio_transcription_api_validates_and_forwards_audio(monkeypatch):
@@ -296,8 +299,8 @@ def test_audio_transcription_api_allocates_confirmed_audio_model_when_unspecifie
         "status": "allocated",
         "candidate_count": 1,
         "selected_model": {
-            "provider": "huggingface",
-            "model_id": "huggingface:org/asr-model",
+            "provider": "private-audio-runtime",
+            "model_id": "asr-lab/model-s12",
         },
     }
     monkeypatch.setattr(
@@ -308,14 +311,14 @@ def test_audio_transcription_api_allocates_confirmed_audio_model_when_unspecifie
     monkeypatch.setattr(
         execution_api.provider_manager,
         "get_provider",
-        lambda provider: object() if provider == "huggingface" else None,
+        lambda provider: object() if provider == "private-audio-runtime" else None,
     )
 
     async def fake_transcribe_audio(**kwargs):
         transcribe_calls.append(kwargs)
         return ExecutionResult(
-            provider="huggingface",
-            model_id="org/asr-model",
+            provider="private-audio-runtime",
+            model_id="asr-lab/model-s12",
             response="A mocked audio transcript.",
         )
 
@@ -342,10 +345,13 @@ def test_audio_transcription_api_allocates_confirmed_audio_model_when_unspecifie
     }
     assert allocation_calls == [{
         "required_capabilities": ["audio"],
-        "provider_type": "huggingface",
+        "provider_name": None,
         "min_context_length": None,
+        "require_execution_adapter": True,
+        "required_operation": "audio_transcription",
     }]
-    assert transcribe_calls[0]["model"] == "huggingface:org/asr-model"
+    assert transcribe_calls[0]["provider_name"] == "private-audio-runtime"
+    assert transcribe_calls[0]["model"] == "asr-lab/model-s12"
 
 
 def test_audio_transcription_api_rejects_mime_mismatch(monkeypatch):
@@ -411,6 +417,60 @@ def test_speech_generation_api_forwards_text_voice_and_history_control(monkeypat
     }]
 
 
+def test_speech_generation_auto_selects_unknown_provider_and_model(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    allocation_calls = []
+    execution_calls = []
+    monkeypatch.setattr(
+        execution_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or {
+            "status": "allocated",
+            "candidate_count": 1,
+            "selected_model": {
+                "provider": "private-voice-runtime",
+                "model_id": "lab-voice/model-z3",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "private-voice-runtime" else None,
+    )
+
+    async def fake_synthesize_speech(**kwargs):
+        execution_calls.append(kwargs)
+        return SpeechGenerationResult(
+            provider="private-voice-runtime",
+            model_id="lab-voice/model-z3",
+            audio_base64="SUQz",
+            mime_type="audio/mpeg",
+            audio_bytes=3,
+        )
+
+    monkeypatch.setattr(
+        execution_api.provider_manager, "synthesize_speech", fake_synthesize_speech,
+    )
+    response = create_client().post(
+        "/api/v1/executions/speech-generation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "private-voice-runtime",
+            "text": "Hello.", "voice": "voice-a", "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["metadata"]["model_selection"]["required_capabilities"] == [
+        "speech_generation"
+    ]
+    assert allocation_calls[0]["provider_name"] == "private-voice-runtime"
+    assert allocation_calls[0]["required_operation"] == "speech_generation"
+    assert execution_calls[0]["provider_name"] == "private-voice-runtime"
+    assert execution_calls[0]["model"] == "lab-voice/model-z3"
+
+
 def test_video_generation_api_forwards_bounded_generation_options(monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
     calls = []
@@ -463,3 +523,55 @@ def test_video_generation_api_forwards_bounded_generation_options(monkeypatch):
         "seed": 42,
         "record_history": False,
     }]
+
+
+def test_video_generation_auto_selects_unknown_provider_and_model(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    allocation_calls = []
+    execution_calls = []
+    monkeypatch.setattr(
+        execution_api.model_allocator,
+        "allocate",
+        lambda **kwargs: allocation_calls.append(kwargs) or {
+            "status": "allocated",
+            "candidate_count": 1,
+            "selected_model": {
+                "provider": "private-motion-gateway",
+                "model_id": "motion-lab/model-v8",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        execution_api.provider_manager,
+        "get_provider",
+        lambda provider: object() if provider == "private-motion-gateway" else None,
+    )
+
+    async def fake_generate_video(**kwargs):
+        execution_calls.append(kwargs)
+        return VideoGenerationResult(
+            provider="private-motion-gateway",
+            model_id="motion-lab/model-v8",
+            video_base64="AAAAGGZ0eXBtcDQy",
+            mime_type="video/mp4",
+            video_bytes=12,
+        )
+
+    monkeypatch.setattr(execution_api.provider_manager, "generate_video", fake_generate_video)
+    response = create_client().post(
+        "/api/v1/executions/video-generation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "private-motion-gateway",
+            "prompt": "A moving red cube", "record_history": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["metadata"]["model_selection"]["required_capabilities"] == [
+        "video_generation"
+    ]
+    assert allocation_calls[0]["provider_name"] == "private-motion-gateway"
+    assert allocation_calls[0]["required_operation"] == "video_generation"
+    assert execution_calls[0]["provider_name"] == "private-motion-gateway"
+    assert execution_calls[0]["model"] == "motion-lab/model-v8"

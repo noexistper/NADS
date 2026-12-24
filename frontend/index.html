@@ -168,12 +168,14 @@
 
       <section class="action-grid">
         <article class="panel">
-          <p class="eyebrow">HUGGING FACE VISION</p>
+          <p class="eyebrow">VISION</p>
           <h2>Analyze an image</h2>
           <p class="muted">Enter a vision model or leave it blank for capability based allocation. One JPEG, PNG, or WebP image up to 5 MB.</p>
           <form id="imageAnalysisForm" class="stack-form">
-            <label for="imageModel">Hugging Face model</label>
-            <input id="imageModel" list="huggingfaceModels" maxlength="512" placeholder="optional; auto-select confirmed vision model">
+            <label for="imageProvider">Provider restriction (optional)</label>
+            <input id="imageProvider" list="providerNames" maxlength="100" placeholder="Any compatible provider">
+            <label for="imageModel">Model (optional)</label>
+            <input id="imageModel" list="registeredModels" maxlength="512" placeholder="optional; auto-select confirmed vision model">
             <label for="imagePrompt">Question about the image</label>
             <textarea id="imagePrompt" rows="3" maxlength="10000" required placeholder="Describe the objects and setting"></textarea>
             <label for="imageFile">Image file</label>
@@ -184,12 +186,14 @@
         </article>
 
         <article class="panel">
-          <p class="eyebrow">HUGGING FACE SPEECH</p>
+          <p class="eyebrow">AUDIO</p>
           <h2>Transcribe audio</h2>
           <p class="muted">Enter an ASR model or leave it blank for capability based allocation. Upload WAV, MP3, FLAC, OGG, MP4/M4A, or WebM up to 5 MB.</p>
           <form id="audioTranscriptionForm" class="stack-form">
-            <label for="transcriptionModel">Hugging Face ASR model</label>
-            <input id="transcriptionModel" list="huggingfaceModels" maxlength="512" placeholder="optional; auto-select confirmed audio model">
+            <label for="transcriptionProvider">Provider restriction (optional)</label>
+            <input id="transcriptionProvider" list="providerNames" maxlength="100" placeholder="Any compatible provider">
+            <label for="transcriptionModel">Model (optional)</label>
+            <input id="transcriptionModel" list="registeredModels" maxlength="512" placeholder="optional; auto-select confirmed audio model">
             <label for="audioLanguage">Language (optional)</label>
             <input id="audioLanguage" maxlength="2" pattern="[a-z]{2}" placeholder="en">
             <label for="audioFile">Audio file</label>
@@ -202,11 +206,13 @@
 
       <section class="action-grid">
         <article class="panel">
-          <p class="eyebrow">HUGGING FACE SPEECH</p>
+          <p class="eyebrow">SPEECH GENERATION</p>
           <h2>Generate speech</h2>
           <form id="speechGenerationForm" class="stack-form">
-            <label for="speechModel">Hugging Face text-to-speech model</label>
-            <input id="speechModel" list="huggingfaceModels" maxlength="512" required placeholder="hexgrad/Kokoro-82M">
+            <label for="speechProvider">Provider restriction (optional)</label>
+            <input id="speechProvider" list="providerNames" maxlength="100" placeholder="Any compatible provider">
+            <label for="speechModel">Model (optional)</label>
+            <input id="speechModel" list="registeredModels" maxlength="512" placeholder="Auto-select from confirmed capabilities">
             <label for="speechText">Text</label>
             <textarea id="speechText" rows="4" maxlength="10000" required></textarea>
             <label for="speechVoice">Model voice</label>
@@ -226,12 +232,14 @@
         </article>
 
         <article class="panel">
-          <p class="eyebrow">HUGGING FACE VIDEO</p>
+          <p class="eyebrow">VIDEO GENERATION</p>
           <h2>Generate a video</h2>
           <p class="muted">Text-to-video requests can take several minutes and may use provider quota.</p>
           <form id="videoGenerationForm" class="stack-form">
-            <label for="videoModel">Hugging Face text-to-video model</label>
-            <input id="videoModel" list="huggingfaceModels" maxlength="512" required placeholder="org/video-model">
+            <label for="videoProvider">Provider restriction (optional)</label>
+            <input id="videoProvider" list="providerNames" maxlength="100" placeholder="Any compatible provider">
+            <label for="videoModel">Model (optional)</label>
+            <input id="videoModel" list="registeredModels" maxlength="512" placeholder="Auto-select from confirmed capabilities">
             <label for="videoPrompt">Prompt</label>
             <textarea id="videoPrompt" rows="4" maxlength="10000" required></textarea>
             <label for="videoNegativePrompt">Negative prompt (optional)</label>
@@ -247,7 +255,8 @@
           <div id="videoGenerationResult" class="media-result" aria-live="polite">No video generated.</div>
         </article>
       </section>
-      <datalist id="huggingfaceModels"></datalist>
+      <datalist id="registeredModels"></datalist>
+      <datalist id="providerNames"></datalist>
 
       <section class="action-grid">
         <article class="panel">

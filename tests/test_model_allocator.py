@@ -155,3 +155,52 @@ def test_allocator_selects_novel_capability_for_unknown_provider_type(monkeypatc
     assert discovered["selected_model"]["adapter_registered"] is False
     assert execution["status"] == "no_suitable_model"
     assert "no execution adapter" in execution["rejected_models"][0]["reason"]
+
+
+def test_allocator_requires_adapter_operation_for_automatic_model_selection(monkeypatch):
+    registry = ModelRegistry()
+    registry.register(
+        ModelRecord(
+            model_id="lab-audio:private-asr-r17",
+            name="Private ASR R17",
+            provider="lab-audio",
+            provider_type="private-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(audio=True),
+            capability_evidence={"audio": "verified"},
+        )
+    )
+
+    class Adapter:
+        def adapter_contract(self):
+            return {"operations": ["audio_transcription"]}
+
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    monkeypatch.setattr(
+        allocator_module.provider_manager,
+        "get_provider",
+        lambda provider: Adapter() if provider == "lab-audio" else None,
+    )
+    allocator = allocator_module.ModelAllocator()
+
+    supported = allocator.allocate(
+        required_capabilities=["audio"],
+        required_operation="audio_transcription",
+        require_execution_adapter=True,
+    )
+    unsupported = allocator.allocate(
+        required_capabilities=["audio"],
+        required_operation="speech_generation",
+        require_execution_adapter=True,
+    )
+    other_provider = allocator.allocate(
+        required_capabilities=["audio"],
+        provider_name="another-private-runtime",
+    )
+
+    assert supported["status"] == "allocated"
+    assert supported["selected_model"]["provider"] == "lab-audio"
+    assert unsupported["status"] == "no_suitable_model"
+    assert unsupported["rejected_models"][0]["required_operation"] == "speech_generation"
+    assert other_provider["status"] == "no_suitable_model"
+    assert other_provider["rejected_models"][0]["reason"] == "Provider name does not match."

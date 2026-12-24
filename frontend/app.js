@@ -223,15 +223,13 @@ function populateModelSelector(elementId, models) {
   }
 }
 
-function populateHuggingFaceModels() {
-  const suggestions = byId("huggingfaceModels");
+function populateRegisteredModels() {
+  const suggestions = byId("registeredModels");
   suggestions.replaceChildren();
-  for (const model of modelInventory.filter(
-    (item) => item.provider?.toLowerCase() === "huggingface",
-  )) {
+  for (const model of modelInventory) {
     const option = document.createElement("option");
     option.value = model.model_id;
-    option.label = model.name || model.model_id;
+    option.label = `${model.provider} · ${model.name || model.model_id}`;
     suggestions.append(option);
   }
 }
@@ -306,8 +304,13 @@ async function loadProviders() {
   const data = await api("/api/v1/providers/status");
   const container = byId("providerStatus");
   container.replaceChildren();
+  const providerNames = byId("providerNames");
+  providerNames.replaceChildren();
   localResourceReportTargets = [];
   for (const provider of data.providers || []) {
+    const providerOption = document.createElement("option");
+    providerOption.value = provider.provider || "";
+    providerNames.append(providerOption);
     const card = document.createElement("div");
     card.className = "provider-card";
     appendText(card, "strong", provider.provider || "Unknown provider");
@@ -416,7 +419,7 @@ async function refreshLocalResourceReports() {
 async function loadModels() {
   const data = await api("/api/v1/models/?limit=1000");
   modelInventory = data.models || [];
-  populateHuggingFaceModels();
+  populateRegisteredModels();
   const taskModel = byId("taskModel");
   const selectedTaskModel = taskModel.value;
   taskModel.replaceChildren();
@@ -1427,7 +1430,7 @@ byId("disconnectButton").addEventListener("click", () => {
   ]) {
     byId(formId).reset();
   }
-  byId("huggingfaceModels").replaceChildren();
+  byId("registeredModels").replaceChildren();
   byId("workspaceDependencyEnvironment").replaceChildren();
   for (const [elementId, message] of [
     ["taskResult", "No task run yet."],
@@ -1877,6 +1880,7 @@ byId("imageAnalysisForm").addEventListener("submit", async (event) => {
       paid_execution_authorized: consumePaidExecutionAuthorization(),
     };
     if (byId("imageModel").value.trim()) payload.model = byId("imageModel").value.trim();
+    if (byId("imageProvider").value.trim()) payload.provider = byId("imageProvider").value.trim();
     const result = await api("/api/v1/executions/image-analysis", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1909,6 +1913,9 @@ byId("audioTranscriptionForm").addEventListener("submit", async (event) => {
     if (byId("transcriptionModel").value.trim()) {
       payload.model = byId("transcriptionModel").value.trim();
     }
+    if (byId("transcriptionProvider").value.trim()) {
+      payload.provider = byId("transcriptionProvider").value.trim();
+    }
     if (byId("audioLanguage").value) payload.language = byId("audioLanguage").value;
     const result = await api("/api/v1/executions/audio-transcription", {
       method: "POST",
@@ -1930,15 +1937,17 @@ byId("speechGenerationForm").addEventListener("submit", async (event) => {
   const button = byId("speechGenerationForm").querySelector('button[type="submit"]');
   button.disabled = true;
   try {
+    const payload = {
+      text: byId("speechText").value,
+      voice: byId("speechVoice").value,
+      response_format: byId("speechFormat").value,
+      paid_execution_authorized: consumePaidExecutionAuthorization(),
+    };
+    if (byId("speechModel").value.trim()) payload.model = byId("speechModel").value.trim();
+    if (byId("speechProvider").value.trim()) payload.provider = byId("speechProvider").value.trim();
     const result = await api("/api/v1/executions/speech-generation", {
       method: "POST",
-      body: JSON.stringify({
-        model: byId("speechModel").value,
-        text: byId("speechText").value,
-        voice: byId("speechVoice").value,
-        response_format: byId("speechFormat").value,
-        paid_execution_authorized: consumePaidExecutionAuthorization(),
-      }),
+      body: JSON.stringify(payload),
     });
     if (!canOperate) return;
     renderGeneratedMedia("speechGenerationResult", result, "audio");
@@ -1957,13 +1966,14 @@ byId("videoGenerationForm").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const payload = {
-      model: byId("videoModel").value,
       prompt: byId("videoPrompt").value,
       num_frames: Number(byId("videoFrames").value),
       num_inference_steps: Number(byId("videoSteps").value),
       guidance_scale: Number(byId("videoGuidance").value),
       paid_execution_authorized: consumePaidExecutionAuthorization(),
     };
+    if (byId("videoModel").value.trim()) payload.model = byId("videoModel").value.trim();
+    if (byId("videoProvider").value.trim()) payload.provider = byId("videoProvider").value.trim();
     const negativePrompt = byId("videoNegativePrompt").value.trim();
     if (negativePrompt) payload.negative_prompt = [negativePrompt];
     const seed = byId("videoSeed").value;
