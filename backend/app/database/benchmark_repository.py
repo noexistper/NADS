@@ -1,9 +1,10 @@
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.benchmark_run import BenchmarkRun
+from app.security.api_key import get_current_principal_id
 
 
 class BenchmarkRepository:
@@ -23,6 +24,7 @@ class BenchmarkRepository:
             benchmark_id=run["benchmark_id"],
             provider=run["provider"],
             model_id=run["model_id"],
+            owner_id=run.get("owner_id") or get_current_principal_id(),
             score_percent=run.get("score_percent"),
             total_tests=run["total_tests"],
             successful_tests=run["successful_tests"],
@@ -53,11 +55,18 @@ class BenchmarkRepository:
             )
             return self._serialize(record) if record else None
 
+    def owner_id(self, benchmark_id: str) -> str | None:
+        self._ensure_database()
+        with SessionLocal() as db:
+            record = db.scalar(select(BenchmarkRun).where(BenchmarkRun.benchmark_id == benchmark_id))
+            return record.owner_id if record else None
+
     def list_all(
         self,
         limit: int = 50,
         provider: str | None = None,
         model_id: str | None = None,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         self._ensure_database()
         statement = select(BenchmarkRun)
@@ -65,6 +74,8 @@ class BenchmarkRepository:
             statement = statement.where(BenchmarkRun.provider == provider)
         if model_id:
             statement = statement.where(BenchmarkRun.model_id == model_id)
+        if owner_id is not None:
+            statement = statement.where(or_(BenchmarkRun.owner_id == owner_id, BenchmarkRun.owner_id.is_(None)))
         statement = statement.order_by(
             desc(BenchmarkRun.completed_at)
         ).limit(limit)
@@ -79,6 +90,7 @@ class BenchmarkRepository:
         self,
         model_ids: list[str],
         category: str | None = None,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         self._ensure_database()
         unique_model_ids = list(dict.fromkeys(model_ids))
@@ -88,6 +100,8 @@ class BenchmarkRepository:
         statement = select(BenchmarkRun).where(
             BenchmarkRun.model_id.in_(unique_model_ids)
         )
+        if owner_id is not None:
+            statement = statement.where(or_(BenchmarkRun.owner_id == owner_id, BenchmarkRun.owner_id.is_(None)))
         with SessionLocal() as db:
             runs = [
                 self._serialize(record)
@@ -157,10 +171,11 @@ class BenchmarkRepository:
         model_id: str,
         category: str,
         limit: int = 20,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         if not 1 <= limit <= 100:
             raise ValueError("Trend limit must be between 1 and 100.")
-        recent_runs = self.list_all(limit=500, model_id=model_id)
+        recent_runs = self.list_all(limit=500, model_id=model_id, owner_id=owner_id)
         matching_runs = []
         for run in reversed(recent_runs):
             category_scores = run.get("category_scores") or {}

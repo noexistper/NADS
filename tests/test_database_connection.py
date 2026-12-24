@@ -11,6 +11,7 @@ from app.database.connection import (
     DATABASE_PATH,
     DATABASE_URL,
     upgrade_collaboration_run_schema,
+    upgrade_benchmark_run_schema,
     upgrade_execution_history_schema,
     upgrade_model_record_schema,
 )
@@ -138,6 +139,30 @@ def test_collaboration_project_and_owner_migration_is_additive_and_idempotent():
             column["name"] for column in inspect(engine).get_columns("collaboration_runs")
         }
         assert {"budget_scope_id", "owner_id"} <= columns
+    finally:
+        engine.dispose()
+
+
+def test_benchmark_owner_migration_is_additive_and_idempotent():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE benchmark_runs (id INTEGER PRIMARY KEY, benchmark_id VARCHAR(100), "
+                "provider VARCHAR(100), model_id VARCHAR(512))"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO benchmark_runs (benchmark_id, provider, model_id) "
+                "VALUES ('bench-old', 'private-provider', 'unknown-r3')"
+            )
+        upgrade_benchmark_run_schema(engine)
+        upgrade_benchmark_run_schema(engine)
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT benchmark_id, owner_id FROM benchmark_runs WHERE benchmark_id='bench-old'"
+            ).one()
+        assert row == ("bench-old", None)
+        assert "owner_id" in {column["name"] for column in inspect(engine).get_columns("benchmark_runs")}
     finally:
         engine.dispose()
 

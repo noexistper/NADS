@@ -6,6 +6,8 @@ from sqlalchemy.orm import sessionmaker
 import app.api.benchmarks as benchmark_api
 from app.database.connection import Base
 from app.database.benchmark_definition_repository import BenchmarkDefinitionRepository
+from app.database.benchmark_repository import BenchmarkRepository
+from app.security.api_key import principal_scope
 
 
 RUN = {
@@ -52,14 +54,17 @@ class FakeRepository:
             None,
         )
 
+    def owner_id(self, benchmark_id):
+        return None
+
     def list_all(self, **kwargs):
         return list(self.saved)
 
-    def compare(self, model_ids, category=None):
+    def compare(self, model_ids, category=None, owner_id=None):
         self.comparison_requests.append((model_ids, category))
         return [{"model_id": model_id} for model_id in model_ids]
 
-    def trend(self, model_id, category, limit=20):
+    def trend(self, model_id, category, limit=20, owner_id=None):
         self.trend_requests.append((model_id, category, limit))
         return [{"model_id": model_id, "category": category, "score_percent": 75.0}]
 
@@ -153,6 +158,74 @@ def test_benchmark_api_rejects_unknown_provider(monkeypatch):
     )
 
     assert response.status_code == 404
+
+
+def test_benchmark_history_is_credential_scoped_and_admin_visible(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "benchmark-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "benchmark-reader-key")
+    requested_owners = []
+
+    class OwnedRepository(FakeRepository):
+        def __init__(self):
+            super().__init__()
+            self.saved = [RUN]
+
+        def owner_id(self, benchmark_id):
+            return "credential_owner_a" if benchmark_id == RUN["benchmark_id"] else None
+
+        def list_all(self, **kwargs):
+            requested_owners.append(kwargs.get("owner_id"))
+            return list(self.saved)
+
+        def compare(self, model_ids, category=None, owner_id=None):
+            requested_owners.append(owner_id)
+            return []
+
+        def trend(self, model_id, category, limit=20, owner_id=None):
+            requested_owners.append(owner_id)
+            return []
+
+    repository = OwnedRepository()
+    monkeypatch.setattr(benchmark_api, "benchmark_repository", repository)
+    principal = "credential_owner_a"
+    monkeypatch.setattr(benchmark_api, "get_current_principal_id", lambda: principal)
+    client = create_client()
+    reader = {"Authorization": "Bearer benchmark-reader-key"}
+
+    assert client.get("/api/v1/benchmarks/", headers=reader).json()["count"] == 1
+    assert client.get("/api/v1/benchmarks/bench-test-1", headers=reader).status_code == 200
+    client.get("/api/v1/benchmarks/compare?model_ids=ollama%3Atest-model", headers=reader)
+    client.get("/api/v1/benchmarks/trends?model_id=ollama%3Atest-model&category=reasoning", headers=reader)
+    assert requested_owners == [principal, principal, principal]
+
+    principal = "credential_owner_b"
+    assert client.get("/api/v1/benchmarks/bench-test-1", headers=reader).status_code == 404
+    admin = {"Authorization": "Bearer benchmark-admin-key"}
+    assert client.get("/api/v1/benchmarks/bench-test-1", headers=admin).status_code == 200
+
+
+def test_benchmark_repository_persists_and_filters_private_owner(tmp_path, monkeypatch):
+    import app.database.benchmark_repository as repository_module
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'owned-benchmarks.sqlite'}")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(repository_module, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(repository_module, "create_database", lambda: None)
+    repository = BenchmarkRepository()
+    with principal_scope("credential_owner_a"):
+        owned = repository.create(dict(RUN))
+    legacy_run = {**RUN, "benchmark_id": "bench-legacy"}
+    with principal_scope(None):
+        legacy = repository.create(legacy_run)
+
+    assert "owner_id" not in owned
+    assert repository.owner_id("bench-test-1") == "credential_owner_a"
+    assert repository.owner_id("bench-legacy") is None
+    visible = repository.list_all(owner_id="credential_owner_a")
+    assert {item["benchmark_id"] for item in visible} == {"bench-test-1", "bench-legacy"}
+    assert repository.list_all(owner_id="credential_owner_b") == [legacy]
+    assert repository.owner_id("bench-test-1") not in owned
+    engine.dispose()
 
 
 def test_custom_benchmark_definition_is_operator_managed_and_persistent(tmp_path, monkeypatch):

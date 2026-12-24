@@ -139,11 +139,15 @@ async def run_benchmark(request: BenchmarkRunRequest):
 def compare_benchmarks(
     model_ids: list[str] = Query(min_length=1, max_length=50),
     category: str | None = Query(default=None, min_length=1, max_length=120),
+    role: str = Depends(require_api_key),
 ):
     return {
         "requested_models": model_ids,
         "category": category,
-        "comparison": benchmark_repository.compare(model_ids, category=category),
+        "comparison": benchmark_repository.compare(
+            model_ids, category=category,
+            owner_id=get_current_principal_id() if role != "admin" else None,
+        ),
     }
 
 
@@ -152,11 +156,13 @@ def list_benchmarks(
     limit: int = Query(default=50, ge=1, le=500),
     provider: str | None = None,
     model_id: str | None = None,
+    role: str = Depends(require_api_key),
 ):
     runs = benchmark_repository.list_all(
         limit=limit,
         provider=provider,
         model_id=model_id,
+        owner_id=get_current_principal_id() if role != "admin" else None,
     )
     return {"count": len(runs), "benchmarks": runs}
 
@@ -166,11 +172,13 @@ def benchmark_trend(
     model_id: str = Query(min_length=1, max_length=512),
     category: str = Query(min_length=1, max_length=120),
     limit: int = Query(default=20, ge=1, le=100),
+    role: str = Depends(require_api_key),
 ):
     trend = benchmark_repository.trend(
         model_id=model_id,
         category=category,
         limit=limit,
+        owner_id=get_current_principal_id() if role != "admin" else None,
     )
     return {
         "model_id": model_id,
@@ -181,8 +189,12 @@ def benchmark_trend(
 
 
 @router.get("/{benchmark_id}")
-def get_benchmark(benchmark_id: str):
+def get_benchmark(benchmark_id: str, role: str = Depends(require_api_key)):
     run = benchmark_repository.get(benchmark_id)
     if run is None:
+        raise HTTPException(status_code=404, detail="Benchmark run not found.")
+    owner_lookup = getattr(benchmark_repository, "owner_id", None)
+    owner_id = owner_lookup(benchmark_id) if callable(owner_lookup) else None
+    if owner_id is not None and role != "admin" and owner_id != get_current_principal_id():
         raise HTTPException(status_code=404, detail="Benchmark run not found.")
     return run

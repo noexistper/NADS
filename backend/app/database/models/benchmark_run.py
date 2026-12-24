@@ -20,6 +20,7 @@ class BenchmarkRun(Base):
     )
     provider: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     model_id: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    owner_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     score_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     total_tests: Mapped[int] = mapped_column(Integer, nullable=False)
     successful_tests: Mapped[int] = mapped_column(Integer, nullable=False)

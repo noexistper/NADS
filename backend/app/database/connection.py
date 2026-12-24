@@ -69,6 +69,24 @@ def create_database():
     upgrade_development_session_schema(engine)
     upgrade_collaboration_run_schema(engine)
     upgrade_execution_history_schema(engine)
+    upgrade_benchmark_run_schema(engine)
+
+
+def upgrade_benchmark_run_schema(target_engine):
+    """Add private credential-owner attribution to benchmark history."""
+    inspector = inspect(target_engine)
+    if "benchmark_runs" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("benchmark_runs")}
+    with target_engine.begin() as connection:
+        if "owner_id" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE benchmark_runs ADD COLUMN owner_id VARCHAR(80)"
+            )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_benchmark_runs_owner_id "
+            "ON benchmark_runs (owner_id)"
+        )
 
 
 def upgrade_execution_history_schema(target_engine):
