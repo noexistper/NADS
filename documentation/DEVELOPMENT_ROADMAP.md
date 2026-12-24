@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Durable typed artifact dependency DAGs (2026-12-24)
+
+- Implementation checkpoint: `9b9395c Add durable typed artifact dependency graphs`.
+- Extended the existing artifact pipeline with optional per-stage dependencies, preserving the old ordered-chain behavior when omitted. Dependency indexes, duplicate/self references and cycles are rejected before queueing or provider calls.
+- Compatible join stages receive each parent as a separate persisted artifact reference. The scheduler dispatches dependency-ready work through existing central admission one stage at a time. Persistent jobs checkpoint stages by index, prevent joins from checkpointing before all parents, accept independent branch completion order, and reuse verified artifacts after interruption. The dashboard reports stage edges.
+- Artifact pipeline/job/API/dashboard suite: **66 passed**; full regression: **407 passed, 10 expected skips**; frontend syntax and `git diff --check` passed.
+- Weighted completion remains **65.13%** (previous **65.13%**). Typed multimodal adapters, broader failure/retry recovery, cross-workflow controls and graphical dependency visualization remain.
+
 ## Normalized Anthropic streaming (2026-12-24)
 
 - Added Anthropic Messages SSE translation to the existing provider stream contract: bounded event parsing, text deltas, cache-aware input/output tokens, stop reason and provider metadata. Malformed and unterminated streams fail closed.
