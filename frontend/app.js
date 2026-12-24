@@ -9,6 +9,7 @@ let alertOffset = 0;
 let changeOffset = 0;
 let executionOffset = 0;
 let canOperate = false;
+let pendingRecommendedTeam = null;
 let dashboardSession = 0;
 const mediaObjectUrls = new Map();
 
@@ -1701,6 +1702,8 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
   if (!canOperate) return;
   const session = dashboardSession;
   const queued = event.submitter?.id === "queueCollaborationButton";
+  const recommendOnly = event.submitter?.id === "recommendCollaborationButton";
+  const confirmRecommended = event.submitter?.id === "confirmRecommendedTeamButton";
   const buttons = byId("collaborationForm").querySelectorAll('button[type="submit"]');
   for (const button of buttons) button.disabled = true;
   try {
@@ -1710,18 +1713,34 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       .filter(Boolean);
     const requiredCapabilities = byId("collaborationCapabilities").value
       .split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
-    const result = await api(queued ? "/api/v1/agents/jobs" : "/api/v1/agents/collaborate", {
+    const result = await api(
+      recommendOnly ? "/api/v1/agents/recommend" : (queued ? "/api/v1/agents/jobs" : "/api/v1/agents/collaborate"),
+      {
       method: "POST",
       body: JSON.stringify({
         task: byId("collaborationTask").value,
-        agent_count: Number(byId("agentCount").value),
-        ...(roles.length ? { agent_roles: roles } : {}),
+        agent_count: confirmRecommended && pendingRecommendedTeam
+          ? pendingRecommendedTeam.length
+          : Number(byId("agentCount").value),
+        ...(byId("agentProviderType").value ? { agent_provider_type: byId("agentProviderType").value } : {}),
+        ...(!confirmRecommended && roles.length ? { agent_roles: roles } : {}),
         ...(requiredCapabilities.length ? { required_capabilities: requiredCapabilities } : {}),
+        ...(confirmRecommended && pendingRecommendedTeam
+          ? { agents: pendingRecommendedTeam.map(({ role, provider, model }) => ({ role, provider, model })) }
+          : {}),
         record_history: true,
         decompose_task: byId("decomposeTask").checked,
       }),
-    });
+      },
+    );
     if (session !== dashboardSession) return;
+    if (recommendOnly && result.status === "selected") {
+      pendingRecommendedTeam = result.agents;
+      byId("confirmRecommendedTeamButton").disabled = !canOperate;
+    } else if (confirmRecommended || !recommendOnly) {
+      pendingRecommendedTeam = null;
+      byId("confirmRecommendedTeamButton").disabled = true;
+    }
     showResult("collaborationResult", result);
   } catch (error) {
     if (session === dashboardSession) showResult("collaborationResult", error.message);
@@ -1737,6 +1756,12 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
   } catch (error) {
     if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
   }
+});
+
+byId("collaborationForm").addEventListener("input", (event) => {
+  if (event.target.matches("button")) return;
+  pendingRecommendedTeam = null;
+  byId("confirmRecommendedTeamButton").disabled = true;
 });
 
 byId("workspaceForm").addEventListener("submit", async (event) => {

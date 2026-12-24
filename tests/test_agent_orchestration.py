@@ -138,6 +138,43 @@ def test_collaboration_runs_agents_concurrently_and_persists_synthesis():
     assert repository.get(result["run_id"])["completed_at"] is not None
 
 
+def test_recommendation_returns_confirmable_team_without_starting_inference(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "agents-test-key")
+    selection_calls = []
+
+    class FakeSelector:
+        def select(self, **kwargs):
+            selection_calls.append(kwargs)
+            return {
+                "status": "selected",
+                "task_analysis": {"required_capabilities": ["reasoning"]},
+                "agents": [
+                    {"role": "analyst", "provider": "private-a", "model": "model-r"},
+                    {"role": "critic", "provider": "private-b", "model": "model-s"},
+                ],
+                "rejected_models": [],
+            }
+
+    monkeypatch.setattr(agents_api, "agent_selector", FakeSelector())
+    response = create_client().post(
+        "/api/v1/agents/recommend",
+        headers={"Authorization": "Bearer agents-test-key"},
+        json={
+            "task": "Review the research options and identify a robust plan.",
+            "agent_count": 2,
+            "required_capabilities": ["robotics_navigation"],
+            "agent_roles": ["analyst", "critic"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["selection_mode"] == "recommend_then_confirm"
+    assert response.json()["confirmation_required"] is True
+    assert response.json()["execution_started"] is False
+    assert response.json()["provider_calls_made"] == 0
+    assert selection_calls[0]["required_capabilities"] == ["robotics_navigation"]
+
+
 def test_collaboration_records_partial_agent_failure_without_losing_successes():
     repository = FakeRepository()
     engine = CollaborationEngine(

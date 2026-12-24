@@ -265,6 +265,14 @@
               <option value="3">3 models</option>
               <option value="4">4 models</option>
             </select>
+            <label for="agentProviderType">Provider constraint</label>
+            <select id="agentProviderType">
+              <option value="">Any registered provider</option>
+              <option value="local">Local only</option>
+              <option value="cloud">Cloud</option>
+              <option value="huggingface">Hugging Face</option>
+              <option value="custom">Custom endpoints</option>
+            </select>
             <label for="agentRoles">Specialist roles (optional, comma separated)</label>
             <input id="agentRoles" type="text" maxlength="403" placeholder="e.g. architecture reviewer, security analyst">
             <label for="collaborationCapabilities">Required capabilities for every participant (comma separated)</label>
@@ -276,6 +284,8 @@
             <div class="inline-controls">
               <button class="button primary" type="submit">Start collaboration</button>
               <button class="button secondary" type="submit" id="queueCollaborationButton">Queue collaboration</button>
+              <button class="button secondary" type="submit" id="recommendCollaborationButton">Recommend team</button>
+              <button class="button secondary" type="submit" id="confirmRecommendedTeamButton" disabled>Confirm and run recommended team</button>
             </div>
           </form>
           <pre id="collaborationResult" class="result-box" aria-live="polite">No collaboration run yet.</pre>

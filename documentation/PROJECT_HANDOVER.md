@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `0e235bf` (independent lifecycle snapshot); adapter-contract extension is tested and being checkpointed now.
-- Regression after lifecycle and adapter-contract implementation: 312 passed, 10 expected skips.
-- Targeted lifecycle, provider manager, provider adapter, custom endpoint, and dashboard tests: 37 passed.
+- Latest committed source checkpoint: `9b885e2` (extensible provider adapter contracts).
+- Regression after lifecycle, adapter contract, and recommendation-confirmation implementation: 313 passed, 10 expected skips.
+- Latest targeted lifecycle/provider/dashboard suite: 37 passed; orchestration/dashboard/security suite: 25 passed.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -33,9 +33,9 @@ Updated: 2026-12-24
 ## Current task and order
 
 1. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage/pricing interfaces.
-2. Persist lifecycle observations and evaluation snapshots with additive migrations only.
-3. Implement persisted model selection policies and recommendation/confirmation. Enforce privacy, local/cloud and spend authorization before dispatch.
-4. Define generic versioned input/output and secure artifact references, then negotiate compatibility before heterogeneous scheduling.
+2. Define generic versioned input/output and secure artifact references, then negotiate compatibility before heterogeneous scheduling.
+3. Persist lifecycle observations, evaluation snapshots, model preferences and confirmed teams with additive migrations only.
+4. Enforce local/cloud, privacy and spend authorization before every dispatch path.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
 6. Complete resource/rate-limit and provider-independent financial accounting.
 7. Run deterministic platform acceptance; then run only authorized local integration checks. Do not retry exhausted Qwen coding sessions.

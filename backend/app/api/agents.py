@@ -64,6 +64,49 @@ collaboration_engine = CollaborationEngine(
 )
 
 
+@router.post("/recommend", dependencies=[Depends(require_operator)])
+async def recommend_collaboration_team(request: CollaborationRequest):
+    """Return a deterministic team recommendation without starting inference."""
+    analysis = task_analyzer.analyze(request.task)
+    unsupported_categories = sorted(
+        UNSUPPORTED_MODALITY_CATEGORIES.intersection(analysis["task_categories"])
+    )
+    if unsupported_categories:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "This recommendation path currently supports text-oriented collaboration.",
+                "unsupported_categories": unsupported_categories,
+            },
+        )
+    try:
+        selection = agent_selector.select(
+            task=request.task,
+            count=request.agent_count,
+            provider_type=request.agent_provider_type,
+            min_context_length=request.min_context_length,
+            roles=request.agent_roles,
+            required_capabilities=request.required_capabilities,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if selection["status"] != "selected":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "NADS could not recommend enough runnable models.",
+                "recommendation": selection,
+            },
+        )
+    return {
+        "selection_mode": "recommend_then_confirm",
+        "confirmation_required": True,
+        "execution_started": False,
+        "provider_calls_made": 0,
+        **selection,
+    }
+
+
 def prepare_collaboration(request: CollaborationRequest) -> dict:
     analysis = task_analyzer.analyze(request.task)
     unsupported_categories = sorted(

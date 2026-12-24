@@ -9,8 +9,8 @@ NADS is a general-purpose Intelligent AI Model Management and Orchestration Plat
 | Capability | Current state | Gap / next direction |
 | --- | --- | --- |
 | Universal model management | Partial: Ollama, OpenAI, Anthropic, Gemini, Hugging Face, and persisted OpenAI-compatible custom endpoints; discovery and execution are distinct API operations. | Add provider/runtime registration contracts and health/auth/readiness dimensions; support gateways, remote servers, and external agents without model-specific assumptions. |
-| Recommendation | Partial: rule-based task analysis, evidence-aware capability checks, context/resource filters, benchmarks, and recent outcomes feed allocation. | Add explainable multi-model recommendations incorporating privacy, speed, hardware, user preferences, pricing, and evidence confidence. |
-| User-controlled selection | Partial: provider filters, explicit model execution, custom registration, and automatic allocation exist. | Expose manual pinning and recommend-then-confirm modes consistently; add authorized constrained-auto policies and UI controls. |
+| Recommendation | Partial: rule-based task analysis, evidence-aware capability checks, context/resource filters, benchmarks, recent outcomes and a no-inference team recommendation endpoint exist. | Add multi-factor explanations incorporating privacy, speed, hardware, user preferences, pricing, rate limits and evidence confidence. |
+| User-controlled selection | Partial: provider filters, explicit model pinning, custom registration, and dashboard recommend-then-confirm exist. | Persist selection policies and add authorized constrained-auto preferences with spend/privacy checks. |
 | Multi-model orchestration | Partial: persistent role-configurable collaboration, task decomposition, parallel participants, synthesis, and recovery. | Generalize task graphs/context handover/conflict and result verification for non-development workflows; add durable live controls. |
 | Resource management | Partial: host/model/container/job snapshots, history, admission policy, persistent budgets, and a verified one-inference laptop limit. | Add provider rate-limit state, adaptive concurrency policies, resident-model lifecycle decisions, and resource-backed status transitions while retaining concurrency one on this laptop. |
 | Unified dashboard | Partial: provider/model inventory, execution, collaborations, development sessions, histories, and some controls. | Build a multi-project live model/task relationship view with role, task, state, progress, logs, usage, dependencies, outputs, and pause/resume/cancel/replace/reassign controls. |
@@ -118,7 +118,7 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 
 ## Current task
 
-- Continue universal registry and execution-readiness work: capability/provider vocabularies are now open; next separate model lifecycle/readiness dimensions and add generic typed execution/adapter contracts.
+- Continue universal registry and execution-readiness work: lifecycle snapshots and adapter contracts exist; next add versioned generic input/output contracts and safe artifact references, then persisted user policies and lifecycle evidence.
 - Preserve one local inference at a time and no paid provider calls unless explicitly authorized.
 
 ## Latest progress checkpoint (2026-12-24)
@@ -156,6 +156,13 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Provider list/health and model lifecycle views expose adapter contract metadata without credentials. Built-in adapters identify their protocol family; these labels describe adapters, not a closed model/provider allowlist.
 - Flags and operation declarations are not implementation proof. Generic streaming, cancellation, resource reporting, price/usage normalization and external-agent dispatch remain incomplete.
 - Targeted provider/lifecycle/dashboard suite: 37 passed. Full regression: 312 passed, 10 expected skips. No paid calls, downloads or live inference were made.
+
+## Recommendation and confirmation checkpoint (2026-12-24)
+
+- Added `POST /api/v1/agents/recommend`, which returns a candidate heterogeneous team with allocation/benchmark/cost/history evidence and requires confirmation. It does not call providers or start inference.
+- Dashboard users can constrain provider type, inspect a recommendation, and explicitly confirm execution. Editing the objective or constraints clears the pending recommendation.
+- This is per-request recommendation/confirmation, not a persisted automatic-selection policy or financial authorization system. Cloud execution still requires an explicit operator execution request; universal spend-policy enforcement remains open.
+- Targeted orchestration/dashboard/security suite: 25 passed. Full regression: 313 passed, 10 expected skips. The recommendation POST preserves the existing operator-scope security rule.
 
 ## Resume checkpoint
 
