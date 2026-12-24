@@ -4,8 +4,8 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 59.88% (credential-scoped financial attribution)
-**Current verified estimate:** 59.88% (59.875 weighted points; local streaming/cancellation did not complete another full weighted criterion)
+**Previous checkpoint estimate:** 59.88% (local streaming and cancellation)
+**Current verified estimate:** 59.88% (59.875 weighted points; Ollama resource reporting did not complete another full weighted criterion)
 **Remaining:** 40.13% (40.125 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; that arithmetic was corrected in the last checkpoint. Financial reservations now carry a stable one-way API-credential identity and support per-credential ceilings; project identity for generic workflows remains incomplete.
@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate remains **59.88%** because this checkpoint added verified Ollama streaming and manager-level cancellation without satisfying another complete weighted acceptance criterion. The 40.13% remaining work is unchanged. Enforceable provider rate-limit admission, trusted plugins, other built-in adapter feature support, and broader orchestration acceptance remain. This is not a claim of production readiness.
+Rounded project estimate remains **59.88%** because this checkpoint added verified Ollama resource reporting without satisfying another complete weighted acceptance criterion. The 40.13% remaining work is unchanged. Enforceable provider rate-limit admission, trusted plugins, other built-in adapter feature support, and broader orchestration acceptance remain. This is not a claim of production readiness.
 
 ## Completed
 
@@ -73,20 +73,20 @@ Rounded project estimate remains **59.88%** because this checkpoint added verifi
 
 ## Current milestone
 
-Local Ollama streaming, manager-level cancellation, persistent job controls, and credential-scoped financial attribution are verified. User-scoped financial reservations use a stable one-way hash of the authenticated API key across direct and queued provider calls, with additive reservation/session migrations. Stream/provider targeted tests: **39 passed**; full regression: **371 passed, 10 expected skips**. Rate-limit reports remain informational; pause/resume restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
+Local Ollama streaming, resident-resource reporting, manager-level cancellation, persistent job controls, and credential-scoped financial attribution are verified. User-scoped financial reservations use a stable one-way hash of the authenticated API key across direct and queued provider calls, with additive reservation/session migrations. Stream/provider targeted tests: **40 passed**; full regression: **372 passed, 10 expected skips**. Live local Ollama resource reporting succeeded and showed zero resident models; no inference was started. Rate-limit reports remain informational; pause/resume restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**; targeted stream/provider batch: **39 passed**. Latest full regression: **371 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint; no live inference was run in this batch. `git diff --check` passed.
+- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**; targeted stream/provider batch: **40 passed**. Latest full regression: **372 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint. Live Ollama resource report succeeded with zero resident models; no inference was run. `git diff --check` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest verified implementation checkpoint: `dcc5cd9 Add local Ollama streaming and manager cancellation`; full regression is 371 passed, 10 expected skips. Previous checkpoint `0ca72e0 Enforce credential scoped financial budgets` remains preserved.
-- Latest documentation checkpoint: pending commit for this verified stream milestone; previous checkpoint `235623f Record credential budget checkpoint`.
+- Latest verified implementation checkpoint: `41ace10 Report resident Ollama model resources`; full regression is 372 passed, 10 expected skips. Previous checkpoint `dcc5cd9 Add local Ollama streaming and manager cancellation` remains preserved.
+- Latest documentation checkpoint: pending commit for this verified resource-report milestone; previous checkpoint `626c880 Record local streaming release checkpoint`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

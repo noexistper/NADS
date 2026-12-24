@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Local model residency reporting (2026-12-24)
+
+- Added Ollama `/api/ps` resource reporting through the provider adapter contract. The bounded response contains resident model identity, total size, VRAM size, context length and expiry when the local runtime supplies those fields; unrelated provider details are omitted.
+- Mocked provider suite: **40 passed**. Full regression: **372 passed, 10 expected skips**. Live local report succeeded and showed zero resident models; no inference was started. No paid call or download was made.
+- This is reported runtime evidence, not host-wide GPU monitoring or automatic model unloading. Provider admission/rate-limit enforcement and residency scheduling remain open.
+
 ## Local provider streaming and manager cancellation (2026-12-24)
 
 - Added Ollama streaming through its newline-delimited generate API. NADS maps chunks to common deltas and normalizes token counts, finish reason, and provider duration metadata while retaining the existing context ceiling and local-only request path.
