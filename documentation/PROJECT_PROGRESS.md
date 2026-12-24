@@ -8,7 +8,7 @@ Updated: 2026-12-24
 **Current verified estimate:** 66.63% (66.625 weighted points)
 **Remaining:** 33.38% (33.375 weighted points)
 
-Progress summary for this checkpoint: previous **65.13%**, current **66.63%**, remaining **33.38%**. The capability-evaluation component now accepts operator-managed, persisted open-vocabulary benchmark definitions with bounded deterministic scoring, measures unknown model/provider identities, and persists token and cost provenance per run. Full regression: **421 passed, 10 expected skips**; focused benchmark/evaluator tests: **16 passed**. The score increase is solely the custom measured-evaluation-history criterion advancing from 25% to 100%; multimodal/resource/cost evaluation remains unimplemented.
+Progress summary for this checkpoint: previous **65.13%**, current **66.63%**, remaining **33.38%**. The capability-evaluation component now accepts operator-managed, persisted open-vocabulary benchmark definitions with bounded deterministic scoring, measures unknown model/provider identities, and persists token and cost provenance per run. Full regression: **421 passed, 10 expected skips**; focused benchmark/API/database suite: **29 passed**. The score increase is solely the custom measured-evaluation-history criterion advancing from 25% to 100%; multimodal/resource/cost evaluation remains unimplemented.
 
 Latest verified batch: database and workspace roots can be isolated with `NADS_DATABASE_PATH` and `NADS_WORKSPACE_ROOT`, retaining their original defaults. A subprocess starts the real FastAPI lifespan against a temporary SQLite file and workspace root, then verifies health and dashboard responses. Full regression: **412 passed, 10 expected skips**; focused startup/storage tests: **27 passed**. The score remains unchanged because this improves safe deployment and acceptance setup but does not complete a weighted Version 1.0 criterion. Code checkpoint: `58e60e4`.
 
@@ -106,7 +106,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Test and integration status
 
-- Current verified regression: **421 passed, 10 expected skips**. Current targeted benchmark/evaluator suite: **16 passed**. Prior credential-history/security/database/provider suite: **63 passed**; multimodal API/allocator/dashboard: **22 passed**; isolated startup/storage: **27 passed**. Live Docker egress/runtime acceptance: **5 passed**; Ollama discovery: available, one model, no inference. No paid provider calls or downloads were made.
+- Current verified regression: **421 passed, 10 expected skips**. Current targeted benchmark/API/database suite: **29 passed**. Prior credential-history/security/database/provider suite: **63 passed**; multimodal API/allocator/dashboard: **22 passed**; isolated startup/storage: **27 passed**. Live Docker egress/runtime acceptance: **5 passed**; Ollama discovery: available, one model, no inference. No paid provider calls or downloads were made.
 
 ### Historical targeted checkpoint results
 
@@ -120,8 +120,8 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `ff97c99 Scope execution history to credential owners`; latest progress snapshot: `4ead262 Refresh current NADS release progress`.
-- Latest full regression: **418 passed, 10 expected skips**. Latest deterministic integrated workflow acceptance: `bab0880`; latest isolated FastAPI startup acceptance: `58e60e4`.
+- Latest implementation and progress checkpoint: `68f589e Complete extensible measured benchmark history`.
+- Latest full regression: **421 passed, 10 expected skips**. Latest deterministic integrated workflow acceptance: `bab0880`; latest isolated FastAPI startup acceptance: `58e60e4`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
