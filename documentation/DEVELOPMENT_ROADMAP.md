@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Trusted extensible artifact adapter registry (2026-12-24)
+
+- Replaced hard-coded text/JSON dispatch selection with an injectable registry keyed by open content-kind and format labels. Built-in adapters preserve text and JSON validation; a synthetic unknown private format verifies input resolution and typed output persistence without changing the dispatcher.
+- Registration accepts trusted in-process adapter implementations only. NADS does not dynamically import user-provided modules or execute plugin packages. Schema enforcement, artifact consent and integrity remain adapter responsibilities under the core contract.
+- Targeted artifact/I/O/API suite: **16 passed**. Full regression: **379 passed, 10 expected skips**. Implementation checkpoint: `0dbd94b`. Weighted completion: **61.13%** (previous **60.50%**).
+
 ## Typed JSON artifact dispatch (2026-12-24)
 
 - Workspace artifact dispatch accepts an explicit `output_format` and supports only declared `text/plain` and `application/json` formats. JSON input is validated and compactly serialized for text provider transport; JSON output must parse before storage as a typed artifact.
