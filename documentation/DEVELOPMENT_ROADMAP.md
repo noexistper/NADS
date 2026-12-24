@@ -1,12 +1,20 @@
 # NADS Development Roadmap and Progress
 
+## NADS-observed model call state (2026-12-24)
+
+- Implementation checkpoint: `ceaaf55 Report observed provider model call states`.
+- ProviderManager now exposes bounded active/unloading state by normalized provider/model identity. The operator resource snapshot reports those calls separately from runtime-reported Ollama residency, and the existing dashboard resource view receives the live snapshot.
+- Resident models are not called idle based solely on absence of an NADS call because another local application may be using them. This adds observation, not automatic unload or adaptive scheduling.
+- Resource/provider-manager/dashboard suite: **29 passed**; full regression: **411 passed, 10 expected skips**. Current read-only Docker Engine 29.10.2 and Ollama `/api/ps` checks succeeded; no inference or unload request was started.
+- Weighted completion remains **65.13%** (previous **65.13%**). Safe automatic idle detection, reuse and resource-aware scheduling remain incomplete.
+
 ## Durable typed artifact dependency DAGs (2026-12-24)
 
 - Implementation checkpoint: `9b9395c Add durable typed artifact dependency graphs`; failure recovery checkpoint: `861ed34 Add bounded recovery for failed artifact jobs`.
 - Extended the existing artifact pipeline with optional per-stage dependencies, preserving the old ordered-chain behavior when omitted. Dependency indexes, duplicate/self references and cycles are rejected before queueing or provider calls.
 - Compatible join stages receive each parent as a separate persisted artifact reference. The scheduler dispatches dependency-ready work through existing central admission one stage at a time. Persistent jobs checkpoint stages by index, prevent joins from checkpointing before all parents, accept independent branch completion order, and reuse verified artifacts after interruption. The dashboard reports stage edges.
 - Added explicit failed-job recovery with the existing two-resume maximum. Operators can replace only unfinished stages on failed jobs; completed branch checkpoints remain immutable, external authorization is checked fresh for unfinished providers, and the dashboard hides resume after the bound is reached.
-- Artifact pipeline/job/API/dashboard suite: **68 passed**; full regression: **409 passed, 10 expected skips**; frontend syntax and `git diff --check` passed.
+- Artifact pipeline/job/API/dashboard suite: **68 passed**; full regression at that milestone: **409 passed, 10 expected skips**; frontend syntax and `git diff --check` passed.
 - Weighted completion remains **65.13%** (previous **65.13%**). Typed multimodal adapters, broader failure/retry recovery, cross-workflow controls and graphical dependency visualization remain.
 
 ## Normalized Anthropic streaming (2026-12-24)
