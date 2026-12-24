@@ -86,7 +86,7 @@ Provider-reported request admission, local Ollama streaming/resident-resource re
 ## Latest Git checkpoint
 
 - Latest verified implementation checkpoint: `03a708d Poll local provider resource reports in dashboard`; full regression is 374 passed, 10 expected skips. Previous checkpoint `b7dbfbf Enforce provider reported request limits` remains preserved.
-- Latest documentation checkpoint: pending commit for this dashboard milestone; previous checkpoint `5aee977 Update provider admission checkpoint reference`.
+- Latest documentation checkpoint: `3f1681b Document local resource dashboard polling`; previous checkpoint `5aee977 Update provider admission checkpoint reference`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
