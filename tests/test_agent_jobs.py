@@ -78,7 +78,11 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     runs = CollaborationRepository(sessions, initializer=lambda: None)
     monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
     monkeypatch.setattr(agents_api, "collaboration_repository", runs)
-    monkeypatch.setattr(agents_api.provider_manager, "get_provider", lambda name: object())
+    class LocalProviderStub:
+        provider_name = "ollama"
+        execution_scope = "local"
+
+    monkeypatch.setattr(agents_api.provider_manager, "get_provider", lambda name: LocalProviderStub())
     calls = []
 
     async def generate(**kwargs):

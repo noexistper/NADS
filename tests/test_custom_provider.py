@@ -96,6 +96,7 @@ def test_custom_provider_executes_registered_openai_compatible_endpoint(
         max_output_tokens=64,
         options={"temperature": 0.3},
         record_history=False,
+        paid_execution_authorized=True,
     ))
 
     assert result.success is True

@@ -8,6 +8,7 @@ class MockProvider:
     def __init__(self, provider_name, result):
         self.provider_name = provider_name
         self.result = result
+        self.execution_scope = "local" if provider_name == "ollama" else "external"
 
     async def is_available(self):
         return True
@@ -19,12 +20,15 @@ class MockProvider:
         return self.result
 
 
-def run_generation(manager, provider_name, model):
+def run_generation(manager, provider_name, model, authorized=None):
+    if authorized is None:
+        authorized = provider_name != "ollama"
     return asyncio.run(
         manager.generate(
             provider_name=provider_name,
             model=model,
             prompt="Say hello",
+            paid_execution_authorized=authorized,
         )
     )
 
@@ -141,6 +145,48 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
     assert contract["cancellation"] is True
     assert "api_key" not in contract
     assert "token" not in contract
+
+
+def test_external_provider_is_blocked_without_explicit_authorization():
+    manager = ProviderManager()
+    provider = MockProvider("private-gateway", {"response": "must not run"})
+    calls = []
+    authorization_history = []
+    manager._record_execution = lambda result, prompt: authorization_history.append((result, prompt))
+
+    async def available():
+        calls.append("availability")
+        return True
+
+    provider.is_available = available
+    manager.register(provider)
+
+    try:
+        run_generation(manager, "private-gateway", "private-model", authorized=False)
+    except Exception as error:
+        assert "explicit per-request" in str(error)
+    else:
+        raise AssertionError("External provider ran without authorization.")
+
+    assert calls == []
+    assert len(authorization_history) == 1
+    denied, prompt = authorization_history[0]
+    assert denied.success is False
+    assert denied.metadata["authorization"]["approved"] is False
+    assert prompt.startswith("[authorization denied]")
+
+
+def test_explicit_authorization_is_preserved_in_external_execution_history():
+    manager = ProviderManager()
+    manager.register(MockProvider("private-gateway", {"response": "authorized result"}))
+    history = []
+    manager._record_execution = lambda result, prompt: history.append(result)
+
+    result = run_generation(manager, "private-gateway", "private-model", authorized=True)
+
+    assert result.success is True
+    assert result.metadata["paid_execution_authorized"] is True
+    assert history[0].metadata["paid_execution_authorized"] is True
 
 
 def test_openai_response_is_normalized_without_losing_provider_metadata(

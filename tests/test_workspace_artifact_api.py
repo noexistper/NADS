@@ -1,0 +1,123 @@
+import base64
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app.api.workspaces as workspace_api
+from app.schemas.content import ArtifactReference
+from app.workspaces.service import WorkspaceNotFoundError
+
+
+def make_client():
+    app = FastAPI()
+    app.include_router(workspace_api.router)
+    return TestClient(app)
+
+
+def test_workspace_artifact_upload_list_and_download_are_operator_scoped(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-api-test-key")
+    workspace_id = "a" * 32
+    content = b"artifact fixture"
+    reference = ArtifactReference(
+        artifact_id="artifact:fixture01",
+        sha256="2b" * 32,
+        byte_length=len(content),
+        media_type="application/octet-stream",
+        format="custom:fixture/v1",
+    )
+    saved = []
+
+    class FakeWorkspaceService:
+        def get(self, requested):
+            if requested != workspace_id:
+                raise WorkspaceNotFoundError(requested)
+            return {"workspace_id": requested}
+
+    class FakeArtifactRepository:
+        def create(self, **kwargs):
+            saved.append(kwargs)
+            return reference
+
+        def list_for_workspace(self, _workspace):
+            return [reference.model_dump(mode="json")]
+
+        def get(self, requested_workspace, requested_artifact):
+            if requested_workspace != workspace_id or requested_artifact != reference.artifact_id:
+                return None
+            return {
+                "content": content,
+                "sha256": reference.sha256,
+                "artifact_id": reference.artifact_id,
+                "format": reference.format,
+                "media_type": reference.media_type,
+            }
+
+    monkeypatch.setattr(workspace_api, "workspace_service", FakeWorkspaceService())
+    monkeypatch.setattr(workspace_api, "artifact_repository", FakeArtifactRepository())
+    headers = {"Authorization": "Bearer artifact-api-test-key"}
+    client = make_client()
+    upload = client.post(
+        f"/api/v1/workspaces/{workspace_id}/artifacts",
+        headers=headers,
+        json={
+            "content_base64": base64.b64encode(content).decode("ascii"),
+            "media_type": "application/octet-stream",
+            "format": "custom:fixture/v1",
+            "provenance": {"test": "synthetic"},
+        },
+    )
+
+    assert upload.status_code == 201
+    assert upload.json()["artifact"]["artifact_id"] == reference.artifact_id
+    assert saved[0]["workspace_id"] == workspace_id
+    listing = client.get(f"/api/v1/workspaces/{workspace_id}/artifacts", headers=headers)
+    assert listing.status_code == 200
+    download = client.get(
+        f"/api/v1/workspaces/{workspace_id}/artifacts/{reference.artifact_id}",
+        headers=headers,
+    )
+    assert download.content == content
+    assert download.headers["etag"] == f'"{reference.sha256}"'
+    assert download.headers["cache-control"] == "no-store"
+
+
+def test_workspace_artifact_upload_rejects_invalid_base64_and_unknown_workspace(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-api-test-key")
+
+    class FakeWorkspaceService:
+        def get(self, workspace_id):
+            if workspace_id == "b" * 32:
+                raise WorkspaceNotFoundError(workspace_id)
+            return {"workspace_id": workspace_id}
+
+    monkeypatch.setattr(workspace_api, "workspace_service", FakeWorkspaceService())
+    response = make_client().post(
+        f"/api/v1/workspaces/{'b' * 32}/artifacts",
+        headers={"Authorization": "Bearer artifact-api-test-key"},
+        json={
+            "content_base64": "bm90-valid!",
+            "media_type": "application/octet-stream",
+            "format": "raw/v1",
+        },
+    )
+    assert response.status_code == 404
+    invalid_content = make_client().post(
+        f"/api/v1/workspaces/{'a' * 32}/artifacts",
+        headers={"Authorization": "Bearer artifact-api-test-key"},
+        json={
+            "content_base64": "bm90-valid!",
+            "media_type": "application/octet-stream",
+            "format": "raw/v1",
+        },
+    )
+    assert invalid_content.status_code == 422
+
+
+def test_workspace_artifact_retrieval_requires_operator_role(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "artifact-reader-key")
+    response = make_client().get(
+        f"/api/v1/workspaces/{'a' * 32}/artifacts",
+        headers={"Authorization": "Bearer artifact-reader-key"},
+    )
+    assert response.status_code == 403

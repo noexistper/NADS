@@ -58,6 +58,7 @@ def test_ollama_generation_accepts_inventory_model_id(monkeypatch):
         options={"temperature": 0.2},
         format="json",
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -100,6 +101,7 @@ def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
         max_output_tokens=64,
         options=options,
         record_history=False,
+    paid_execution_authorized=True,
     ))
     assert result.response == "OK"
     assert calls[1][2]["json"]["system"] == "Be concise"
@@ -174,6 +176,7 @@ def test_openai_generation_preserves_request_options(monkeypatch):
         max_output_tokens=64,
         options={"temperature": 0.1},
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -293,6 +296,7 @@ def test_anthropic_generation_normalizes_response_and_usage(monkeypatch):
         max_output_tokens=128,
         options={"temperature": 0.2},
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -411,6 +415,7 @@ def test_gemini_generation_normalizes_response_and_usage(monkeypatch):
         max_output_tokens=128,
         options={"temperature": 0.2, "top_p": 0.8},
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -535,6 +540,7 @@ def test_huggingface_generation_normalizes_chat_completion(monkeypatch):
         max_output_tokens=100,
         options={"temperature": 0.1},
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -597,6 +603,7 @@ def test_huggingface_generation_sends_bounded_image_content_parts(monkeypatch):
         prompt="Describe this image.",
         image_data_urls=["data:image/png;base64,dGVzdA=="],
         record_history=False,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -644,6 +651,7 @@ def test_huggingface_transcription_uses_audio_transcriptions_endpoint(monkeypatc
         mime_type="audio/wav",
         language="en",
         record_history=True,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -705,6 +713,7 @@ def test_huggingface_speech_generation_returns_bounded_audio_and_saves_summary(m
         voice="af_heart",
         response_format="mp3",
         record_history=True,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -759,6 +768,7 @@ def test_huggingface_video_generation_routes_options_and_records_summary(monkeyp
         guidance_scale=5.0,
         seed=42,
         record_history=True,
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True
@@ -895,6 +905,7 @@ def test_huggingface_embedding_endpoint_normalizes_vectors_and_records_summary(
         provider_name="huggingface",
         model="huggingface:org/embed-model",
         inputs=["first sentence", "second sentence"],
+    paid_execution_authorized=True,
     ))
 
     assert result.success is True

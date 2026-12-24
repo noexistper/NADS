@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import hashlib
 import io
 import json
@@ -9,14 +11,20 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from app.database.agent_job_repository import agent_job_repository
 from app.database.development_session_repository import development_session_repository
 from app.database.dependency_environment_repository import dependency_environment_repository
+from app.database.artifact_repository import (
+    ArtifactIntegrityError,
+    MAX_ARTIFACT_BYTES,
+    artifact_repository,
+)
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
 from app.workspaces.repair import propose_tested_repair
 from app.workspaces.delivery import build_delivery_report
@@ -51,11 +59,29 @@ class WorkspacePlanRequest(BaseModel):
     model: str = Field(min_length=1, max_length=512)
     requirements: str | None = Field(default=None, max_length=20000)
     max_output_tokens: int = Field(default=3000, ge=128, le=12000)
+    paid_execution_authorized: bool = False
 
 
 class WorkspaceFileWriteRequest(BaseModel):
     content: str = Field(max_length=1_000_000)
     expected_sha256: str | None = Field(default=None, max_length=64)
+
+
+class WorkspaceArtifactUploadRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    content_base64: str = Field(min_length=4, max_length=13_400_000)
+    media_type: str = Field(min_length=3, max_length=120)
+    format: str = Field(min_length=1, max_length=120)
+    provenance: dict[str, object] = Field(default_factory=dict)
+
+    @field_validator("media_type")
+    @classmethod
+    def validate_media_type(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", value):
+            raise ValueError("media_type must be a simple type/subtype value.")
+        return value
 
 
 class WorkspaceFileChangeProposalRequest(BaseModel):
@@ -72,6 +98,7 @@ class WorkspaceGeneratedFileProposalRequest(BaseModel):
     expected_sha256: str | None = Field(default=None, max_length=64)
     plan_id: str | None = Field(default=None, max_length=32)
     max_output_tokens: int = Field(default=3000, ge=128, le=8000)
+    paid_execution_authorized: bool = False
 
 
 class ProjectGenerationRequest(WorkspaceCreateRequest):
@@ -82,6 +109,7 @@ class ProjectGenerationRequest(WorkspaceCreateRequest):
     model: str = Field(min_length=1, max_length=512)
     max_output_tokens: int = Field(default=1200, ge=128, le=8000)
     record_history: bool = False
+    paid_execution_authorized: bool = False
 
 
 class ProposedProjectFile(BaseModel):
@@ -115,6 +143,7 @@ class WorkspaceRepairRequest(WorkspaceTestRequest):
     model: str = Field(min_length=1, max_length=512)
     max_attempts: int = Field(default=2, ge=1, le=2)
     token_budget: int | None = Field(default=None, ge=256, le=1_000_000)
+    paid_execution_authorized: bool = False
 
 
 class WorkspaceCheckpointRequest(BaseModel):
@@ -247,6 +276,7 @@ class DevelopmentSessionPlanRequest(BaseModel):
     auto_run: bool = False
     max_attempts: int = Field(default=2, ge=1, le=3)
     budgets: DevelopmentBudgetRequest = Field(default_factory=DevelopmentBudgetRequest)
+    paid_execution_authorized: bool = False
 
 
 class WorkspaceDependencyPin(BaseModel):
@@ -346,7 +376,10 @@ async def run_workspace_tests(workspace_id: str, request: WorkspaceTestRequest):
 async def repair_workspace(workspace_id: str, request: WorkspaceRepairRequest):
     if request.language != "python":
         raise HTTPException(status_code=422, detail="Direct test-and-repair currently supports Python only.")
-    return await _run_workspace_repair(workspace_id, request)
+    try:
+        return await _run_workspace_repair(workspace_id, request)
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 def _validate_repair_paths(request: WorkspaceRepairRequest) -> list[str]:
@@ -398,6 +431,7 @@ async def _run_workspace_repair(
                         dependency_volume=dependency_volume[0] if dependency_volume else None,
                         dependency_lock_sha256=dependency_volume[1] if dependency_volume else None,
                         task_instructions=task_instructions,
+                        **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
                     )
             except TestRunnerUnavailable as error:
                 raise HTTPException(status_code=503, detail=str(error)) from error
@@ -928,6 +962,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
                 ),
                 max_output_tokens=planner_output_limit,
                 record_history=False,
+                **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
                 **provider_options,
             )
             planner_usage["calls"] += 1
@@ -963,6 +998,8 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             _validate_lifecycle_plan(candidate)
             plan = candidate
             break
+        except ProviderExecutionNotAuthorized as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
         except (ValueError, TypeError) as error:
             last_error = str(error)
             if attempt == 1 and candidate is not None:
@@ -997,6 +1034,8 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
     if request.auto_run:
         execution = {"language": language, "test_paths": test_paths, "source_paths": source_paths,
                      "dependency_environment_id": None, "agent_policy": "ollama_coding_only",
+                     "paid_execution_authorized": request.paid_execution_authorized,
+                     "planning_authorization_provider": request.provider,
                      "budgets": {**request.budgets.model_dump(), "planning_usage": planner_usage}}
         updated, error = development_session_repository.configure_auto_run(
             session["session_id"], execution, request.max_attempts,
@@ -1573,22 +1612,26 @@ async def generate_project(request: ProjectGenerationRequest):
             },
             "options": {"temperature": 0},
         }
-    result = await provider_manager.generate(
-        provider_name=request.provider,
-        model=request.model,
-        prompt=f"Project name: {request.name}\nProject brief: {request.description}",
-        instructions=(
-            'Return a JSON object with "plan" as one string describing architecture, '
-            'choices, and test steps, and "files" (one to eight objects with '
-            '"path" and complete UTF-8 "content"). '
-            "Use relative POSIX paths. The workspace already has README.md. "
-            "Include tests when useful. Use the brief as project requirements. "
-            "Return only the JSON object. Report proposed work without claiming execution."
-        ),
-        max_output_tokens=request.max_output_tokens,
-        record_history=request.record_history,
-        **provider_options,
-    )
+    try:
+        result = await provider_manager.generate(
+            provider_name=request.provider,
+            model=request.model,
+            prompt=f"Project name: {request.name}\nProject brief: {request.description}",
+            instructions=(
+                'Return a JSON object with "plan" as one string describing architecture, '
+                'choices, and test steps, and "files" (one to eight objects with '
+                '"path" and complete UTF-8 "content"). '
+                "Use relative POSIX paths. The workspace already has README.md. "
+                "Include tests when useful. Use the brief as project requirements. "
+                "Return only the JSON object. Report proposed work without claiming execution."
+            ),
+            max_output_tokens=request.max_output_tokens,
+            record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
+            **provider_options,
+        )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     if not result.success or len(result.response) > 100000:
         raise HTTPException(status_code=502, detail="The provider could not generate a bounded project draft.")
     try:
@@ -1671,7 +1714,10 @@ async def create_architecture_plan(
             ),
             max_output_tokens=request.max_output_tokens,
             record_history=True,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -1711,6 +1757,81 @@ def get_architecture_plan(workspace_id: str, plan_id: str):
         raise HTTPException(status_code=404, detail="Plan not found.") from error
     except OSError as error:
         raise HTTPException(status_code=500, detail="Plan could not be read.") from error
+
+
+@router.post(
+    "/{workspace_id}/artifacts",
+    status_code=201,
+    dependencies=[Depends(require_operator)],
+)
+def upload_workspace_artifact(
+    workspace_id: str,
+    request: WorkspaceArtifactUploadRequest,
+):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    try:
+        content = base64.b64decode(request.content_base64, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise HTTPException(status_code=422, detail="content_base64 is invalid.") from error
+    if not content or len(content) > MAX_ARTIFACT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Artifact content must be between 1 and {MAX_ARTIFACT_BYTES} bytes.",
+        )
+    try:
+        reference = artifact_repository.create(
+            workspace_id=workspace_id,
+            content=content,
+            media_type=request.media_type,
+            format=request.format,
+            provenance=request.provenance,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    return {"workspace_id": workspace_id, "artifact": reference.model_dump(mode="json")}
+
+
+@router.get(
+    "/{workspace_id}/artifacts",
+    dependencies=[Depends(require_operator)],
+)
+def list_workspace_artifacts(workspace_id: str):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    artifacts = artifact_repository.list_for_workspace(workspace_id)
+    return {"workspace_id": workspace_id, "artifacts": artifacts}
+
+
+@router.get(
+    "/{workspace_id}/artifacts/{artifact_id}",
+    dependencies=[Depends(require_operator)],
+)
+def download_workspace_artifact(workspace_id: str, artifact_id: str):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    try:
+        artifact = artifact_repository.get(workspace_id, artifact_id)
+    except ArtifactIntegrityError as error:
+        raise HTTPException(status_code=409, detail="Artifact integrity validation failed.") from error
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    return Response(
+        content=artifact["content"],
+        media_type=artifact["media_type"],
+        headers={
+            "Cache-Control": "no-store",
+            "ETag": f'"{artifact["sha256"]}"',
+            "X-NADS-Artifact-Id": artifact["artifact_id"],
+            "X-NADS-Artifact-Format": artifact["format"],
+        },
+    )
 
 
 @router.get("/{workspace_id}")
@@ -1893,7 +2014,10 @@ async def generate_workspace_file_proposal(
             ),
             max_output_tokens=request.max_output_tokens,
             record_history=True,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 

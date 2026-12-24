@@ -25,6 +25,7 @@ class OllamaProvider(BaseProvider):
 
     provider_name = "ollama"
     provider_protocol = "ollama-rest"
+    execution_scope = "local"
 
     def authentication_status(self) -> str:
         return "not_required"

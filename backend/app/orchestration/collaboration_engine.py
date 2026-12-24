@@ -22,10 +22,18 @@ class CollaborationEngine:
         record_history: bool = True,
         decompose_task: bool = False,
         run_id: str | None = None,
+        paid_execution_authorized: bool = False,
     ) -> dict[str, Any]:
         run_id = run_id or uuid4().hex
         started_at = datetime.now(timezone.utc).isoformat()
         agent_specs = [dict(agent) for agent in agents]
+        # Preflight all participants before persisting or starting any work. This
+        # avoids partial external execution when only one team member is approved.
+        if hasattr(self.provider_manager, "authorize_execution"):
+            for participant in [*agent_specs, {"provider": synthesizer_provider}]:
+                self.provider_manager.authorize_execution(
+                    participant["provider"], paid_execution_authorized
+                )
         self.repository.create({
             "run_id": run_id,
             "status": "running",
@@ -47,6 +55,7 @@ class CollaborationEngine:
                         provider=agent_specs[0]["provider"],
                         model=agent_specs[0]["model"],
                         record_history=record_history,
+                        **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                     )
                     agent_specs = [
                         {
@@ -73,6 +82,7 @@ class CollaborationEngine:
                     agent=agent,
                     max_output_tokens=max_output_tokens,
                     record_history=record_history,
+                    **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                 )
                 for agent in agent_specs
             ])
@@ -86,6 +96,7 @@ class CollaborationEngine:
                     model=synthesizer_model,
                     max_output_tokens=max_output_tokens,
                     record_history=record_history,
+                    **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                 )
             else:
                 synthesis = {

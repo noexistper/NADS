@@ -17,6 +17,7 @@ class ExecutionRequest(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=100000)
     options: dict[str, Any] | None = None
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
 
 class ExecutionResult(BaseModel):

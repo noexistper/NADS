@@ -41,6 +41,7 @@ def create_database():
     from app.database.models.benchmark_run import BenchmarkRun
     from app.database.models.collaboration_run import CollaborationRun
     from app.database.models.resource_snapshot import ResourceSnapshot
+    from app.database.models.stored_artifact import StoredArtifact
 
     Base.metadata.create_all(bind=engine)
     upgrade_model_record_schema(engine)

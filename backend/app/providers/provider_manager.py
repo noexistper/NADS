@@ -23,6 +23,10 @@ from app.database.execution_history_repository import (
 logger = logging.getLogger(__name__)
 
 
+class ProviderExecutionNotAuthorized(PermissionError):
+    pass
+
+
 class ProviderManager:
     """
     Central manager for all AI providers connected to NADS.
@@ -57,6 +61,41 @@ class ProviderManager:
 
     def get_provider(self, provider_name: str) -> BaseProvider | None:
         return self._providers.get(provider_name.lower().strip())
+
+    def _require_execution_authorization(
+        self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
+    ) -> None:
+        if getattr(provider, "execution_scope", "external") != "local" and not paid_execution_authorized:
+            self._record_execution(
+                ExecutionResult(
+                    success=False,
+                    provider=getattr(provider, "provider_name", "unknown"),
+                    model_id=model,
+                    response="",
+                    metadata={
+                        "authorization": {
+                            "required": True,
+                            "approved": False,
+                            "execution_scope": getattr(provider, "execution_scope", "external"),
+                            "operation": operation,
+                        }
+                    },
+                    error="External execution denied: explicit authorization was not supplied.",
+                ),
+                prompt=f"[authorization denied] {operation} was not started.",
+            )
+            raise ProviderExecutionNotAuthorized(
+                "External provider execution requires explicit per-request paid-provider authorization."
+            )
+
+    def authorize_execution(self, provider_name: str, paid_execution_authorized: bool = False) -> None:
+        """Fail before any provider work unless an external call was explicitly approved."""
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, operation="provider execution preflight"
+        )
 
     def list_providers(self) -> list[dict[str, Any]]:
         return [
@@ -442,6 +481,7 @@ class ProviderManager:
         prompt: str,
         *,
         record_history: bool = True,
+        paid_execution_authorized: bool = False,
         **kwargs: Any
     ) -> ExecutionResult:
 
@@ -451,6 +491,8 @@ class ProviderManager:
             raise ValueError(
                 f"Provider not registered: {provider_name}"
             )
+
+        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
 
         start_time = time.perf_counter()
 
@@ -489,7 +531,10 @@ class ProviderManager:
                 finish_reason=self._normalize_finish_reason(raw_result),
                 usage=usage,
                 execution_time_ms=elapsed_ms,
-                metadata=self._normalize_metadata(raw_result),
+                metadata={
+                    **self._normalize_metadata(raw_result),
+                    "paid_execution_authorized": bool(paid_execution_authorized),
+                },
             )
 
         except Exception as error:
@@ -521,6 +566,7 @@ class ProviderManager:
         inputs: list[str],
         *,
         record_history: bool = True,
+        paid_execution_authorized: bool = False,
     ) -> EmbeddingResult:
         if (
             not isinstance(inputs, list)
@@ -537,6 +583,8 @@ class ProviderManager:
                 f"Provider does not support embeddings: {provider_name}"
             )
 
+        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
+
         start_time = time.perf_counter()
         try:
             if not await provider.is_available():
@@ -548,6 +596,11 @@ class ProviderManager:
             usage = self._normalize_usage(raw_result)
             metadata = {
                 "embedding_count": len(vectors),
+                "authorization": {
+                    "required": getattr(provider, "execution_scope", "external") != "local",
+                    "approved": bool(paid_execution_authorized),
+                    "execution_scope": getattr(provider, "execution_scope", "external"),
+                },
                 "provider_metadata": (
                     raw_result.get("provider_metadata")
                     if isinstance(raw_result.get("provider_metadata"), dict)
@@ -604,6 +657,7 @@ class ProviderManager:
         *,
         language: str | None = None,
         record_history: bool = True,
+        paid_execution_authorized: bool = False,
     ) -> ExecutionResult:
         supported_mime_types = {
             "audio/flac",
@@ -625,6 +679,8 @@ class ProviderManager:
             raise ValueError(
                 f"Provider does not support audio transcription: {provider_name}"
             )
+
+        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
 
         start_time = time.perf_counter()
         try:
@@ -649,7 +705,14 @@ class ProviderManager:
                 finish_reason=self._normalize_finish_reason(raw_result),
                 usage=self._normalize_usage(raw_result),
                 execution_time_ms=elapsed_ms,
-                metadata=self._normalize_metadata(raw_result),
+                metadata={
+                    **self._normalize_metadata(raw_result),
+                    "authorization": {
+                        "required": getattr(provider, "execution_scope", "external") != "local",
+                        "approved": bool(paid_execution_authorized),
+                        "execution_scope": getattr(provider, "execution_scope", "external"),
+                    },
+                },
             )
         except Exception as error:
             elapsed_ms = (time.perf_counter() - start_time) * 1000
@@ -681,6 +744,7 @@ class ProviderManager:
         response_format: str = "mp3",
         *,
         record_history: bool = True,
+        paid_execution_authorized: bool = False,
     ) -> SpeechGenerationResult:
         supported_formats = {"aac", "flac", "mp3", "opus", "pcm", "wav"}
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 10_000:
@@ -697,6 +761,8 @@ class ProviderManager:
             raise ValueError(
                 f"Provider does not support speech generation: {provider_name}"
             )
+
+        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
 
         start_time = time.perf_counter()
         try:
@@ -725,6 +791,11 @@ class ProviderManager:
                 audio_bytes=len(audio),
                 execution_time_ms=elapsed_ms,
                 metadata={
+                    "authorization": {
+                        "required": getattr(provider, "execution_scope", "external") != "local",
+                        "approved": bool(paid_execution_authorized),
+                        "execution_scope": getattr(provider, "execution_scope", "external"),
+                    },
                     "provider_metadata": (
                         raw_result.get("provider_metadata")
                         if isinstance(raw_result.get("provider_metadata"), dict)
@@ -771,6 +842,7 @@ class ProviderManager:
         guidance_scale: float = 5.0,
         seed: int | None = None,
         record_history: bool = True,
+        paid_execution_authorized: bool = False,
     ) -> VideoGenerationResult:
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 10_000:
             raise ValueError("Video prompt must contain 1 to 10,000 characters.")
@@ -813,6 +885,7 @@ class ProviderManager:
         provider = self.get_provider(provider_name)
         if provider is None:
             raise ValueError(f"Provider not registered: {provider_name}")
+        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="video generation")
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
 
@@ -846,6 +919,11 @@ class ProviderManager:
                 video_bytes=len(video),
                 execution_time_ms=elapsed_ms,
                 metadata={
+                    "authorization": {
+                        "required": getattr(provider, "execution_scope", "external") != "local",
+                        "approved": bool(paid_execution_authorized),
+                        "execution_scope": getattr(provider, "execution_scope", "external"),
+                    },
                     "provider_metadata": (
                         raw_result.get("provider_metadata")
                         if isinstance(raw_result.get("provider_metadata"), dict)

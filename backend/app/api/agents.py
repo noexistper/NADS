@@ -12,6 +12,7 @@ from app.orchestration.agent_selector import (
 )
 from app.orchestration.collaboration_engine import CollaborationEngine
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
 
 
@@ -56,6 +57,7 @@ class CollaborationRequest(BaseModel):
     max_output_tokens: int = Field(default=2048, ge=1, le=4096)
     record_history: bool = True
     decompose_task: bool = False
+    paid_execution_authorized: bool = False
 
 
 collaboration_engine = CollaborationEngine(
@@ -204,17 +206,30 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
         "max_output_tokens": request.max_output_tokens,
         "record_history": request.record_history,
         "decompose_task": request.decompose_task,
+        "paid_execution_authorized": request.paid_execution_authorized,
     }
 
 
 @router.post("/collaborate", dependencies=[Depends(require_operator)])
 async def run_collaboration(request: CollaborationRequest):
-    return await collaboration_engine.run(**prepare_collaboration(request))
+    prepared = prepare_collaboration(request)
+    try:
+        return await collaboration_engine.run(**prepared)
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @router.post("/jobs", status_code=202, dependencies=[Depends(require_operator)])
 def queue_collaboration(request: CollaborationRequest):
-    return agent_job_repository.enqueue(prepare_collaboration(request))
+    prepared = prepare_collaboration(request)
+    try:
+        for participant in [*prepared["agents"], {"provider": prepared["synthesizer_provider"]}]:
+            provider_manager.authorize_execution(
+                participant["provider"], prepared["paid_execution_authorized"]
+            )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    return agent_job_repository.enqueue(prepared)
 
 
 JobStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "interrupted"]

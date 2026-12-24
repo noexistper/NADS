@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.benchmarking.benchmark_engine import BenchmarkEngine
 from app.database.benchmark_repository import benchmark_repository
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
 
 
@@ -20,6 +21,7 @@ class BenchmarkRunRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=100)
     model_id: str = Field(min_length=1, max_length=512)
     categories: list[str] | None = Field(default=None, max_length=20)
+    paid_execution_authorized: bool = False
 
 
 benchmark_engine = BenchmarkEngine(provider_manager)
@@ -38,7 +40,10 @@ async def run_benchmark(request: BenchmarkRunRequest):
             provider=request.provider,
             model_id=request.model_id,
             categories=request.categories,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 

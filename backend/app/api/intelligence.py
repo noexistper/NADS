@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.intelligence.task_analyzer import task_analyzer
 from app.intelligence.model_allocator import model_allocator
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import require_api_key, require_operator
 
 
@@ -38,6 +39,7 @@ class TaskExecutionRequest(TaskRequest):
     max_output_tokens: int = Field(default=2048, ge=1, le=12000)
     options: dict[str, Any] | None = None
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
 
 def _required_capabilities(analysis: dict[str, Any], requested: list[str]) -> list[str]:
@@ -161,7 +163,10 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 inputs=[request.task],
                 record_history=request.record_history,
+                **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
+        except ProviderExecutionNotAuthorized as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return {
@@ -177,7 +182,10 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 prompt=request.task,
                 record_history=request.record_history,
+                **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
+        except ProviderExecutionNotAuthorized as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return {
@@ -195,7 +203,10 @@ async def execute_understood_task(request: TaskExecutionRequest):
             max_output_tokens=request.max_output_tokens,
             options=request.options,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 

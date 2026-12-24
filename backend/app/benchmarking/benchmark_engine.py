@@ -39,6 +39,7 @@ class BenchmarkEngine:
         provider: str,
         model_id: str,
         categories: Optional[list[str]] = None,
+        paid_execution_authorized: bool = False,
     ) -> dict[str, Any]:
 
         selected_categories = list(dict.fromkeys(
@@ -92,6 +93,7 @@ class BenchmarkEngine:
                         model_id,
                         test["prompt"],
                         record_history=False,
+                        **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                     )
 
                     test_result["success"] = bool(

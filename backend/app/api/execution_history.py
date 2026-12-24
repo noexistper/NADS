@@ -12,6 +12,7 @@ from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
 )
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionRequest,
@@ -44,6 +45,7 @@ class EmbeddingRequest(BaseModel):
     model: str = Field(min_length=1, max_length=512)
     inputs: list[EmbeddingInput] = Field(min_length=1, max_length=20)
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
 
 class ImageAnalysisRequest(BaseModel):
@@ -58,6 +60,7 @@ class ImageAnalysisRequest(BaseModel):
     instructions: str | None = Field(default=None, max_length=20000)
     max_output_tokens: int = Field(default=1024, ge=1, le=4096)
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
     @field_validator("image_base64")
     @classmethod
@@ -104,6 +107,7 @@ class AudioTranscriptionRequest(BaseModel):
     audio_base64: str = Field(min_length=1, max_length=6_700_000)
     language: str | None = Field(default=None, pattern=r"^[a-z]{2}$")
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
     @field_validator("audio_base64")
     @classmethod
@@ -152,6 +156,7 @@ class SpeechGenerationRequest(BaseModel):
     voice: str = Field(min_length=1, max_length=128)
     response_format: Literal["aac", "flac", "mp3", "opus", "pcm", "wav"] = "mp3"
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
 
 VideoNegativePrompt = Annotated[str, Field(min_length=1, max_length=1000)]
@@ -172,6 +177,7 @@ class VideoGenerationRequest(BaseModel):
     guidance_scale: float = Field(default=5.0, ge=0, le=20)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     record_history: bool = True
+    paid_execution_authorized: bool = False
 
 
 def resolve_media_model(
@@ -226,8 +232,11 @@ async def generate_execution(request: ExecutionRequest):
             model=request.model,
             prompt=request.prompt,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             **provider_options,
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(
             status_code=404,
@@ -252,7 +261,10 @@ async def generate_embeddings(request: EmbeddingRequest):
             model=request.model,
             inputs=request.inputs,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -283,6 +295,7 @@ async def analyze_image(request: ImageAnalysisRequest):
             max_output_tokens=request.max_output_tokens,
             image_data_urls=[data_url],
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
         if allocation is not None:
             result.metadata["model_selection"] = {
@@ -291,6 +304,8 @@ async def analyze_image(request: ImageAnalysisRequest):
                 "candidate_count": allocation.get("candidate_count", 0),
             }
         return result
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -320,6 +335,7 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
             mime_type=request.mime_type,
             language=request.language,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
         if allocation is not None:
             result.metadata["model_selection"] = {
@@ -328,6 +344,8 @@ async def transcribe_audio(request: AudioTranscriptionRequest):
                 "candidate_count": allocation.get("candidate_count", 0),
             }
         return result
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -351,7 +369,10 @@ async def generate_speech(request: SpeechGenerationRequest):
             voice=request.voice,
             response_format=request.response_format,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -378,7 +399,10 @@ async def generate_video(request: VideoGenerationRequest):
             guidance_scale=request.guidance_scale,
             seed=request.seed,
             record_history=request.record_history,
+            **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

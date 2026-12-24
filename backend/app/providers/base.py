@@ -18,6 +18,7 @@ class BaseProvider(ABC):
 
     provider_name: str = "unknown"
     provider_protocol: str = "unspecified"
+    execution_scope: str = "external"
     adapter_operations: tuple[str, ...] = ()
     supports_streaming: bool = False
     supports_cancellation: bool = False

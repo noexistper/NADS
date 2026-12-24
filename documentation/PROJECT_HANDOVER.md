@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `a0d7d7d` (extensible model I/O contracts).
-- Regression after lifecycle, adapter contract, recommendation-confirmation, and generic I/O contract implementation: 317 passed, 10 expected skips.
-- Latest targeted I/O/lifecycle/custom persistence suite: 28 passed; orchestration/dashboard/security suite: 25 passed.
+- Latest committed source checkpoint before this work: `928f405` (universal I/O handover); artifact/auth changes are being checkpointed now.
+- Latest full regression: **324 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
+- Persistent artifact storage and central external-execution authorization now pass targeted tests. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -32,13 +32,13 @@ Updated: 2026-12-24
 
 ## Current task and order
 
-1. Finish generic artifact execution: persistent storage, ACLs, hash verification, schema validation and adapter handover.
-2. Persist lifecycle observations, evaluation snapshots, model preferences and confirmed teams with additive migrations only.
-3. Enforce local/cloud, privacy and spend authorization before every dispatch path.
-4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage/pricing interfaces.
+1. Add adapter-mediated typed artifact dispatch, format negotiation and explicit data-sharing scopes; keep storage access workspace-scoped.
+2. Persist lifecycle observations, evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
+3. Add provider-specific pricing, token/cost ledger, reservations and persisted spend budgets. The central explicit paid-provider authorization gate is already enforced on execution entry points and records decisions in execution history.
+4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
-6. Complete resource/rate-limit and provider-independent financial accounting.
-7. Run deterministic platform acceptance; then run only authorized local integration checks. Do not retry exhausted Qwen coding sessions.
+6. Complete resource/rate-limit governance and deterministic recovery/security/budget acceptance.
+7. Run authorized local integration checks only when relevant; do not retry exhausted Qwen coding sessions.
 
 ## Safety and external blockers
 
