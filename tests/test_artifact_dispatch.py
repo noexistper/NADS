@@ -56,9 +56,14 @@ class FakeArtifacts:
     def __init__(self):
         self.saved = []
         self.content = b"artifact input"
+        self.created = {}
 
     def get(self, workspace_id, artifact_id):
-        if workspace_id != "workspace-a" or artifact_id != "artifact:input01":
+        if workspace_id != "workspace-a":
+            return None
+        if artifact_id == "artifact:output01":
+            return self.created.get(artifact_id)
+        if artifact_id != "artifact:input01":
             return None
         return {
             "content": self.content,
@@ -70,13 +75,21 @@ class FakeArtifacts:
 
     def create(self, workspace_id, content, media_type, format, provenance):
         self.saved.append((workspace_id, content, media_type, format, provenance))
-        return ArtifactReference(
+        reference = ArtifactReference(
             artifact_id="artifact:output01",
             sha256=hashlib.sha256(content).hexdigest(),
             byte_length=len(content),
             media_type=media_type,
             format=format,
         )
+        self.created[reference.artifact_id] = {
+            "content": content,
+            "sha256": reference.sha256,
+            "byte_length": reference.byte_length,
+            "media_type": media_type,
+            "format": format,
+        }
+        return reference
 
 
 class FakeProviders:
@@ -168,6 +181,61 @@ def test_artifact_dispatch_requires_explicit_data_sharing_and_workspace_scope():
     ))
     assert providers.calls[0]["prompt"] == "artifact input"
     assert result["success"] is True
+
+
+def test_typed_model_pipeline_requires_consent_and_hands_off_persisted_json_artifacts():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    first = make_json_model(artifact_reference=True)
+    second = make_json_model(artifact_reference=True)
+    input_envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json",
+        "inline_data": {"objective": "summarize"},
+    }])
+
+    with pytest.raises(ArtifactDataSharingDenied):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[first, second], envelope=input_envelope,
+        ))
+    assert providers.calls == []
+
+    result = asyncio.run(service.dispatch_pipeline(
+        workspace_id="workspace-a", models=[first, second], envelope=input_envelope,
+        output_formats=["application/json", "application/json"],
+        data_sharing_authorized=True,
+    ))
+
+    assert len(providers.calls) == 2
+    assert providers.calls[0]["prompt"] == 'structured_data input (application/json):\n{"objective":"summarize"}'
+    assert providers.calls[1]["prompt"] == 'structured_data input (application/json):\n{"accepted":true,"count":2}'
+    assert len(artifacts.saved) == 2
+    assert result["success"] is True
+    assert len(result["stages"]) == 2
+    assert result["output"]["parts"][0]["artifact"]["format"] == "application/json"
+
+
+def test_model_pipeline_bounds_stage_count_and_keeps_contract_mismatch_fail_closed():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    model = make_json_model(artifact_reference=True)
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+    }])
+    with pytest.raises(ArtifactDispatchError, match="between 2 and 8"):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[model], envelope=envelope,
+            data_sharing_authorized=True,
+        ))
+
+    text_model = make_model(artifact_reference=True)
+    with pytest.raises(ArtifactDispatchError):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[model, text_model], envelope=envelope,
+            data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
 
 
 def test_artifact_dispatch_rejects_envelope_reference_format_mismatch():

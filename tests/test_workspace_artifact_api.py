@@ -170,3 +170,58 @@ def test_workspace_artifact_dispatch_forwards_two_explicit_approval_flags(monkey
     assert dispatch.kwargs["data_sharing_authorized"] is True
     assert dispatch.kwargs["paid_execution_authorized"] is True
     assert dispatch.kwargs["output_format"] == "text/plain"
+
+
+def test_workspace_artifact_pipeline_is_operator_gated_and_forwards_consent_per_chain(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "artifact-reader-key")
+    workspace_id = "d" * 32
+    models = {
+        model_id: ModelRecord(
+            model_id=model_id, name=model_id, provider="private", provider_type="custom",
+            status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+            metadata=ModelMetadata(input_formats=["text/plain"], output_formats=["text/plain"]),
+        )
+        for model_id in ("private:model-a", "private:model-b")
+    }
+
+    class FakeWorkspaceService:
+        def get(self, requested):
+            assert requested == workspace_id
+            return {"workspace_id": requested}
+
+    class FakeModelRepository:
+        def get(self, model_id):
+            return models[model_id].model_dump(mode="json") if model_id in models else None
+
+    class FakeDispatchService:
+        async def dispatch_pipeline(self, **kwargs):
+            self.kwargs = kwargs
+            return {"success": True}
+
+    dispatch = FakeDispatchService()
+    monkeypatch.setattr(workspace_api, "workspace_service", FakeWorkspaceService())
+    monkeypatch.setattr(workspace_api, "model_repository", FakeModelRepository())
+    monkeypatch.setattr(workspace_api, "artifact_dispatch_service", dispatch)
+    payload = {
+        "input": {"parts": [{
+            "content_kind": "text", "format": "text/plain", "inline_data": "handover objective",
+        }]},
+        "stages": [{"model_id": "private:model-a"}, {"model_id": "private:model-b"}],
+        "data_sharing_authorized": True,
+        "paid_execution_authorized": True,
+    }
+    headers = {"Authorization": "Bearer artifact-admin-key"}
+    path = f"/api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline"
+
+    denied = make_client().post(
+        path, headers={"Authorization": "Bearer artifact-reader-key"}, json=payload,
+    )
+    assert denied.status_code == 403
+    response = make_client().post(path, headers=headers, json=payload)
+
+    assert response.status_code == 200
+    assert [model.model_id for model in dispatch.kwargs["models"]] == list(models)
+    assert dispatch.kwargs["data_sharing_authorized"] is True
+    assert dispatch.kwargs["paid_execution_authorized"] is True
+    assert dispatch.kwargs["output_formats"] == ["text/plain", "text/plain"]

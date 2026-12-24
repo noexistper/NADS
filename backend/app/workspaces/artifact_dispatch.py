@@ -274,9 +274,13 @@ class ArtifactDispatchService:
         data_sharing_authorized: bool = False,
         paid_execution_authorized: bool = False,
         output_format: str = "text/plain",
+        output_content_kind: str | None = None,
     ) -> dict[str, Any]:
         requested_formats = [part.format for part in envelope.parts]
-        output_adapters = [adapter for (kind, fmt), adapter in self._adapters.items() if fmt == output_format]
+        output_adapters = [
+            adapter for (kind, fmt), adapter in self._adapters.items()
+            if fmt == output_format and (output_content_kind is None or kind == output_content_kind)
+        ]
         if len(output_adapters) != 1:
             raise ArtifactDispatchError(f"Output format {output_format} has no unique registered dispatch adapter.")
         output_adapter = output_adapters[0]
@@ -354,3 +358,86 @@ class ArtifactDispatchService:
             "compatibility": compatibility,
             "output": output.model_dump(mode="json"),
         }
+
+    async def dispatch_pipeline(
+        self,
+        *,
+        workspace_id: str,
+        models: list[ModelRecord],
+        envelope: UniversalInputEnvelope,
+        instructions: list[str | None] | None = None,
+        output_formats: list[str] | None = None,
+        output_content_kinds: list[str] | None = None,
+        max_output_tokens: int = 2048,
+        data_sharing_authorized: bool = False,
+        paid_execution_authorized: bool = False,
+    ) -> dict[str, Any]:
+        """Run a bounded typed model chain, handing each stage only a persisted artifact ref."""
+        count = len(models)
+        if not 2 <= count <= 8:
+            raise ArtifactDispatchError("A model handover pipeline requires between 2 and 8 stages.")
+        if not data_sharing_authorized:
+            raise ArtifactDataSharingDenied(
+                "Model-to-model handover requires explicit data-sharing authorization."
+            )
+        instructions = instructions or [None] * count
+        output_formats = output_formats or ["text/plain"] * count
+        if output_content_kinds is None:
+            output_content_kinds = [""] * count
+        if not all(len(values) == count for values in (instructions, output_formats, output_content_kinds)):
+            raise ArtifactDispatchError("Every pipeline stage requires matching output and instruction settings.")
+        resolved_kinds = []
+        for requested, format_name in zip(output_content_kinds, output_formats):
+            candidates = [kind for kind, fmt in self._adapters if fmt == format_name]
+            resolved_kinds.append(requested or (candidates[0] if len(candidates) == 1 else ""))
+        output_content_kinds = resolved_kinds
+        for index, (content_kind, format_name) in enumerate(zip(output_content_kinds, output_formats)):
+            if self._adapters.get((content_kind, format_name)) is None:
+                raise ArtifactDispatchError(
+                    f"Pipeline stage {index + 1} requires an unambiguous registered output adapter for {content_kind}:{format_name}."
+                )
+        for index in range(1, count):
+            previous_format = output_formats[index - 1]
+            previous_kind = output_content_kinds[index - 1]
+            adapter = self._adapters.get((previous_kind, previous_format))
+            if adapter is None:
+                raise ArtifactDispatchError(
+                    f"No registered adapter supports pipeline handover {previous_kind}:{previous_format}."
+                )
+            next_model = models[index]
+            input_contract = self._contract(next_model, "input", previous_format)
+            if input_contract is None or not input_contract.supports_artifact_reference:
+                raise ArtifactDispatchError(
+                    f"Pipeline stage {index + 1} does not declare artifact-reference input for {previous_format}."
+                )
+            if input_contract.media_type not in {None, adapter.media_type}:
+                raise ArtifactDispatchError(
+                    f"Pipeline stage {index + 1} cannot accept the previous stage media type."
+                )
+
+        stages = []
+        stage_input = envelope
+        for index, model in enumerate(models):
+            if index:
+                previous = stages[-1]["output"]["parts"]
+                if len(previous) != 1 or not previous[0].get("artifact"):
+                    raise ArtifactDispatchError("Pipeline handover requires one persisted artifact output per stage.")
+                stage_input = UniversalInputEnvelope(parts=[{
+                    "content_kind": previous[0]["content_kind"],
+                    "format": previous[0]["format"],
+                    "media_type": previous[0]["media_type"],
+                    "artifact": previous[0]["artifact"],
+                }])
+            result = await self.dispatch(
+                workspace_id=workspace_id,
+                model=model,
+                envelope=stage_input,
+                instructions=instructions[index],
+                max_output_tokens=max_output_tokens,
+                data_sharing_authorized=data_sharing_authorized,
+                paid_execution_authorized=paid_execution_authorized,
+                output_format=output_formats[index],
+                output_content_kind=output_content_kinds[index],
+            )
+            stages.append({"index": index, **result})
+        return {"workspace_id": workspace_id, "success": True, "stages": stages, "output": stages[-1]["output"]}
