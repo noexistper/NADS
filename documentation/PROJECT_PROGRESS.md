@@ -132,9 +132,10 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: pending benchmark ownership checkpoint.
+- Latest implementation checkpoint: `7f05632 Scope benchmark histories by credential owner`.
 - Latest full regression: **443 passed, 10 expected skips**; latest targeted benchmark/API/migration tests: **18 passed**.
 - Previous cross-process lease/provider targeted suite: **25 passed**.
+- Latest documentation checkpoint: `cc2cac9 Record benchmark ownership validation`.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 
 ## Known limitations and blockers

@@ -7,7 +7,7 @@ Updated: 2026-12-24
 - Benchmark result records persist the private authenticated credential identity. Non-admin list, compare, trend, and detail APIs are scoped to that identity; administrators retain cross-owner review. Legacy rows with no owner remain visible for recovery.
 - Owner metadata is not included in result payloads. The migration adds a nullable column and index without rewriting existing data.
 - Benchmark API/repository/migration tests: **18 passed**; full regression: **443 passed, 10 expected skips**. Benchmark definitions remain a shared operator-managed catalog; human account ownership and financial owner aggregation are not implemented.
-- Implementation checkpoint pending.
+- Implementation checkpoint: `7f05632 Scope benchmark histories by credential owner`; documentation checkpoint: `cc2cac9 Record benchmark ownership validation`.
 
 ## Current host-wide local inference admission
 
