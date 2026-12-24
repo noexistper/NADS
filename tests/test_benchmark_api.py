@@ -87,6 +87,7 @@ def test_benchmark_api_runs_persists_and_compares(monkeypatch):
             "provider": "ollama",
             "model_id": "ollama:test-model",
             "categories": ["reasoning"],
+            "budget_scope_id": "project-benchmark-r3",
         },
     )
 
@@ -97,6 +98,7 @@ def test_benchmark_api_runs_persists_and_compares(monkeypatch):
         "provider": "ollama",
         "model_id": "ollama:test-model",
         "categories": ["reasoning"],
+        "budget_scope_id": "project-benchmark-r3",
     }]
 
     list_response = client.get("/api/v1/benchmarks/", headers=headers)

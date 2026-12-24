@@ -41,6 +41,7 @@ class TaskExecutionRequest(TaskRequest):
     options: dict[str, Any] | None = None
     record_history: bool = True
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def _required_capabilities(analysis: dict[str, Any], requested: list[str]) -> list[str]:
@@ -173,6 +174,7 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 inputs=[request.task],
                 record_history=request.record_history,
+                **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
         except ProviderExecutionNotAuthorized as error:
@@ -192,6 +194,7 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 prompt=request.task,
                 record_history=request.record_history,
+                **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
         except ProviderExecutionNotAuthorized as error:
@@ -213,6 +216,7 @@ async def execute_understood_task(request: TaskExecutionRequest):
             max_output_tokens=request.max_output_tokens,
             options=request.options,
             record_history=request.record_history,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:

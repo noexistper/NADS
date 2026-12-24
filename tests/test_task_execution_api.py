@@ -60,6 +60,7 @@ def test_task_execution_routes_to_allocated_model_and_preserves_history_option(
             "max_output_tokens": 300,
             "options": {"temperature": 0.1},
             "record_history": False,
+            "budget_scope_id": "project-objective-r5",
         },
     )
 
@@ -74,6 +75,7 @@ def test_task_execution_routes_to_allocated_model_and_preserves_history_option(
             "max_output_tokens": 300,
             "options": {"temperature": 0.1},
             "record_history": False,
+            "budget_scope_id": "project-objective-r5",
         }
     ]
 
@@ -232,6 +234,7 @@ def test_task_execution_routes_embedding_tasks_to_embedding_capability(
         json={
             "task": "Generate embeddings for this sentence.",
             "record_history": False,
+            "budget_scope_id": "project-objective-r5",
         },
     )
 
@@ -243,6 +246,7 @@ def test_task_execution_routes_embedding_tasks_to_embedding_capability(
         "model": "huggingface:org/embed-model",
         "inputs": ["Generate embeddings for this sentence."],
         "record_history": False,
+        "budget_scope_id": "project-objective-r5",
     }]
 
 
@@ -297,7 +301,7 @@ def test_task_execution_allocates_video_capability_and_generates_video(
     response = create_client().post(
         "/api/v1/intelligence/execute",
         headers={"Authorization": "Bearer task-test-key"},
-        json={"task": task, "record_history": False},
+        json={"task": task, "record_history": False, "budget_scope_id": "project-objective-r5"},
     )
 
     assert response.status_code == 200
@@ -308,4 +312,5 @@ def test_task_execution_allocates_video_capability_and_generates_video(
         "model": "huggingface:org/video-model",
         "prompt": task,
         "record_history": False,
+        "budget_scope_id": "project-objective-r5",
     }]

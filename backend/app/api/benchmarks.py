@@ -22,6 +22,7 @@ class BenchmarkRunRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=512)
     categories: list[str] | None = Field(default=None, max_length=20)
     paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 benchmark_engine = BenchmarkEngine(provider_manager)
@@ -40,6 +41,7 @@ async def run_benchmark(request: BenchmarkRunRequest):
             provider=request.provider,
             model_id=request.model_id,
             categories=request.categories,
+            budget_scope_id=request.budget_scope_id,
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:

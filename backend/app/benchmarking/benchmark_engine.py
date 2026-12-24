@@ -40,6 +40,7 @@ class BenchmarkEngine:
         model_id: str,
         categories: Optional[list[str]] = None,
         paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
 
         selected_categories = list(dict.fromkeys(
@@ -93,6 +94,7 @@ class BenchmarkEngine:
                         model_id,
                         test["prompt"],
                         record_history=False,
+                        **({"budget_scope_id": budget_scope_id} if budget_scope_id else {}),
                         **({"paid_execution_authorized": True} if paid_execution_authorized else {}),
                     )
 

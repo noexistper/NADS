@@ -78,6 +78,7 @@ def test_benchmark_engine_scores_and_aggregates_without_history():
         provider="ollama",
         model_id="ollama:test-model",
         categories=["reasoning", "reasoning"],
+        budget_scope_id="project-benchmark-r3",
     ))
 
     assert result["total_tests"] == 2
@@ -89,6 +90,7 @@ def test_benchmark_engine_scores_and_aggregates_without_history():
     assert result["category_scores"] == {"reasoning": 100.0}
     assert len(provider_manager.calls) == 2
     assert all(call[3]["record_history"] is False for call in provider_manager.calls)
+    assert all(call[3]["budget_scope_id"] == "project-benchmark-r3" for call in provider_manager.calls)
 
 
 def test_benchmark_engine_rejects_empty_and_unknown_categories():
