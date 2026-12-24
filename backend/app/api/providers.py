@@ -98,6 +98,8 @@ async def unload_provider_model(provider_name: str, request: ModelUnloadRequest)
             raise HTTPException(status_code=404, detail=str(error)) from error
         if "does not support" in str(error):
             raise HTTPException(status_code=409, detail=str(error)) from error
+        if "active execution" in str(error) or "already in progress" in str(error):
+            raise HTTPException(status_code=409, detail=str(error)) from error
         raise HTTPException(status_code=502, detail="Provider model unload failed.") from None
     if result.get("result", {}).get("state") == "unloaded":
         model_change_repository.save_many([{

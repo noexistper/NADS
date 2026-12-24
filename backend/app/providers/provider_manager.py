@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import math
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -57,6 +58,34 @@ class ProviderManager:
         self._discovery: dict[str, dict[str, Any]] = {}
         self._active_streams: dict[str, BaseProvider] = {}
         self._stream_cancel_events: dict[str, asyncio.Event] = {}
+        self._model_call_lock = threading.RLock()
+        self._active_model_calls: dict[tuple[str, str], int] = {}
+        self._models_unloading: set[tuple[str, str]] = set()
+
+    @staticmethod
+    def _model_call_key(provider_name: str, model: str) -> tuple[str, str]:
+        provider = provider_name.strip().casefold()
+        identity = model.strip().casefold()
+        prefix = f"{provider}:"
+        if identity.startswith(prefix):
+            identity = identity[len(prefix):]
+        return provider, identity
+
+    def _begin_model_call(self, provider_name: str, model: str) -> tuple[str, str]:
+        key = self._model_call_key(provider_name, model)
+        with self._model_call_lock:
+            if key in self._models_unloading:
+                raise RuntimeError("Model is being unloaded; retry after the provider lifecycle action completes.")
+            self._active_model_calls[key] = self._active_model_calls.get(key, 0) + 1
+        return key
+
+    def _end_model_call(self, key: tuple[str, str]) -> None:
+        with self._model_call_lock:
+            active = self._active_model_calls.get(key, 0)
+            if active <= 1:
+                self._active_model_calls.pop(key, None)
+            else:
+                self._active_model_calls[key] = active - 1
 
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
@@ -302,6 +331,7 @@ class ProviderManager:
         result = None
         settled = False
         history_recorded = False
+        model_call_key = None
         cancel_event = asyncio.Event()
         self._active_streams[execution_id] = provider
         self._stream_cancel_events[execution_id] = cancel_event
@@ -310,6 +340,7 @@ class ProviderManager:
                    "provider": provider.provider_name, "model_id": model}
             if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
+            model_call_key = self._begin_model_call(provider_name, model)
             stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
             while True:
                 next_event = asyncio.create_task(anext(stream))
@@ -427,6 +458,8 @@ class ProviderManager:
                 history_recorded = True
             yield {"type": "failed", "execution_id": execution_id, "error": result.error}
         finally:
+            if model_call_key is not None:
+                self._end_model_call(model_call_key)
             self._active_streams.pop(execution_id, None)
             self._stream_cancel_events.pop(execution_id, None)
 
@@ -484,7 +517,18 @@ class ProviderManager:
             raise ValueError("Provider does not support model unloading.")
         if not isinstance(model, str) or not model.strip() or len(model) > 512:
             raise ValueError("A bounded model identity is required for unloading.")
-        result = await provider.unload_model(model.strip())
+        key = self._model_call_key(provider_name, model)
+        with self._model_call_lock:
+            if self._active_model_calls.get(key, 0):
+                raise ValueError("Cannot unload a model while NADS has an active execution for it.")
+            if key in self._models_unloading:
+                raise ValueError("A model unload is already in progress.")
+            self._models_unloading.add(key)
+        try:
+            result = await provider.unload_model(model.strip())
+        finally:
+            with self._model_call_lock:
+                self._models_unloading.discard(key)
         if not isinstance(result, dict):
             raise ValueError("Provider returned an invalid model-unload result.")
         serialized = json.dumps(result, ensure_ascii=False, allow_nan=False)
@@ -972,11 +1016,11 @@ class ProviderManager:
                     f"Provider unavailable: {provider_name}"
                 )
 
-            raw_result = await provider.generate(
-                model=model,
-                prompt=prompt,
-                **kwargs
-            )
+            model_call_key = self._begin_model_call(provider_name, model)
+            try:
+                raw_result = await provider.generate(model=model, prompt=prompt, **kwargs)
+            finally:
+                self._end_model_call(model_call_key)
 
             elapsed_ms = (
                 time.perf_counter() - start_time
@@ -1069,7 +1113,11 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            raw_result = await provider.embed(model=model, inputs=inputs)
+            model_call_key = self._begin_model_call(provider_name, model)
+            try:
+                raw_result = await provider.embed(model=model, inputs=inputs)
+            finally:
+                self._end_model_call(model_call_key)
             vectors = self._normalize_embeddings(raw_result.get("embeddings"))
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             usage = self._normalize_usage(raw_result)
@@ -1177,12 +1225,16 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            raw_result = await provider.transcribe_audio(
-                model=model,
-                audio=audio,
-                mime_type=mime_type,
-                language=language,
-            )
+            model_call_key = self._begin_model_call(provider_name, model)
+            try:
+                raw_result = await provider.transcribe_audio(
+                    model=model,
+                    audio=audio,
+                    mime_type=mime_type,
+                    language=language,
+                )
+            finally:
+                self._end_model_call(model_call_key)
             response_text = raw_result.get("response", raw_result.get("output", ""))
             if not isinstance(response_text, str):
                 raise ValueError("Provider returned an invalid transcription.")
@@ -1270,12 +1322,16 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            raw_result = await provider.synthesize_speech(
-                model=model,
-                text=text,
-                voice=voice,
-                response_format=response_format,
-            )
+            model_call_key = self._begin_model_call(provider_name, model)
+            try:
+                raw_result = await provider.synthesize_speech(
+                    model=model,
+                    text=text,
+                    voice=voice,
+                    response_format=response_format,
+                )
+            finally:
+                self._end_model_call(model_call_key)
             audio = raw_result.get("audio")
             mime_type = raw_result.get("mime_type")
             if not isinstance(audio, bytes) or not 1 <= len(audio) <= 10_000_000:
@@ -1406,15 +1462,19 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            raw_result = await provider.generate_video(
-                model=model,
-                prompt=prompt,
-                negative_prompt=negative_prompt,
-                num_frames=num_frames,
-                num_inference_steps=num_inference_steps,
-                guidance_scale=guidance_scale,
-                seed=seed,
-            )
+            model_call_key = self._begin_model_call(provider_name, model)
+            try:
+                raw_result = await provider.generate_video(
+                    model=model,
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    num_frames=num_frames,
+                    num_inference_steps=num_inference_steps,
+                    guidance_scale=guidance_scale,
+                    seed=seed,
+                )
+            finally:
+                self._end_model_call(model_call_key)
             video = raw_result.get("video")
             mime_type = raw_result.get("mime_type")
             if not isinstance(video, bytes) or not 1 <= len(video) <= 20_000_000:

@@ -371,6 +371,51 @@ def test_provider_reports_are_capability_gated_and_redacted():
     assert limits["report"] == {"remaining_requests": 7, "reset_after_seconds": 30}
 
 
+def test_model_unload_is_blocked_while_same_model_has_active_execution():
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    unload_calls = []
+
+    class LifecycleProvider(BaseProvider):
+        provider_name = "ollama"
+        execution_scope = "local"
+        supports_model_unloading = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            started.set()
+            await finish.wait()
+            return {"response": "finished"}
+
+        async def unload_model(self, model):
+            unload_calls.append(model)
+            return {"state": "unloaded", "model": model}
+
+    manager = ProviderManager()
+    manager.register(LifecycleProvider())
+
+    async def scenario():
+        active = asyncio.create_task(manager.generate(
+            provider_name="ollama", model="ollama:private-model", prompt="work", record_history=False,
+        ))
+        await started.wait()
+        with pytest.raises(ValueError, match="active execution"):
+            await manager.unload_model("ollama", "private-model")
+        assert unload_calls == []
+        finish.set()
+        assert (await active).success is True
+        return await manager.unload_model("ollama", "private-model")
+
+    result = asyncio.run(scenario())
+    assert result["result"]["state"] == "unloaded"
+    assert unload_calls == ["private-model"]
+
+
 @pytest.mark.parametrize(
     "report, message",
     [
