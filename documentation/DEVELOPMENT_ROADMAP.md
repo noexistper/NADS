@@ -578,6 +578,12 @@ Integration hardening after ownership coverage: typed audio dispatch now checks 
 - The host lease is nonblocking and polled asynchronously, so event loops remain responsive. Queued stream cancellation is propagated while waiting. OS-held state is released when a process exits, avoiding persistent stale-lease recovery after a crash.
 - A subprocess acceptance verifies concurrent exclusion and post-crash recovery on Windows. Lease/provider targeted suite: 25 passed; full regression: 440 passed, 10 expected skips. This improves admission safety but does not complete adaptive resource scheduling or cross-host coordination. Weighted score remains unchanged at 69.50%.
 
+## Benchmark-history ownership and privacy (2026-12-24)
+
+- New benchmark runs store the authenticated credential owner in an additive nullable column. The owner is omitted from the returned benchmark representation.
+- Non-admin benchmark list, compare, trend and detail APIs scope results to the caller. Administrators retain cross-owner visibility, and ownerless historical rows remain available for backward-compatible recovery.
+- Added repository/API privacy tests and an idempotent migration-preservation test. Focused benchmark/API/migration suite: 18 passed; full regression: 443 passed, 10 expected skips. Shared operator-managed benchmark definitions and human account-level ownership remain outside this checkpoint. Weighted progress remains 69.50% because no complete weighted criterion was closed.
+
 ## Resume checkpoint
 
 - Reproduced the 147-test snapshot baseline. See the test results below for the current count.

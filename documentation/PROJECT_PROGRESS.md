@@ -8,7 +8,7 @@ Updated: 2026-12-24
 **Current verified estimate:** 69.50% (69.500 weighted points)
 **Remaining:** 30.50% (30.500 weighted points)
 
-Progress summary for this checkpoint: previous **69.50%**, current **69.50%**, remaining **30.50%**. Typed artifact dispatch verifies binary bytes against their digest, supports consent-gated image conversion for declaring adapters, and routes consent-gated audio only through providers declaring transcription support. New workspaces, persistent jobs, and collaboration histories carry private credential-owner attribution; non-admin workspace/job/collaboration routes enforce owner visibility, and administrators retain recovery access. Local inference admission now adds a host-wide cross-process OS lock released on worker exit, preserving the single-call limit across parallel server processes and allowing recovery after process crashes. Legacy ownerless records remain available for recovery, and credential identities are not human accounts. These partial paths do not close complete multimodal transfer, account/ownership lifecycle, or the broader weighted release criteria. Targeted lease/provider tests: **25 passed**; full regression: **440 passed, 10 expected skips**.
+Progress summary for this checkpoint: previous **69.50%**, current **69.50%**, remaining **30.50%**. Typed artifact dispatch verifies binary bytes against their digest, supports consent-gated image conversion for declaring adapters, and routes consent-gated audio only through providers declaring transcription support. New workspaces, persistent jobs, collaboration histories, and benchmark histories carry private credential-owner attribution; non-admin routes filter and conceal other credentials' records, and administrators retain recovery access. Local inference admission now adds a host-wide cross-process OS lock released on worker exit, preserving the single-call limit across parallel server processes and allowing recovery after process crashes. Legacy ownerless records remain available for recovery, and credential identities are not human accounts. These partial paths do not close complete multimodal transfer, account/ownership lifecycle, or the broader weighted release criteria. Targeted benchmark/API/migration tests: **18 passed**; full regression: **443 passed, 10 expected skips**.
 
 Progress summary for this checkpoint: previous **68.50%**, current **69.50%**, remaining **30.50%**. Central ProviderManager admission now queues all local model operations behind the verified one-inference limit, reports queued/working calls, and handles queued stream cancellation without leaking capacity. Allocation prefers an eligible resident model to reuse its loaded state. Full regression: **433 passed, 10 expected skips**; focused resource/provider suite: **38 passed**. Resource automatic idle unloading and adaptive multi-provider concurrency remain incomplete.
 
@@ -132,9 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: `9db841a Serialize local inference across NADS processes`.
-- Latest full regression: **440 passed, 10 expected skips**; latest targeted cross-process lease/provider tests: **25 passed**.
-- Latest documentation checkpoint: `5704763 Update host inference recovery pointers`.
+- Latest implementation checkpoint: pending benchmark ownership checkpoint.
+- Latest full regression: **443 passed, 10 expected skips**; latest targeted benchmark/API/migration tests: **18 passed**.
+- Previous cross-process lease/provider targeted suite: **25 passed**.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 
 ## Known limitations and blockers
