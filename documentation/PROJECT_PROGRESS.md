@@ -86,7 +86,7 @@ Provider-reported request admission, local Ollama streaming/resident-resource re
 ## Latest Git checkpoint
 
 - Latest verified implementation checkpoint: `b7dbfbf Enforce provider reported request limits`; full regression is 374 passed, 10 expected skips. Previous checkpoint `41ace10 Report resident Ollama model resources` remains preserved.
-- Latest documentation checkpoint: pending commit for this provider-admission milestone; previous checkpoint `d8bad92 Record Ollama residency reporting checkpoint`.
+- Latest documentation checkpoint: `fe4ffe4 Document provider admission enforcement`; previous checkpoint `d8bad92 Record Ollama residency reporting checkpoint`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
