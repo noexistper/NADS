@@ -23,6 +23,10 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
         def get(self, model_id):
             return model.model_dump(mode="json") if model_id == model.model_id else None
 
+    class FakeLifecycleRepository:
+        def record_observation(self, model_id, snapshot):
+            return {"event_id": 1, "changed": True}
+
     class FakeProvider:
         provider_name = "private-runtime"
 
@@ -40,6 +44,7 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
     manager._availability["private-runtime"] = (time.monotonic(), True)
     manager._availability_observed_at["private-runtime"] = "2026-12-24T12:00:00+00:00"
     monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", FakeLifecycleRepository())
     monkeypatch.setattr(models_api, "provider_manager", manager)
 
     app = FastAPI()
@@ -57,6 +62,7 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
     assert result["capability_evaluation"]["terrain_forecasting"]["status"] == "verified"
     assert result["execution_readiness"]["state"] == "ready_to_attempt"
     assert result["execution_readiness"]["inference_tested"] is False
+    assert result["history"] == {"event_id": 1, "changed": True}
 
 
 def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
@@ -73,8 +79,13 @@ def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
         def get(self, _model_id):
             return model.model_dump(mode="json")
 
+    class FakeLifecycleRepository:
+        def record_observation(self, model_id, snapshot):
+            return {"event_id": 1, "changed": True}
+
     manager = ProviderManager()
     monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", FakeLifecycleRepository())
     monkeypatch.setattr(models_api, "provider_manager", manager)
 
     app = FastAPI()

@@ -4,9 +4,9 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 42%  
-**Current verified estimate:** 45% (45.38 weighted points)  
-**Remaining:** 55% (54.62 weighted points)
+**Previous checkpoint estimate:** 45%
+**Current verified estimate:** 46% (46.38 weighted points)
+**Remaining:** 54% (53.62 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`.
 
@@ -14,7 +14,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 25%; provenance/duplicate deployment handling 25% | 62.5% | 7.50 |
 | Provider, runtime and plugin connectivity | 10 | common adapter contract 50%; discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; streaming/cancel/resource/rate/usage interoperability 0% | 25% | 2.50 |
-| Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable transitions/recovery 0%; model-specific capability/authorization/resource readiness 25% | 43.75% | 3.50 |
+| Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable transition history with deduplication and paging 50%; model-specific capability/authorization/resource readiness 25% | 56.25% | 4.50 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; validated adapter dispatch/handover/conversion 0% | 50% | 5.00 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted constrained selection/spend/privacy policy 0% | 50% | 4.00 |
@@ -24,9 +24,9 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; resource/financial/audit controls 25% | 43.75% | 2.63 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **45.38%** |
+| **Total** | **100** |  |  | **46.38%** |
 
-Rounded project estimate: **45%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
+Rounded project estimate: **46%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
 
 ## Completed
 
@@ -42,7 +42,7 @@ Rounded project estimate: **45%**. The criterion scores are a consistent estimat
 ## Partially implemented
 
 - Provider/runtime/plugin registration works through existing adapter registries, but trusted package discovery, external-agent contracts, streaming/cancellation dispatch and complete remote resource/rate-limit reports are missing.
-- Lifecycle and health observations are partly process-local; transition/evaluation history and user policies are not fully durable.
+- Model lifecycle changes now persist with restart-safe transition snapshots, deduplication and paged retrieval. Provider/model evaluation evidence and configurable user selection/privacy policy history remain incomplete.
 - I/O contracts and compatibility checks are metadata/preflight only. Artifact persistence and retrieval are in place; adapter format negotiation, user data-sharing policy and model-to-model artifact handover remain.
 - Recommendation and manual choice exist, but configurable persistent provider/privacy policies, spend budgets, pricing and cost reservations do not.
 - Resource admission and local single-inference safety exist; adaptive multi-provider concurrency and residency management remain.
@@ -51,28 +51,28 @@ Rounded project estimate: **45%**. The criterion scores are a consistent estimat
 ## Pending milestones
 
 1. Adapter-mediated artifact dispatch with format negotiation, capability checks, data-sharing authorization and no implicit binary-to-prompt conversion.
-2. Durable lifecycle observations and evaluation history with additive migrations and restart recovery; persist user policy changes and approvals as an auditable timeline.
-3. Persisted local/cloud/provider/privacy selection policy with configurable scope and revocation; per-request external execution authorization is centrally enforced.
+2. Extend durable lifecycle history to provider/model evaluation evidence; add persisted user policy changes and approvals as an auditable timeline.
+3. Persist local/cloud/provider/privacy selection policy with configurable scope and revocation; per-request external execution authorization is centrally enforced.
 4. Provider-specific pricing, request/token usage ledger, reservations and actual/estimated/unknown costs with project/provider budgets.
-6. Trusted explicit plugin mechanism, external-agent interfaces, execution streaming/cancel and provider rate-limit contracts.
-7. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
-8. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
+5. Trusted explicit plugin mechanism, external-agent interfaces, execution streaming/cancel and provider rate-limit contracts.
+6. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
+7. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
 
 ## Current milestone
 
-Adapter-mediated artifact dispatch, durable lifecycle/user-policy history and complete budget/pricing enforcement. Persistent artifact storage and default-deny authorization are implemented and regression-verified; changes are ready for a local checkpoint.
+Durable lifecycle history and user-policy history. Model lifecycle transition recording is verified; evaluation history and persisted configurable policy changes remain. Artifact dispatch and pricing/budget enforcement follow.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
-- Latest targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Latest full regression: **324 passed, 10 expected skips**.
+- Latest targeted lifecycle/database/provider/API/orchestration regression: **60 passed**.
+- Latest full regression: **325 passed, 10 expected skips**.
 - Live integration in this milestone: none run. No paid provider requests or downloads were made.
 - Local Docker/Ollama live verification: not repeated for this checkpoint.
 
 ## Latest Git checkpoint
 
-- Current verified checkpoint: `7dfc00d Add secure artifact storage and provider authorization`.
+- Current verified checkpoint: `7dfc00d Add secure artifact storage and provider authorization`; lifecycle history changes are pending their checkpoint commit.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; working tree was clean after checkpoint creation.
 - No remote push or deployment was performed.
@@ -81,11 +81,11 @@ Adapter-mediated artifact dispatch, durable lifecycle/user-policy history and co
 
 - Artifact format negotiation, adapter dispatch, data-sharing scopes and cross-agent handover are pending.
 - Central per-request authorization is enforced and auditable, but pricing, spend budgets/reservations and provider-policy history remain incomplete; no paid calls were made.
-- Lifecycle transition history and selection policies are not fully persistent.
+- Lifecycle transition history is persistent; model evaluation evidence history and user selection/privacy policy history are not yet implemented.
 - Generic content schemas do not yet validate JSON Schema or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
 - No external blocker prevents deterministic implementation. Live paid-provider validation, external downloads and deployment remain authorization-gated.
 
 ## Production readiness
 
-**Not production-ready.** Significant work remains in artifact ACLs, universal authorization and financial enforcement, trusted plugin boundaries, durable lifecycle/user policy, multimodal dispatch, general workflow recovery, and end-to-end security acceptance.
+**Not production-ready.** Significant work remains in per-user workspace artifact ACLs, spend budget enforcement, trusted plugin boundaries, durable lifecycle/user policy, multimodal dispatch, general workflow recovery, and end-to-end security acceptance.

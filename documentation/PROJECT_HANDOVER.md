@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `7dfc00d` (secure artifact storage and provider authorization). Parent handover checkpoint: `928f405`.
-- Latest full regression: **324 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Persistent artifact storage and central external-execution authorization now pass targeted tests. No live paid-provider calls or downloads were made. The first implementation milestone is committed as `7dfc00d`.
+- Latest committed source checkpoint: `7dfc00d` (secure artifact storage and provider authorization); lifecycle history implementation is pending checkpointing. Parent handover checkpoint: `928f405`.
+- Latest full regression: **325 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
+- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history now has deduplicated persistent events and paged retrieval; targeted lifecycle/database tests passed 60. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -33,7 +33,7 @@ Updated: 2026-12-24
 ## Current task and order
 
 1. Add adapter-mediated typed artifact dispatch, format negotiation and explicit data-sharing scopes; keep storage access workspace-scoped.
-2. Persist lifecycle observations, evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
+2. Persist provider/model evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
 3. Add provider-specific pricing, token/cost ledger, reservations and persisted spend budgets. The central explicit paid-provider authorization gate is already enforced on execution entry points and records decisions in execution history.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.

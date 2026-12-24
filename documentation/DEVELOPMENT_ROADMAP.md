@@ -27,6 +27,12 @@ Since the 317-pass checkpoint, persistent artifact storage and centralized exter
 
 Verification: 124 targeted tests passed; full regression is **324 passed, 10 expected skips**. No live paid calls, model/image downloads, or deployments were performed. Adapter-level artifact dispatch, data-sharing policy, durable lifecycle/policy timelines, provider pricing, spend reservations, and budget-backed cost enforcement remain incomplete. The weighted estimate and criterion scores are maintained in `PROJECT_PROGRESS.md`; current estimate is **45%** (45.38/100).
 
+
+
+## Lifecycle history milestone (2026-12-24)
+
+Model lifecycle snapshots now append durable state-transition events to an additive SQLite table. Repeated identical observations are deduplicated using a stable snapshot fingerprint, and a paged history endpoint returns prior states. The snapshot API continues to use cached provider connectivity and does not make network probes or inference calls. The repository tests verify persistence, transition detection and ordering. Full regression: **325 passed, 10 expected skips**. Evaluation evidence history and configurable user selection/privacy policy history remain outstanding.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

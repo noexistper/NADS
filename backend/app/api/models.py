@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
+from app.database.model_lifecycle_repository import model_lifecycle_repository
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.intelligence.io_compatibility import io_compatibility_evaluator
@@ -43,7 +44,7 @@ async def get_local_models():
 
     models = await provider.discover_models()
 
-    return {
+    snapshot = {
         "connected": True,
         "provider": "ollama",
         "model_count": len(models),
@@ -192,7 +193,7 @@ async def get_model_lifecycle(model_id: str):
         readiness = "ready_to_attempt"
         reason = "Provider connectivity and configuration are available; model inference has not been tested here."
 
-    return {
+    snapshot = {
         "model_id": model.model_id,
         "snapshot_at": observed_at,
         "discovery": {
@@ -228,6 +229,21 @@ async def get_model_lifecycle(model_id: str):
             "paid_usage_authorized": False,
         },
     }
+    event = model_lifecycle_repository.record_observation(model.model_id, snapshot)
+    snapshot["history"] = event
+    return snapshot
+
+
+@router.get("/{model_id:path}/lifecycle/history")
+def get_model_lifecycle_history(
+    model_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    before_id: int | None = Query(default=None, ge=1),
+):
+    if model_repository.get(model_id) is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    events = model_lifecycle_repository.list_for_model(model_id, limit, before_id)
+    return {"model_id": model_id, "count": len(events), "events": events}
 
 
 @router.get("/{model_id:path}/io-compatibility")
