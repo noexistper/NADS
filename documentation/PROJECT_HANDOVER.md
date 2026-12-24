@@ -1,5 +1,12 @@
 # NADS Project Handover
 
+## Verified release work at 59509a4
+
+Typed team recommendations respect pinned stages, observed connectivity, user policy, resource eligibility, benchmark category, price and latency. Deterministic acceptance exercised text to vectors to two independent source artifacts to Markdown. Reference mismatch and conflicting branches blocked forwarding. No live media provider was used.
+
+Previous **74.500%**, verified **76.875%**, remaining **23.125%**. Implementation `59509a4`. 463 passed, 10 opt-in skips. Browser and live integration evidence still pending for this revision.
+
+
 ## Verified release work at 1701af2
 
 Named operators retain project ownership on credential rotation. Project restrictions and scoped reservations are enforced before dispatch. Paused projects block further calls. The trusted legacy deployment operator retains history audit access. Queued priorities, per-stage telemetry and project filtering are available. Browser acceptance is pending.
