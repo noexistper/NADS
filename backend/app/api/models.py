@@ -6,6 +6,7 @@ from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
+from app.intelligence.io_compatibility import io_compatibility_evaluator
 from app.providers import provider_manager
 from app.schemas.model import (
     CustomModelRegistration,
@@ -118,6 +119,8 @@ async def register_custom_model(request: CustomModelRegistration):
         metadata=ModelMetadata(
             input_formats=request.input_formats,
             output_formats=request.output_formats,
+            input_contracts=request.input_contracts,
+            output_contracts=request.output_contracts,
         ),
         api_endpoint=request.api_endpoint,
         tags=["custom", "chat-completions"],
@@ -225,6 +228,35 @@ async def get_model_lifecycle(model_id: str):
             "paid_usage_authorized": False,
         },
     }
+
+
+@router.get("/{model_id:path}/io-compatibility")
+async def check_model_io_compatibility(
+    model_id: str,
+    input_format: list[str] | None = Query(default=None),
+    output_format: list[str] | None = Query(default=None),
+):
+    stored = model_repository.get(model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    try:
+        model = ModelRecord.model_validate(stored)
+    except Exception as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Stored model record is not valid for compatibility evaluation.",
+        ) from error
+    requested_inputs = input_format or []
+    requested_outputs = output_format or []
+    if len(requested_inputs) > 32 or len(requested_outputs) > 32:
+        raise HTTPException(status_code=422, detail="At most 32 formats per direction are allowed.")
+    if any(not value.strip() or len(value) > 120 for value in requested_inputs + requested_outputs):
+        raise HTTPException(status_code=422, detail="Format labels must contain 1 to 120 characters.")
+    return io_compatibility_evaluator.evaluate(
+        model,
+        input_formats=requested_inputs,
+        output_formats=requested_outputs,
+    )
 
 
 # Individual model lookup.

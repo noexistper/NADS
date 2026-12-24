@@ -190,6 +190,14 @@ def test_custom_model_registration_preserves_open_capability_and_io_labels(monke
             },
             "input_formats": ["text", "spatial_tensor/v2"],
             "output_formats": ["trajectory/v1", "structured-data"],
+            "input_contracts": [
+                {
+                    "format": "spatial_tensor/v2",
+                    "media_type": "application/vnd.lab.spatial+json",
+                    "version": "2",
+                    "supports_artifact_reference": True,
+                }
+            ],
         },
     )
 
@@ -199,6 +207,8 @@ def test_custom_model_registration_preserves_open_capability_and_io_labels(monke
     assert model.capability_evidence["robotics_navigation"] == "declared"
     assert model.metadata.input_formats == ["text", "spatial_tensor/v2"]
     assert model.metadata.output_formats == ["trajectory/v1", "structured-data"]
+    assert model.metadata.input_contracts[0].version == "2"
+    assert model.metadata.input_contracts[0].supports_artifact_reference is True
 
 
 def test_custom_model_registration_rejects_remote_http_and_query_tokens(

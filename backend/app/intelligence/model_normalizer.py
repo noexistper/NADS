@@ -178,6 +178,8 @@ class UniversalModelNormalizer:
             licence=item.get("licence") or item.get("license"),
             input_formats=item.get("input_formats") or [],
             output_formats=item.get("output_formats") or [],
+            input_contracts=item.get("input_contracts") or [],
+            output_contracts=item.get("output_contracts") or [],
         )
 
         reserved_fields = {
@@ -196,6 +198,8 @@ class UniversalModelNormalizer:
             "license",
             "input_formats",
             "output_formats",
+            "input_contracts",
+            "output_contracts",
             "api_endpoint",
             "cost_per_million_input_tokens",
             "cost_per_million_output_tokens",

@@ -19,6 +19,7 @@ NADS is a general-purpose Intelligent AI Model Management and Orchestration Plat
 | Universal schema and extensibility | Partial: the persistent registry and `ProviderManager.register` are dynamic, and input/output format labels are preserved. Capability fields and provider type labels were previously closed vocabularies. | Keep capability definitions open, support plugin/entry-point discovery with an explicit trust boundary, add generic typed execution envelopes and runtime/external-agent adapter contracts. |
 | Independent lifecycle | Partial: provider auth/configuration, health, explicit discovery results, inventory status, capability evidence, and adapter readiness are separately reported. | Persist model-level lifecycle transitions and add user policy, resource residency, task assignment and execution histories as independent dimensions. |
 | Adapter contract | Partial: a common contract reports protocol identity, registered operations and declared optional support. | Implement execution dispatch for streaming/cancellation and standardized resource, usage, pricing, authentication and external-agent protocols; validate claims against operations. |
+| Generic I/O and artifacts | Partial: open typed format declarations, compatibility preflight and bounded input/output envelope schemas exist. | Add adapter execution dispatch, JSON Schema validation, secure persistent artifact store/ACL/hash verification and safe handover/conversion. |
 
 ## Architecture direction
 
@@ -118,7 +119,7 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 
 ## Current task
 
-- Continue universal registry and execution-readiness work: lifecycle snapshots and adapter contracts exist; next add versioned generic input/output contracts and safe artifact references, then persisted user policies and lifecycle evidence.
+- Continue universal registry and execution-readiness work: typed I/O schemas and compatibility preflight exist; next add safe artifact storage/dispatch and persist lifecycle evidence and user policies.
 - Preserve one local inference at a time and no paid provider calls unless explicitly authorized.
 
 ## Latest progress checkpoint (2026-12-24)
@@ -163,6 +164,14 @@ Dependencies: lifecycle/readiness and connector contracts underpin recommendatio
 - Dashboard users can constrain provider type, inspect a recommendation, and explicitly confirm execution. Editing the objective or constraints clears the pending recommendation.
 - This is per-request recommendation/confirmation, not a persisted automatic-selection policy or financial authorization system. Cloud execution still requires an explicit operator execution request; universal spend-policy enforcement remains open.
 - Targeted orchestration/dashboard/security suite: 25 passed. Full regression: 313 passed, 10 expected skips. The recommendation POST preserves the existing operator-scope security rule.
+
+## Generic I/O contract checkpoint (2026-12-24)
+
+- Added open-vocabulary format contract metadata with optional version, media type, declared schema, byte limit and artifact-reference support. Existing input/output format fields remain compatible and persist through existing JSON metadata storage.
+- Added bounded versioned content-envelope schemas for inline JSON data and opaque artifact references. Inline payloads are limited to 1 MB; references carry SHA-256, size, type, format and provenance metadata. A reference is not an access grant.
+- Added a model I/O compatibility preflight route that distinguishes exact declared compatibility, incompatibility, unknown declarations and unrequested directions. It performs no inference and no schema validation.
+- Persistent artifact storage, ACLs, hash verification on retrieval, format conversion, schema validation and universal adapter dispatch remain incomplete.
+- Targeted I/O/lifecycle/custom persistence suite: 28 passed. Full regression: 317 passed, 10 expected skips.
 
 ## Resume checkpoint
 

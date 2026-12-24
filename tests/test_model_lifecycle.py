@@ -3,7 +3,8 @@ from fastapi.testclient import TestClient
 
 import app.api.models as models_api
 from app.providers.provider_manager import ProviderManager
-from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
+from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
+from app.schemas.content import IOFormatContract
 
 
 def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monkeypatch):
@@ -86,5 +87,43 @@ def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
     assert response.status_code == 200
     assert response.json()["execution_readiness"]["state"] == "adapter_missing"
     assert response.json()["authentication"]["state"] == "adapter_missing"
+
+
+def test_model_io_compatibility_route_reports_unknown_and_incompatible(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-test-key")
+    model = ModelRecord(
+        model_id="private:model-r17",
+        name="Private Model R17",
+        provider="private-runtime",
+        provider_type="future-runtime",
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(format="spatial_tensor/v2")],
+        ),
+    )
+
+    class FakeRepository:
+        def get(self, _model_id):
+            return model.model_dump(mode="json")
+
+    monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    app = FastAPI()
+    app.include_router(models_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer lifecycle-test-key"}
+    compatible = client.get(
+        f"/api/v1/models/{model.model_id}/io-compatibility",
+        params={"input_format": "spatial_tensor/v2"},
+        headers=headers,
+    )
+    incompatible = client.get(
+        f"/api/v1/models/{model.model_id}/io-compatibility",
+        params={"input_format": "application/pdf"},
+        headers=headers,
+    )
+
+    assert compatible.status_code == 200
+    assert compatible.json()["state"] == "compatible"
+    assert incompatible.status_code == 200
+    assert incompatible.json()["state"] == "incompatible"
 import time
 

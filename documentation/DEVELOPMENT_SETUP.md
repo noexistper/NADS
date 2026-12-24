@@ -83,6 +83,8 @@ Execution requests can incur provider usage charges when configured cloud provid
 
 `POST /api/v1/agents/recommend` performs deterministic team selection without inference and returns roles, model/provider identities and allocation evidence. Review the result, then explicitly submit the selected `agents` to `/api/v1/agents/collaborate` to confirm execution. It accepts open-vocabulary `required_capabilities`, provider-type and context constraints. The dashboard exposes separate Recommend and Confirm actions; editing the objective or constraints clears a pending recommendation. This is confirmation for one collaboration, not a persistent spending authorization policy.
 
+Model input/output metadata accepts arbitrary format labels and optional versioned `input_contracts` / `output_contracts` with media type, schema declaration, byte limit and artifact-reference support. `GET /api/v1/models/{model_id}/io-compatibility?input_format=<label>&output_format=<label>` compares exact declared labels and reports `compatible`, `incompatible`, `unknown`, or `not_requested`. It does not validate the declared schema or invoke the model. Universal content envelopes support bounded JSON inline data and opaque artifact references; persistent artifact storage, authorization, hash verification, conversion and adapter dispatch are not implemented yet.
+
 `GET /api/v1/benchmarks/trends?model_id=<id>&category=reasoning` returns up to 20 category scores in chronological order for one model. Supported categories are `reasoning`, `coding`, and `summarisation`.
 
 `GET /api/v1/alerts/` and `GET /api/v1/change-history/` accept `limit` and `offset` for stable paging through retained records. NADS currently does not automatically prune alert or change-event history.

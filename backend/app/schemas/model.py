@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator
 from app.security.custom_endpoint import validate_custom_api_endpoint
+from app.schemas.content import IOFormatContract
 
 
 class ProviderType(str, Enum):
@@ -45,6 +46,8 @@ class ModelMetadata(BaseModel):
     licence: Optional[str] = None
     input_formats: list[str] = Field(default_factory=list)
     output_formats: list[str] = Field(default_factory=list)
+    input_contracts: list[IOFormatContract] = Field(default_factory=list)
+    output_contracts: list[IOFormatContract] = Field(default_factory=list)
 
 
 class ModelRecord(BaseModel):
@@ -94,6 +97,8 @@ class CustomModelRegistration(BaseModel):
     capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
     input_formats: list[str] = Field(default_factory=list, max_length=40)
     output_formats: list[str] = Field(default_factory=list, max_length=40)
+    input_contracts: list[IOFormatContract] = Field(default_factory=list, max_length=40)
+    output_contracts: list[IOFormatContract] = Field(default_factory=list, max_length=40)
 
     @field_validator("model_id")
     @classmethod
