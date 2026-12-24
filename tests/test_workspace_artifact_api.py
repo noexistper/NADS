@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 import app.api.workspaces as workspace_api
 from app.schemas.content import ArtifactReference
+from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
 from app.workspaces.service import WorkspaceNotFoundError
 
 
@@ -121,3 +122,49 @@ def test_workspace_artifact_retrieval_requires_operator_role(monkeypatch):
         headers={"Authorization": "Bearer artifact-reader-key"},
     )
     assert response.status_code == 403
+
+
+def test_workspace_artifact_dispatch_forwards_two_explicit_approval_flags(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-admin-key")
+    workspace_id = "c" * 32
+    model = ModelRecord(
+        model_id="private:model-r17", name="R17", provider="private",
+        provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(input_formats=["text/plain"], output_formats=["text/plain"]),
+    )
+
+    class FakeWorkspaceService:
+        def get(self, requested):
+            assert requested == workspace_id
+            return {"workspace_id": requested}
+
+    class FakeModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class FakeDispatchService:
+        async def dispatch(self, **kwargs):
+            self.kwargs = kwargs
+            return {"success": True}
+
+    dispatch = FakeDispatchService()
+    monkeypatch.setattr(workspace_api, "workspace_service", FakeWorkspaceService())
+    monkeypatch.setattr(workspace_api, "model_repository", FakeModelRepository())
+    monkeypatch.setattr(workspace_api, "artifact_dispatch_service", dispatch)
+    response = make_client().post(
+        f"/api/v1/workspaces/{workspace_id}/artifacts/dispatch",
+        headers={"Authorization": "Bearer artifact-admin-key"},
+        json={
+            "model_id": model.model_id,
+            "input": {"parts": [{
+                "content_kind": "text", "format": "text/plain", "inline_data": "task data",
+            }]},
+            "data_sharing_authorized": True,
+            "paid_execution_authorized": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert dispatch.kwargs["data_sharing_authorized"] is True
+    assert dispatch.kwargs["paid_execution_authorized"] is True

@@ -131,7 +131,8 @@ class ArtifactRepository:
                     "media_type": row.media_type,
                     "format": row.format,
                     "provenance": json.loads(row.provenance_json),
-                    "created_at": row.created_at.isoformat(),
+                    "created_at": row.created_at.replace(tzinfo=timezone.utc).isoformat()
+                    if row.created_at.tzinfo is None else row.created_at.isoformat(),
                 }
                 for row in rows
             ]

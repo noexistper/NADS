@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `a33db1b` (provider execution cost accounting). Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
-- Latest full regression: **328 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs now persist in execution history; targeted accounting tests passed 17. No live paid-provider calls or downloads were made.
+- Latest committed source checkpoint before this milestone: `73ff766` (financial accounting verification); artifact dispatch changes are pending checkpointing. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest full regression: **333 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
+- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path now validates contracts and consent and stores opaque output refs; targeted dispatch tests passed 15. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -32,7 +32,7 @@ Updated: 2026-12-24
 
 ## Current task and order
 
-1. Add adapter-mediated typed artifact dispatch, format negotiation and explicit data-sharing scopes; keep storage access workspace-scoped.
+1. Extend the verified text/plain artifact dispatch to other explicitly supported formats, schema validation, and multi-model handover without implicit binary conversion.
 2. Persist provider/model evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
 3. Add persistent spend-budget reservations, cross-project/provider cost aggregation and dashboard visibility. Pricing configuration and per-execution cost provenance now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.

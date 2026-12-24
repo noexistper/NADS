@@ -18,6 +18,7 @@ from starlette.responses import Response
 from app.database.agent_job_repository import agent_job_repository
 from app.database.development_session_repository import development_session_repository
 from app.database.dependency_environment_repository import dependency_environment_repository
+from app.database.model_repository import model_repository
 from app.database.artifact_repository import (
     ArtifactIntegrityError,
     MAX_ARTIFACT_BYTES,
@@ -29,6 +30,11 @@ from app.security.api_key import require_api_key, require_operator
 from app.workspaces.repair import propose_tested_repair
 from app.workspaces.delivery import build_delivery_report
 from app.workspaces.context import WorkspaceContextRetriever
+from app.workspaces.artifact_dispatch import (
+    ArtifactDataSharingDenied,
+    ArtifactDispatchError,
+    ArtifactDispatchService,
+)
 from app.workspaces.git import WorkspaceGitService
 from app.workspaces.dependencies import dependency_manager
 from app.workspaces.service import (
@@ -38,6 +44,8 @@ from app.workspaces.service import (
 )
 from app.workspaces.test_runner import TestRunnerUnavailable, workspace_test_runner
 from app.workspaces.runtime_registry import RuntimeRegistry
+from app.schemas.content import UniversalInputEnvelope
+from app.schemas.model import ModelRecord
 
 
 router = APIRouter(
@@ -46,6 +54,7 @@ router = APIRouter(
     dependencies=[Depends(require_api_key)],
 )
 workspace_context_retriever = WorkspaceContextRetriever()
+artifact_dispatch_service = ArtifactDispatchService(artifact_repository, provider_manager)
 agent_job_worker = None
 
 
@@ -82,6 +91,17 @@ class WorkspaceArtifactUploadRequest(BaseModel):
         if not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", value):
             raise ValueError("media_type must be a simple type/subtype value.")
         return value
+
+
+class WorkspaceArtifactDispatchRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    model_id: str = Field(min_length=1, max_length=512)
+    input: UniversalInputEnvelope
+    instructions: str | None = Field(default=None, max_length=20000)
+    max_output_tokens: int = Field(default=2048, ge=1, le=8000)
+    data_sharing_authorized: bool = False
+    paid_execution_authorized: bool = False
 
 
 class WorkspaceFileChangeProposalRequest(BaseModel):
@@ -1832,6 +1852,43 @@ def download_workspace_artifact(workspace_id: str, artifact_id: str):
             "X-NADS-Artifact-Format": artifact["format"],
         },
     )
+
+
+@router.post(
+    "/{workspace_id}/artifacts/dispatch",
+    dependencies=[Depends(require_operator)],
+)
+async def dispatch_workspace_artifact(
+    workspace_id: str,
+    request: WorkspaceArtifactDispatchRequest,
+):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    stored = model_repository.get(request.model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Model not found.")
+    try:
+        model = ModelRecord.model_validate(stored)
+    except Exception as error:
+        raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+    try:
+        return await artifact_dispatch_service.dispatch(
+            workspace_id=workspace_id,
+            model=model,
+            envelope=request.input,
+            instructions=request.instructions,
+            max_output_tokens=request.max_output_tokens,
+            data_sharing_authorized=request.data_sharing_authorized,
+            paid_execution_authorized=request.paid_execution_authorized,
+        )
+    except ArtifactDataSharingDenied as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ArtifactDispatchError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/{workspace_id}")
