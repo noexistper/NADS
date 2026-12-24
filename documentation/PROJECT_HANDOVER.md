@@ -5,7 +5,7 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `41a2621` (lifecycle verification documentation); pricing/accounting changes are pending checkpointing. Lifecycle code is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest committed source checkpoint: `a33db1b` (provider execution cost accounting). Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
 - Latest full regression: **328 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs now persist in execution history; targeted accounting tests passed 17. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.

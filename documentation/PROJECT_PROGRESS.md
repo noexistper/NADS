@@ -73,7 +73,7 @@ Per-model pricing and execution cost accounting. Reported, estimated, local-fee 
 
 ## Latest Git checkpoint
 
-- Current committed checkpoint before this milestone: `41a2621 Record lifecycle history verification`; pricing/accounting changes are pending checkpointing.
+- Current verified checkpoint: `a33db1b Account provider execution costs`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
