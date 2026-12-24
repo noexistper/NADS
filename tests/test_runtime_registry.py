@@ -64,6 +64,75 @@ def test_unconfigured_or_mutable_runtime_images_fail_closed(language, variable):
         RuntimeRegistry({}).resolve(language)
 
 
+def test_runtime_registry_loads_only_trusted_extension_specs_without_fixed_language_names():
+    extension = {
+        "extension_id": "runtime-private-lang-v1", "kind": "runtime", "state": "trusted",
+        "metadata": {
+            "language": "private-lang", "image": IMAGE,
+            "source_suffixes": [".plx"], "test_suffixes": [".spec.plx"],
+            "manifest_files": ["Project.plx"],
+            "test_command": ["plx-test", "--offline"],
+            "memory_mb": 384, "timeout_seconds": 75, "scratch_mb": 48,
+        },
+    }
+    runtime = RuntimeRegistry({}, trusted_extensions=[extension]).resolve("PRIVATE-LANG")
+    assert runtime.image == IMAGE
+    assert runtime.source_suffixes == (".plx",)
+    assert runtime.test_command == ("plx-test", "--offline")
+    assert runtime.memory_mb == 384
+    assert "private-lang" not in RuntimeRegistry({}).names()
+
+
+def test_workspace_snapshot_selects_only_registered_custom_runtime_files(monkeypatch, tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace_id = service.create("Private language runtime")["workspace_id"]
+    service.write_file(workspace_id, "Project.plx", "name = 'private'\n")
+    service.write_file(workspace_id, "src/main.plx", "main()\n")
+    service.write_file(workspace_id, "tests/main.spec.plx", "assert main()\n")
+    service.write_file(workspace_id, "ignored.py", "raise RuntimeError()\n")
+    extension = {
+        "extension_id": "runtime-private-lang-v1", "kind": "runtime", "state": "trusted",
+        "metadata": {
+            "language": "private-lang", "image": IMAGE,
+            "source_suffixes": [".plx"], "test_suffixes": [".spec.plx"],
+            "manifest_files": ["Project.plx"], "test_command": ["plx-test"],
+        },
+    }
+    runner = WorkspaceTestRunner()
+    monkeypatch.setattr(runner, "_runtime_registry", lambda: RuntimeRegistry({}, [extension]))
+    snapshot = runner.snapshot(
+        service, workspace_id,
+        ["Project.plx", "src/main.plx", "tests/main.spec.plx"],
+        "private-lang",
+    )
+    with tarfile.open(fileobj=BytesIO(snapshot), mode="r:") as archive:
+        assert archive.getnames() == ["Project.plx", "src/main.plx", "tests/main.spec.plx"]
+    with pytest.raises(ValueError):
+        runner.snapshot(service, workspace_id, ["ignored.py"], "private-lang")
+
+
+def test_lifecycle_plan_inference_and_path_selection_accept_unknown_trusted_runtime():
+    extension = {
+        "extension_id": "runtime-private-plan-v1", "kind": "runtime", "state": "trusted",
+        "metadata": {
+            "language": "private-lang", "image": IMAGE,
+            "source_suffixes": [".plx"], "test_suffixes": [".spec.plx"],
+            "manifest_files": ["Project.plx"], "test_command": ["plx-test"],
+        },
+    }
+    registry = RuntimeRegistry({}, [extension])
+    tasks = [
+        DevelopmentTaskSpec(task_id="implementation", title="Implement", task_type="implementation",
+                            target_paths=["Project.plx", "src/main.plx"]),
+        DevelopmentTaskSpec(task_id="test", title="Test", task_type="isolated_test",
+                            target_paths=["tests/main.spec.plx"]),
+    ]
+    assert _infer_runtime([path for task in tasks for path in task.target_paths], registry) == "private-lang"
+    selected_tests, selected_sources = _derive_execution_paths(tasks, registry)
+    assert selected_tests == ["src/main.plx", "tests/main.spec.plx", "Project.plx"]
+    assert selected_sources == ["src/main.plx"]
+
+
 def test_javascript_snapshot_accepts_test_and_source_files_but_rejects_traversal(monkeypatch, tmp_path):
     monkeypatch.setenv("NADS_WORKSPACE_NODE_IMAGE", IMAGE)
     service = WorkspaceService(tmp_path)

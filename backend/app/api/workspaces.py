@@ -168,7 +168,7 @@ class ProposedProject(BaseModel):
 
 
 class WorkspaceTestRequest(BaseModel):
-    language: Literal["python", "javascript", "typescript", "rust"] = "python"
+    language: str = Field(default="python", min_length=1, max_length=40)
     paths: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(
         min_length=1, max_length=100,
     )
@@ -238,7 +238,7 @@ class DevelopmentBudgetRequest(BaseModel):
 class DevelopmentSessionAutoRunRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
-    language: Literal["auto", "python", "javascript", "typescript", "rust"] = "auto"
+    language: str = Field(default="auto", min_length=1, max_length=40)
     test_paths: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(default_factory=list, max_length=100)
     source_paths: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(default_factory=list, max_length=10)
     dependency_environment_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
@@ -589,34 +589,41 @@ def create_development_session(workspace_id: str, request: DevelopmentSessionCre
     )
 
 
-def _infer_runtime(paths: list[str]) -> str:
+def _infer_runtime(paths: list[str], runtime_registry: RuntimeRegistry | None = None) -> str:
     values = {path.casefold() for path in paths}
-    languages = set()
-    if "cargo.toml" in values or any(path.endswith(".rs") for path in values):
-        languages.add("rust")
-    if any(path.endswith((".ts", ".mts", ".cts")) for path in values):
-        languages.add("typescript")
-        languages.discard("javascript")
-    if any(path.endswith((".js", ".mjs", ".cjs")) for path in values):
-        languages.add("javascript")
-    if any(path.endswith(".py") for path in values):
-        languages.add("python")
+    source_languages = set()
+    manifest_languages = set()
+    registry = runtime_registry or RuntimeRegistry()
+    for language in registry.names():
+        spec = registry.definition(language)
+        if spec is None:
+            continue
+        if any(path.endswith(tuple(suffix.casefold() for suffix in spec.source_suffixes)) for path in values):
+            source_languages.add(language)
+        if any(path.rsplit("/", 1)[-1] in {item.casefold() for item in spec.manifest_files} for path in values):
+            manifest_languages.add(language)
+    languages = source_languages or manifest_languages
+    if not source_languages and {"javascript", "typescript"}.issubset(languages):
+        languages.discard("typescript")
     if len(languages) > 1:
         raise ValueError("One lifecycle session must use a single project runtime.")
     return next(iter(languages), "python")
 
 
-def _derive_execution_paths(tasks: list[DevelopmentTaskSpec]) -> tuple[list[str], list[str]]:
+def _derive_execution_paths(
+    tasks: list[DevelopmentTaskSpec], runtime_registry: RuntimeRegistry | None = None,
+) -> tuple[list[str], list[str]]:
     targets = [path for task in tasks for path in task.target_paths]
-    language = _infer_runtime(targets)
+    registry = runtime_registry or RuntimeRegistry()
+    language = _infer_runtime(targets, registry)
+    runtime = registry.definition(language)
+    if runtime is None:
+        raise ValueError("No registered runtime matches project files.")
     if language == "rust":
         source_paths = list(dict.fromkeys(path for path in targets if path.casefold().endswith(".rs")))[:10]
         test_paths = [path for path in ("Cargo.toml", "Cargo.lock", *source_paths) if path in targets]
         return list(dict.fromkeys(test_paths)), source_paths
-    suffixes = {
-        "python": (".py",), "javascript": (".js", ".mjs", ".cjs"),
-        "typescript": (".ts", ".mts", ".cts"),
-    }[language]
+    suffixes = runtime.source_suffixes
     if language == "python":
         test_suffixes = (".py",)
         is_test = lambda path: (
@@ -625,24 +632,26 @@ def _derive_execution_paths(tasks: list[DevelopmentTaskSpec]) -> tuple[list[str]
             and path.casefold().endswith(test_suffixes)
         )
     else:
-        test_suffixes = {
-            "javascript": (".test.js", ".spec.js", ".test.mjs", ".spec.mjs", ".test.cjs", ".spec.cjs"),
-            "typescript": (".test.ts", ".spec.ts", ".test.mts", ".spec.mts", ".test.cts", ".spec.cts"),
-        }[language]
+        test_suffixes = runtime.test_suffixes
         is_test = lambda path: path.casefold().endswith(test_suffixes)
     unit_tests = [path for path in targets if is_test(path)]
     implementation_targets = list(dict.fromkeys(
         path for task in tasks if task.task_type in {"implementation", "file_generation"}
         for path in task.target_paths
     ))
-    manifests = [path for path in targets if path in {"package.json", "Cargo.toml", "Cargo.lock"}]
+    manifest_names = {item.casefold() for item in runtime.manifest_files}
+    manifests = [path for path in targets if path.rsplit("/", 1)[-1].casefold() in manifest_names]
     source_paths = [path for path in implementation_targets
-                    if path.casefold().endswith(suffixes) and path not in unit_tests][:10]
+                    if path.casefold().endswith(suffixes)
+                    and path.rsplit("/", 1)[-1].casefold() not in manifest_names
+                    and path not in unit_tests][:10]
     selected = [*source_paths, *unit_tests, *manifests]
     return list(dict.fromkeys(selected)), source_paths
 
 
-def _validate_lifecycle_plan(plan: DevelopmentSessionCreateRequest) -> None:
+def _validate_lifecycle_plan(
+    plan: DevelopmentSessionCreateRequest, runtime_registry: RuntimeRegistry | None = None,
+) -> None:
     types = {task.task_type for task in plan.tasks}
     required_types = {"requirements_analysis", "architecture", "isolated_test", "debug_repair",
                       "requirement_validation"}
@@ -653,9 +662,22 @@ def _validate_lifecycle_plan(plan: DevelopmentSessionCreateRequest) -> None:
         raise ValueError(f"Plan is missing lifecycle task types: {', '.join(sorted(missing))}.")
     if "documentation" not in types and "delivery" not in types:
         raise ValueError("Plan must include documentation or delivery.")
-    test_paths, source_paths = _derive_execution_paths(plan.tasks)
-    language = _infer_runtime([path for task in plan.tasks for path in task.target_paths])
-    if language != "rust" and not any(path in test_paths and path.casefold().startswith("tests/") for path in test_paths):
+    registry = runtime_registry or RuntimeRegistry()
+    test_paths, source_paths = _derive_execution_paths(plan.tasks, registry)
+    language = _infer_runtime([path for task in plan.tasks for path in task.target_paths], registry)
+    runtime = registry.definition(language)
+    has_test_target = bool(test_paths) and (
+        (language == "rust" and "Cargo.toml" in test_paths and bool(source_paths))
+        or (language == "python" and any(
+            path.casefold().startswith("tests/")
+            and path.rsplit("/", 1)[-1].casefold().startswith("test")
+            and path.casefold().endswith(".py") for path in test_paths
+        ))
+        or (language not in {"python", "rust"} and runtime is not None and any(
+            path.casefold().endswith(runtime.test_suffixes) for path in test_paths
+        ))
+    )
+    if not has_test_target:
         raise ValueError(f"Plan must declare at least one isolated {language} test target path.")
     if not source_paths:
         raise ValueError("Plan must declare at least one implementation source target path.")
@@ -794,7 +816,9 @@ def _check_generated_target_paths(generated: dict) -> None:
                 raise ValueError(f"Planner target must name a file, not a directory: {path[:120]}.")
 
 
-def _complete_incomplete_lifecycle_plan(plan: DevelopmentSessionCreateRequest) -> DevelopmentSessionCreateRequest:
+def _complete_incomplete_lifecycle_plan(
+    plan: DevelopmentSessionCreateRequest, runtime_registry: RuntimeRegistry | None = None,
+) -> DevelopmentSessionCreateRequest:
     data = plan.model_dump()
     tasks = data["tasks"]
     types = {task["task_type"] for task in tasks}
@@ -830,7 +854,9 @@ def _complete_incomplete_lifecycle_plan(plan: DevelopmentSessionCreateRequest) -
     tests[0]["depends_on"] = list(dict.fromkeys([*tests[0]["depends_on"],
                                                   *[task["task_id"] for task in code_tasks]]))
     implementation_targets = {path.casefold() for task in code_tasks for path in task["target_paths"]}
-    runtime_paths, _ = _derive_execution_paths([DevelopmentTaskSpec.model_validate(task) for task in tasks])
+    runtime_paths, _ = _derive_execution_paths(
+        [DevelopmentTaskSpec.model_validate(task) for task in tasks], runtime_registry,
+    )
     test_file_targets = [path for path in runtime_paths if path.casefold() not in implementation_targets]
     if test_file_targets and code_tasks:
         code_tasks[0]["target_paths"] = list(dict.fromkeys([*code_tasks[0]["target_paths"], *test_file_targets]))
@@ -847,7 +873,9 @@ def _complete_incomplete_lifecycle_plan(plan: DevelopmentSessionCreateRequest) -
     first_test = tests[0]
     repair = repair_tasks[0]
     repair["depends_on"] = [first_test["task_id"]]
-    _, repairable_paths = _derive_execution_paths([DevelopmentTaskSpec.model_validate(task) for task in tasks])
+    _, repairable_paths = _derive_execution_paths(
+        [DevelopmentTaskSpec.model_validate(task) for task in tasks], runtime_registry,
+    )
     repairable = {path.casefold() for path in repairable_paths}
     repair_targets = list(dict.fromkeys(
         [path for path in repair.get("target_paths", []) if path.casefold() in repairable]
@@ -962,7 +990,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
                      "estimated_tokens_reserved": 0,
                      "api_cost_usd": 0.0 if request.provider.casefold() == "ollama" else None,
                      "cost_basis": "known_local_api_fee" if request.provider.casefold() == "ollama" else "unknown"}
-    runtime_registry = RuntimeRegistry()
+    runtime_registry = workspace_test_runner._runtime_registry()
     runtime_status = {}
     for language in runtime_registry.names():
         try:
@@ -1038,7 +1066,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             candidate = DevelopmentSessionCreateRequest.model_validate(generated)
             if len(candidate.tasks) > 10:
                 raise ValueError("A generated development plan may contain at most ten tasks.")
-            _validate_lifecycle_plan(candidate)
+            _validate_lifecycle_plan(candidate, runtime_registry)
             plan = candidate
             break
         except ProviderExecutionNotAuthorized as error:
@@ -1047,8 +1075,8 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             last_error = str(error)
             if attempt == 1 and candidate is not None:
                 try:
-                    repaired = _complete_incomplete_lifecycle_plan(candidate)
-                    _validate_lifecycle_plan(repaired)
+                    repaired = _complete_incomplete_lifecycle_plan(candidate, runtime_registry)
+                    _validate_lifecycle_plan(repaired, runtime_registry)
                     plan = repaired
                     deterministic_repair_applied = True
                     break
@@ -1061,8 +1089,8 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
         )
 
     if request.auto_run:
-        test_paths, source_paths = _derive_execution_paths(plan.tasks)
-        language = _infer_runtime([path for task in plan.tasks for path in task.target_paths])
+        test_paths, source_paths = _derive_execution_paths(plan.tasks, runtime_registry)
+        language = _infer_runtime([path for task in plan.tasks for path in task.target_paths], runtime_registry)
         try:
             workspace_test_runner.settings() if language == "python" else workspace_test_runner.settings(language)
         except TestRunnerUnavailable as error:
@@ -1177,17 +1205,20 @@ def enable_automatic_session_scheduling(
     tasks = [DevelopmentTaskSpec.model_validate({key: value for key, value in task.items() if key in spec_fields})
              for task in session["tasks"]]
     try:
-        inferred_language = _infer_runtime([path for task in tasks for path in task.target_paths])
+        runtime_registry = workspace_test_runner._runtime_registry()
+        inferred_language = _infer_runtime([path for task in tasks for path in task.target_paths], runtime_registry)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     language = inferred_language if request.language == "auto" else request.language
-    if inferred_language != "python" and request.language not in {"auto", inferred_language}:
+    if request.language != "auto" and request.language.casefold() != inferred_language.casefold():
         raise HTTPException(status_code=422, detail="Selected runtime conflicts with planned source files.")
+    if runtime_registry.definition(language) is None:
+        raise HTTPException(status_code=422, detail="Selected runtime is not trusted and registered.")
     if request.test_paths and request.source_paths:
         test_paths, source_paths = request.test_paths, request.source_paths
     else:
         test_paths, source_paths = _derive_execution_paths(
-            tasks,
+            tasks, runtime_registry,
         )
         test_paths = request.test_paths or test_paths
         source_paths = request.source_paths or source_paths
@@ -1199,12 +1230,8 @@ def enable_automatic_session_scheduling(
         raise HTTPException(status_code=422, detail="Source paths must be selected non-test files.")
     task_types = {task.get("task_type", "debug_repair") for task in session["tasks"]}
     if task_types & {"isolated_test", "debug_repair"}:
-        test_suffixes = {
-            "python": (".py",),
-            "javascript": (".test.js", ".spec.js", ".test.mjs", ".spec.mjs", ".test.cjs", ".spec.cjs"),
-            "typescript": (".test.ts", ".spec.ts", ".test.mts", ".spec.mts", ".test.cts", ".spec.cts"),
-            "rust": ("Cargo.toml",),
-        }[language]
+        runtime = runtime_registry.definition(language)
+        test_suffixes = runtime.test_suffixes if runtime is not None else ()
         if not test_paths or not any(
             path.casefold().endswith(tuple(item.casefold() for item in test_suffixes)) and (language != "python" or (
                 path.startswith("tests/") and path.rsplit("/", 1)[-1].startswith("test")

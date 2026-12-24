@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import math
+import hashlib
+from pathlib import Path
 import threading
 import time
 from datetime import datetime, timezone
@@ -26,6 +28,7 @@ from app.schemas.execution import (
     VideoGenerationResult,
 )
 from app.database.connection import SessionLocal
+from app.database.trusted_extension_repository import trusted_extension_repository
 from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
 )
@@ -61,6 +64,7 @@ class ProviderManager:
         self._model_call_lock = threading.RLock()
         self._active_model_calls: dict[tuple[str, str], int] = {}
         self._models_unloading: set[tuple[str, str]] = set()
+        self._extension_bindings: dict[str, tuple[str, str]] = {}
 
     @staticmethod
     def _model_call_key(provider_name: str, model: str) -> tuple[str, str]:
@@ -118,15 +122,63 @@ class ProviderManager:
             )
 
         self._providers[name] = provider
+        self._extension_bindings.pop(name, None)
         self._availability.pop(name, None)
         self._availability_observed_at.pop(name, None)
         self._discovery.pop(name, None)
+
+    def register_trusted_extension(
+        self, extension_id: str, provider: BaseProvider, package_source_path: str,
+    ) -> dict[str, Any]:
+        """Activate an already-loaded adapter only against an exact trusted manifest.
+
+        Importing/installing extension code is deliberately outside this method;
+        deployments must load code through their trusted packaging boundary.
+        """
+        manifest = trusted_extension_repository.get(extension_id)
+        if manifest is None or manifest.get("state") != "trusted":
+            raise ValueError("Extension is not explicitly trusted and active.")
+        if manifest.get("kind") not in {"provider", "external_agent"}:
+            raise ValueError("Trusted extension kind is not executable as a provider.")
+        try:
+            source_path = Path(package_source_path).resolve(strict=True)
+            if not source_path.is_file() or source_path.stat().st_size > 16_777_216:
+                raise ValueError
+            package_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+        except (OSError, ValueError, RuntimeError):
+            raise ValueError("Loaded extension source could not be verified.") from None
+        if manifest.get("package_sha256") != package_digest:
+            raise ValueError("Loaded extension package digest does not match the trusted manifest.")
+        if not isinstance(provider, BaseProvider):
+            raise TypeError("Extension must implement the BaseProvider contract.")
+        contract = provider.adapter_contract()
+        if provider.provider_name.casefold() != str(manifest.get("provider_name") or "").casefold():
+            raise ValueError("Loaded provider identity does not match the trusted manifest.")
+        if provider.provider_protocol != manifest.get("protocol"):
+            raise ValueError("Loaded provider protocol does not match the trusted manifest.")
+        if set(contract.get("operations", [])) != set(manifest.get("operations", [])):
+            raise ValueError("Loaded provider operations do not match the trusted manifest.")
+        if contract.get("contract_warnings"):
+            raise ValueError("Provider adapter declares unsupported optional operations.")
+        self.register(provider)
+        self._extension_bindings[provider.provider_name.casefold()] = (
+            extension_id, package_digest,
+        )
+        return {
+            "extension_id": extension_id,
+            "provider": provider.provider_name,
+            "state": "active",
+            "protocol": provider.provider_protocol,
+            "package_sha256": package_digest,
+            "operations": contract["operations"],
+        }
 
     def unregister(self, provider_name: str) -> bool:
         name = provider_name.lower().strip()
         self._availability.pop(name, None)
         self._availability_observed_at.pop(name, None)
         self._discovery.pop(name, None)
+        self._extension_bindings.pop(name, None)
         return self._providers.pop(name, None) is not None
 
     def get_provider(self, provider_name: str) -> BaseProvider | None:
@@ -135,6 +187,21 @@ class ProviderManager:
     def _require_execution_authorization(
         self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
     ) -> None:
+        extension_binding = self._extension_bindings.get(provider.provider_name.casefold())
+        if extension_binding is not None:
+            extension_id, package_digest = extension_binding
+            try:
+                manifest = trusted_extension_repository.get(extension_id)
+                still_trusted = (
+                    manifest is not None and manifest.get("state") == "trusted"
+                    and manifest.get("package_sha256") == package_digest
+                )
+            except Exception:
+                still_trusted = False
+            if not still_trusted:
+                raise ProviderExecutionNotAuthorized(
+                    "Trusted extension approval is missing or revoked; provider execution is denied."
+                )
         try:
             selection_denial = model_selection_policy_repository.permission_reason(
                 provider_name=getattr(provider, "provider_name", "unknown"),

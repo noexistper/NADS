@@ -48,6 +48,8 @@ def create_database():
     from app.database.models.execution_history import ExecutionHistory
     from app.database.models.benchmark_run import BenchmarkRun
     from app.database.models.benchmark_definition import BenchmarkDefinition
+    from app.database.models.trusted_extension import TrustedExtension
+    from app.database.models.trusted_extension_event import TrustedExtensionEvent
     from app.database.models.collaboration_run import CollaborationRun
     from app.database.models.resource_snapshot import ResourceSnapshot
     from app.database.models.stored_artifact import StoredArtifact

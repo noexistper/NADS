@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import tarfile
+from io import BytesIO
 from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI
@@ -11,6 +13,7 @@ import app.api.workspaces as workspaces_api
 from app.schemas.execution import ExecutionResult
 from app.workspaces.service import WorkspaceService
 from app.workspaces.test_runner import CommandResult, WorkspaceTestRunner
+from app.workspaces.runtime_registry import RuntimeSpec
 
 
 def test_runner_passes_snapshot_only_to_restricted_container(monkeypatch):
@@ -37,6 +40,45 @@ def test_runner_passes_snapshot_only_to_restricted_container(monkeypatch):
     assert not any(arg.startswith(("--mount", "--volume", "--env", "--privileged")) for arg in args)
     assert result == {"status": "failed", "exit_code": 1,
                       "output": "failed test", "output_truncated": True}
+
+
+def test_trusted_custom_runtime_uses_bounded_offline_container(monkeypatch):
+    image = "sha256:" + "e" * 64
+    runtime = RuntimeSpec(
+        name="private-lang", image_environment="trusted-extension:runtime-x", image=image,
+        source_suffixes=(".plx",), test_suffixes=(".spec.plx",),
+        manifest_files=("Project.plx",), test_command=("plx-test", "--suite", "safe suite"),
+        memory_mb=384, timeout_seconds=75, scratch_mb=48,
+    )
+
+    class Registry:
+        def resolve(self, language):
+            assert language == "private-lang"
+            return runtime
+
+    runner = WorkspaceTestRunner()
+    monkeypatch.setattr(runner, "_runtime_registry", lambda: Registry())
+    monkeypatch.setattr(runner, "settings", lambda language="python": ("docker", image, "local-socket"))
+    archive = BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as output:
+        data = b"test fixture"
+        info = tarfile.TarInfo("tests/sample.spec.plx")
+        info.size = len(data)
+        output.addfile(info, BytesIO(data))
+    calls = []
+
+    async def command(args, timeout, payload=None, output_limit=32000):
+        calls.append((args, timeout, payload))
+        return CommandResult(0, b"linux" if "info" in args else b"passed", False)
+
+    monkeypatch.setattr(runner, "_command", command)
+    result = asyncio.run(runner.run(archive.getvalue(), ".", language="private-lang"))
+    assert result["status"] == "passed"
+    args, timeout, _ = calls[-1]
+    assert timeout == 75
+    assert "--pull=never" in args and "--network=none" in args
+    assert "--cap-drop=ALL" in args and "--memory=384m" in args
+    assert "plx-test --suite 'safe suite'" in args[-1]
 
 
 def test_runner_removes_only_its_own_container_after_timeout(monkeypatch):

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
@@ -80,6 +82,7 @@ class ArtifactDispatchService:
         self.artifacts = artifacts
         self.providers = providers
         self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
+        self._trusted_bindings: dict[tuple[str, str], tuple[str, str]] = {}
         for adapter in adapters if adapters is not None else [TextArtifactAdapter(), JsonArtifactAdapter()]:
             self.register_adapter(adapter)
 
@@ -95,8 +98,40 @@ class ArtifactDispatchService:
             raise ValueError("Artifact adapters must implement input resolution, contract validation and output serialization.")
         self._adapters[key] = adapter
 
+    def register_trusted_extension(self, extension_id: str, adapter: ArtifactFormatAdapter, package_source_path: str) -> dict[str, Any]:
+        """Register preloaded adapter code only when its exact digest was trusted."""
+        from app.database.trusted_extension_repository import trusted_extension_repository
+
+        manifest = trusted_extension_repository.get(extension_id)
+        if manifest is None or manifest.get("state") != "trusted" or manifest.get("kind") != "artifact_adapter":
+            raise ValueError("Artifact adapter extension is not explicitly trusted and active.")
+        try:
+            source_path = Path(package_source_path).resolve(strict=True)
+            if not source_path.is_file() or source_path.stat().st_size > 16_777_216:
+                raise ValueError
+            digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+        except (OSError, ValueError, RuntimeError):
+            raise ValueError("Artifact adapter source could not be verified.") from None
+        metadata = manifest.get("metadata") or {}
+        if digest != manifest.get("package_sha256"):
+            raise ValueError("Artifact adapter digest does not match the trusted manifest.")
+        if any(getattr(adapter, field, None) != metadata.get(field) for field in ("content_kind", "format", "media_type")):
+            raise ValueError("Artifact adapter formats do not match the trusted manifest.")
+        key = (adapter.content_kind, adapter.format)
+        self.register_adapter(adapter)
+        self._trusted_bindings[key] = (extension_id, digest)
+        return {"extension_id": extension_id, "content_kind": key[0], "format": key[1], "state": "active"}
+
     def _adapter_for(self, content_kind: str, format_name: str) -> ArtifactFormatAdapter:
-        adapter = self._adapters.get((content_kind, format_name))
+        key = (content_kind, format_name)
+        binding = self._trusted_bindings.get(key)
+        if binding is not None:
+            from app.database.trusted_extension_repository import trusted_extension_repository
+            extension_id, digest = binding
+            manifest = trusted_extension_repository.get(extension_id)
+            if manifest is None or manifest.get("state") != "trusted" or manifest.get("package_sha256") != digest:
+                raise ArtifactDispatchError("Trusted artifact adapter approval is missing or revoked.")
+        adapter = self._adapters.get(key)
         if adapter is None:
             raise ArtifactDispatchError(
                 f"No registered dispatch adapter supports {content_kind}:{format_name}."

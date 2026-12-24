@@ -19,6 +19,7 @@ from app.api.change_history import router as change_history_router
 from app.api.alerts import router as alerts_router
 from app.api.execution_history import router as execution_history_router
 from app.api.benchmarks import router as benchmarks_router
+from app.api.extensions import router as extensions_router
 from app.api.workspaces import (
     router as workspaces_router,
     run_queued_workspace_repair,
@@ -152,6 +153,7 @@ app.include_router(change_history_router)
 app.include_router(alerts_router)
 app.include_router(execution_history_router)
 app.include_router(benchmarks_router)
+app.include_router(extensions_router)
 app.include_router(workspaces_router)
 app.include_router(agents_router)
 app.include_router(access_router)

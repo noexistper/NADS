@@ -270,10 +270,19 @@ class CommandResult:
 class WorkspaceTestRunner:
     """Run selected project tests in digest-pinned, network-isolated containers."""
 
+    def __init__(self, *, include_trusted_extensions: bool = False):
+        self.include_trusted_extensions = include_trusted_extensions
+
+    def _runtime_registry(self) -> RuntimeRegistry:
+        if not self.include_trusted_extensions:
+            return RuntimeRegistry()
+        from app.database.trusted_extension_repository import trusted_extension_repository
+        return RuntimeRegistry(trusted_extensions=trusted_extension_repository.list_all())
+
     def settings(self, language: str = "python") -> tuple[str, str, str]:
         docker_path = Path(os.getenv("NADS_WORKSPACE_DOCKER", ""))
         try:
-            runtime = RuntimeRegistry().resolve(language)
+            runtime = self._runtime_registry().resolve(language)
         except (ValueError, RuntimeError) as error:
             raise TestRunnerUnavailable(str(error)) from error
         image = runtime.image or ""
@@ -293,7 +302,7 @@ class WorkspaceTestRunner:
         self, service: WorkspaceService, workspace_id: str, paths: list[str], language: str = "python",
     ) -> bytes:
         if language != "python":
-            runtime = RuntimeRegistry().resolve(language)
+            runtime = self._runtime_registry().resolve(language)
             return self._project_archive(service, workspace_id, paths, runtime.name)
         files = {}
         seen = set()
@@ -317,18 +326,19 @@ class WorkspaceTestRunner:
             raise ValueError("Select at least one tests/test*.py file.")
         return json.dumps(files, ensure_ascii=False).encode("utf-8")
 
-    @staticmethod
     def _project_archive(
-        service: WorkspaceService, workspace_id: str, paths: list[str], language: str,
+        self, service: WorkspaceService, workspace_id: str, paths: list[str], language: str,
     ) -> bytes:
-        runtime = RuntimeRegistry().resolve(language)
+        runtime = self._runtime_registry().resolve(language)
         files = {}
         seen = set()
         has_test = False
         size = 0
-        allowed_manifests = {"package.json"} if language in {"javascript", "typescript"} else (
-            {"Cargo.toml", "Cargo.lock"} if language == "rust" else set()
-        )
+        allowed_manifests = set(runtime.manifest_files)
+        if language in {"javascript", "typescript"}:
+            allowed_manifests.update({"package.json", "package-lock.json", "npm-shrinkwrap.json"})
+        elif language == "rust":
+            allowed_manifests.update({"Cargo.toml", "Cargo.lock"})
         for path in paths:
             parts = path.split("/")
             suffix = Path(path).suffix.casefold()
@@ -430,7 +440,7 @@ class WorkspaceTestRunner:
         self, docker: str, image: str, host: str, payload: bytes, language: str,
         config_directory: str,
     ) -> dict:
-        runtime = RuntimeRegistry().resolve(language)
+        runtime = self._runtime_registry().resolve(language)
         cli = [docker, "--config", config_directory, "--host", host]
         # All file names are revalidated before being used as shell arguments.
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
@@ -451,7 +461,7 @@ class WorkspaceTestRunner:
                 "exec cargo test --offline --locked --target-dir /scratch/target"
             )
             memory, deadline, scratch, executable_scratch = "768m", 180, "128m", True
-        else:
+        elif language in {"javascript", "typescript"}:
             tests = [member.name for member in members if any(
                 member.name.rsplit("/", 1)[-1].endswith(suffix) for suffix in runtime.test_suffixes
             )]
@@ -464,6 +474,21 @@ class WorkspaceTestRunner:
                 f"cd /scratch/project; exec node {type_flag}--test {test_args}"
             )
             memory, deadline, scratch, executable_scratch = "256m", TEST_DEADLINE_SECONDS, "32m", False
+        else:
+            tests = [member.name for member in members if any(
+                member.name.rsplit("/", 1)[-1].endswith(suffix) for suffix in runtime.test_suffixes
+            )]
+            if not tests:
+                raise ValueError(f"No {language} test files were supplied.")
+            test_command = " ".join(shlex.quote(argument) for argument in runtime.test_command)
+            script = (
+                "set -eu; mkdir -p /scratch/project; tar -xf - -C /scratch/project; "
+                f"cd /scratch/project; exec {test_command}"
+            )
+            memory = f"{runtime.memory_mb}m"
+            deadline = runtime.timeout_seconds
+            scratch = f"{runtime.scratch_mb}m"
+            executable_scratch = False
         scratch_exec = "exec" if executable_scratch else "noexec"
         name = f"nads-{language}-{uuid4().hex}"
         command = cli + [
@@ -711,4 +736,4 @@ if __name__ == '__main__':
             raise
 
 
-workspace_test_runner = WorkspaceTestRunner()
+workspace_test_runner = WorkspaceTestRunner(include_trusted_extensions=True)
