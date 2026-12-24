@@ -109,6 +109,22 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     runs = CollaborationRepository(sessions, initializer=lambda: None)
     monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
     monkeypatch.setattr(agents_api, "collaboration_repository", runs)
+    recommendation_calls = []
+
+    class Recommender:
+        def select(self, **kwargs):
+            recommendation_calls.append(kwargs)
+            roles = kwargs.get("roles") or ["designer", "reviewer"]
+            return {
+                "status": "selected",
+                "agents": [
+                    {"role": roles[0], "provider": "ollama", "model": "recommended-a"},
+                    {"role": roles[1], "provider": "ollama", "model": "recommended-b"},
+                ],
+                "rejected_models": [],
+            }
+
+    monkeypatch.setattr(agents_api, "agent_selector", Recommender())
     class LocalProviderStub:
         provider_name = "ollama"
         execution_scope = "local"
@@ -130,12 +146,19 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     client = TestClient(app)
     admin = {"Authorization": "Bearer test-admin"}
     viewer = {"Authorization": "Bearer test-viewer"}
+    task = "Plan a local notes application"
+    recommendation = client.post(
+        "/api/v1/agents/recommend",
+        headers=admin,
+        json={"task": task, "agent_count": 2, "agent_roles": ["designer", "reviewer"]},
+    )
+    assert recommendation.status_code == 200
+    assert recommendation.json()["confirmation_required"] is True
+    assert recommendation.json()["provider_calls_made"] == 0
+    assert calls == []
     payload = {
-        "task": "Plan a local notes application",
-        "agents": [
-            {"role": "designer", "provider": "ollama", "model": "test-a"},
-            {"role": "reviewer", "provider": "ollama", "model": "test-b"},
-        ],
+        "task": task,
+        "agents": recommendation.json()["agents"],
         "record_history": False,
     }
     assert client.post("/api/v1/agents/jobs", json=payload, headers=viewer).status_code == 403
@@ -166,7 +189,7 @@ def test_queued_api_job_runs_through_collaboration_engine(sessions, monkeypatch)
     assert asyncio.run(worker.run_next()) is True
     assert asyncio.run(worker.run_next()) is False
     assert len(calls) == 3
-    assert {call["model"] for call in calls} == {"replacement-a", "replacement-b", "test-a"}
+    assert {call["model"] for call in calls} == {"replacement-a", "replacement-b", "recommended-a"}
     assert all(call["record_history"] is False for call in calls)
     job = client.get(f"/api/v1/agents/jobs/{job_id}", headers=viewer).json()
     assert job["status"] == "completed"
