@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Generic collaboration project-budget attribution (2026-12-24)
+
+- Added optional `budget_scope_id` to multi-model collaboration requests. Decomposition/planning, each agent, and synthesis pass this scope to the existing financial reservation path; queued jobs retain it in their durable payload and collaboration history stores it.
+- Added an additive, idempotent migration for existing collaboration rows. Existing records retain a null project scope; no data is dropped.
+- Targeted orchestration/job/migration suite: **52 passed**; three focused scope propagation/migration checks passed after the final test update. Full regression: **375 passed, 10 expected skips**. Frontend syntax check passed.
+- This closes project attribution for multi-model collaborations. Other generic non-workspace workflows still need a project identity.
+
 ## Local provider resource dashboard polling (2026-12-24)
 
 - Provider health payloads now expose adapter-declared execution scope. The dashboard uses those dynamic fields to refresh resource reports every 15 seconds only for local providers that declare resource reporting, while the operator dashboard is visible.

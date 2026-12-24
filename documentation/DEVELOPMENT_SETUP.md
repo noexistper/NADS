@@ -17,6 +17,8 @@ Provider, model, credential-owner, and project budgets apply at the central prov
 
 NADS is a general-purpose AI model management and orchestration platform. Local model inference remains the default development policy. Do not make paid provider calls or acquire external models/packages without the required operator authorization. Software-development workspaces are demonstrations of platform capabilities, not the sole acceptance criterion.
 
+Multi-model collaboration requests can include an optional `budget_scope_id`. NADS passes it to the planning/decomposition call, each agent, and synthesis so all external reservations are charged against the same project budget in addition to provider, model, and credential-owner scopes. Queued collaboration jobs retain this identifier in their durable payload, and collaboration run history records it. Existing callers may omit it; workspace-bound workflows continue to use the workspace ID.
+
 ## Requirements
 
 - Python 3.10 or later.
