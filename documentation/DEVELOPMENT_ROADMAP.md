@@ -21,7 +21,7 @@
 - Scoped budgets share the existing `BEGIN IMMEDIATE` financial transaction. Each external execution reserves against the global ceiling and every configured matching provider/model scope. Workspace-bound planning, artifact dispatch, file proposals, repair, and persistent lifecycle model calls also reserve against their workspace/project scope.
 - Reported/estimated costs settle all matching scopes; unknown costs keep each scoped reservation held. Operator reconciliation settles all associated scopes and records an over-budget state if the actual amount exceeded any ceiling. Scoped budget configuration and history are operator-gated; dashboard shows and configures these ceilings.
 - Targeted financial/workspace/artifact/task-executor tests: **59 passed**; a focused `ProviderManager` denial test verifies the configured model scope blocks adapter dispatch before a provider call. Latest full regression: **352 passed, 10 expected skips**. `node --check frontend/app.js` passed. No live, paid, or external provider call was made.
-- Limits: budgets are lifetime ceilings, not daily/monthly windows. Project attribution is available in workspace-bound execution; generic non-workspace workflows have no project identity and therefore rely on global/provider/model limits. Per-user budget ownership is not available because API auth currently exposes roles only.
+- Limits: per-user budget ownership is not available because API auth exposes roles only. Project attribution is available in workspace-bound execution; generic non-workspace workflows have no project identity and rely on global/provider/model limits.
 
 ## Project objective
 

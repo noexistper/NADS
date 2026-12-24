@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **58.00%** |
 
-Rounded project estimate: **58%**. The prior published total was 56.13%, but summing its component rows yields 58.00%; this checkpoint corrects that arithmetic and adds limited adapter-contract evidence. Scoped financial policy remains partial because budgets have no daily/monthly windows and generic workflows have no project attribution. This estimate is not a claim of production readiness.
+Rounded project estimate: **58%**. The prior published total was 56.13%, but summing its component rows yields 58.00%; that arithmetic was corrected in the preceding checkpoint and provider adapter evidence was added. Scoped financial policy remains partial because generic workflows have no project attribution and budgets have no per-user ownership. This estimate is not a claim of production readiness.
 
 ## Completed
 
@@ -83,7 +83,7 @@ Recurring daily/monthly budgets are the current milestone after adapter capabili
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `86ea373 Add periodic scoped budget enforcement`; the verified recurring-window carry-forward correction is pending this milestone checkpoint.
+- Latest implementation checkpoint: `c4f4edf Carry scoped budgets across period windows`; this verifies that saved daily/monthly ceilings carry forward across UTC windows.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
