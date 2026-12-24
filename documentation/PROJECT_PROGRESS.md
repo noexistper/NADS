@@ -73,7 +73,7 @@ Artifact dispatch. The declared text/plain path is connected and tested; other f
 
 ## Latest Git checkpoint
 
-- Current committed checkpoint before this milestone: `73ff766 Record financial accounting checkpoint`; artifact dispatch changes are pending checkpointing.
+- Current verified checkpoint: `22b7766 Dispatch typed workspace artifacts safely`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.

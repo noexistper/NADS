@@ -5,7 +5,7 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint before this milestone: `73ff766` (financial accounting verification); artifact dispatch changes are pending checkpointing. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest verified source checkpoint: `22b7766` (safe typed workspace artifact dispatch). Financial accounting is `a33db1b`; lifecycle history is `febf5b9`; authorization and storage are `7dfc00d`. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
 - Latest full regression: **333 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path now validates contracts and consent and stores opaque output refs; targeted dispatch tests passed 15. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
