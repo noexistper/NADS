@@ -187,6 +187,21 @@ class BenchmarkRepository:
 
     @staticmethod
     def _serialize(record: BenchmarkRun) -> dict[str, Any]:
+        results = record.results or []
+        token_rows = [
+            result for result in results
+            if result.get("prompt_tokens") is not None or result.get("completion_tokens") is not None
+        ]
+        cost_rows = [
+            result["metadata"]["cost"] for result in results
+            if isinstance(result.get("metadata"), dict)
+            and isinstance(result["metadata"].get("cost"), dict)
+        ]
+        known_costs = [
+            row for row in cost_rows
+            if isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
+        ]
+        cost_bases = sorted({str(row.get("basis", "unknown")) for row in cost_rows})
         return {
             "benchmark_id": record.benchmark_id,
             "provider": record.provider,
@@ -200,7 +215,22 @@ class BenchmarkRepository:
             "duration_ms": record.duration_ms,
             "scoring_method": record.scoring_method,
             "category_scores": record.category_scores,
-            "results": record.results,
+            "results": results,
+            "token_usage": {
+                "input_tokens": sum(result.get("prompt_tokens") or 0 for result in token_rows) if token_rows else None,
+                "output_tokens": sum(result.get("completion_tokens") or 0 for result in token_rows) if token_rows else None,
+                "reported_for_tests": len(token_rows),
+                "total_tests": len(results),
+            },
+            "cost_accounting": {
+                "currency": "USD",
+                "amount": round(sum(float(row["amount"]) for row in known_costs), 12) if known_costs else None,
+                "basis": "mixed" if len(cost_bases) > 1 else cost_bases[0] if cost_bases else "unknown",
+                "bases_observed": cost_bases,
+                "reported_for_tests": len(cost_rows),
+                "known_amount_tests": len(known_costs),
+                "total_tests": len(results),
+            },
             "started_at": record.started_at,
             "completed_at": record.completed_at,
         }

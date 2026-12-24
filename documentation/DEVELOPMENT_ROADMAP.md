@@ -1,5 +1,22 @@
 # NADS Development Roadmap and Progress
 
+## Open-vocabulary measured capability evaluation (2026-12-24)
+
+- Recovery base: `ff97c99`; latest implementation remains uncommitted pending final re-verification.
+- Added an operator-managed SQLite registry for custom benchmark definitions. Categories and capability identifiers are extensible and are not tied to model/provider identities. Definitions accept only bounded deterministic methods (exact numeric, text rubric, and static-AST code contract); unsupported methods and malformed scoring input fail closed.
+- The existing benchmark engine loads custom definitions, executes through central ProviderManager authorization/budget paths, and stores per-case results. Comparison and trend accept open category IDs. Unknown synthetic provider/model/capability tests verify identity agnosticism.
+- Benchmark records retain sanitized pricing basis/source per test and expose aggregate input/output token counts and reported/estimated/unknown cost summaries after database reload.
+- Verification: full regression **421 passed, 10 expected skips** before the final repository-summary serialization assertion; targeted benchmark/API/database tests after that change: **29 passed**. Repeat full regression before checkpointing.
+- Progress moved from **65.13%** to **66.63%** because custom measured evaluation history advanced from 25% to 100%. Authorized multimodal/resource/cost evaluation is still 0%; no complete capability-evaluation claim is made.
+
+### Next criterion-closure order
+
+1. Trusted provider/runtime/plugin onboarding, including trust boundary, versioned adapter contract validation, explicit activation and restart-persistent inventory without dynamic untrusted code loading.
+2. Adaptive resource scheduling and residency reuse/unload with deterministic fake providers, one-inference laptop cap, observed resource evidence and bounded recovery acceptance.
+3. Typed multimodal artifact transfer/conversion with explicit consent, compatibility validation and durable heterogeneous workflow evidence.
+4. User/project ownership, policies and financial attribution across workflows, preserving credential-scoped safeguards and paid execution authorization.
+5. Unified dashboard controls and integrated restart/security/resource/budget acceptance; publish a release only when every weighted criterion is verified.
+
 ## Credential-scoped execution history (2026-12-24)
 
 - Code checkpoint: `ff97c99 Scope execution history to credential owners`.

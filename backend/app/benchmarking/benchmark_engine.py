@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+import math
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -19,9 +20,11 @@ class BenchmarkEngine:
         self,
         provider_manager: Any,
         scorer: BenchmarkScorer | None = None,
+        task_loader: Any = None,
     ):
         self.provider_manager = provider_manager
         self.scorer = scorer or BenchmarkScorer()
+        self.task_loader = task_loader
 
     @staticmethod
     def _get_value(
@@ -43,9 +46,12 @@ class BenchmarkEngine:
         budget_scope_id: str | None = None,
     ) -> dict[str, Any]:
 
+        tasks = dict(BENCHMARK_TASKS)
+        if self.task_loader is not None:
+            tasks.update(self.task_loader())
         selected_categories = list(dict.fromkeys(
             categories if categories is not None
-            else BENCHMARK_TASKS.keys()
+            else tasks.keys()
         ))
 
         if not selected_categories:
@@ -54,7 +60,7 @@ class BenchmarkEngine:
         unknown_categories = [
             category
             for category in selected_categories
-            if category not in BENCHMARK_TASKS
+            if category not in tasks
         ]
 
         if unknown_categories:
@@ -68,7 +74,7 @@ class BenchmarkEngine:
         results = []
 
         for category in selected_categories:
-            task = BENCHMARK_TASKS[category]
+            task = tasks[category]
 
             for test in task["prompts"]:
                 test_result = {
@@ -82,6 +88,7 @@ class BenchmarkEngine:
                     "execution_time_ms": None,
                     "prompt_tokens": None,
                     "completion_tokens": None,
+                    "metadata": {},
                     "score": 0.0,
                     "passed": False,
                     "evaluation": None,
@@ -118,6 +125,21 @@ class BenchmarkEngine:
                         execution,
                         "error",
                     )
+                    metadata = self._get_value(execution, "metadata", {})
+                    if isinstance(metadata, dict) and isinstance(metadata.get("cost"), dict):
+                        cost = metadata["cost"]
+                        if cost.get("basis") in {"provider_reported", "pricing_estimate", "known_local_api_fee", "unknown"}:
+                            amount = cost.get("amount")
+                            if amount is None or (
+                                isinstance(amount, (int, float)) and not isinstance(amount, bool)
+                                and math.isfinite(float(amount)) and amount >= 0
+                            ):
+                                test_result["metadata"]["cost"] = {
+                                    "currency": str(cost.get("currency", "USD"))[:12],
+                                    "amount": amount,
+                                    "basis": cost["basis"],
+                                    "source": str(cost.get("source", "unknown"))[:120],
+                                }
 
                     usage = self._get_value(execution, "usage", {})
                     test_result["prompt_tokens"] = self._get_value(
@@ -193,6 +215,17 @@ class BenchmarkEngine:
                 2,
             ) if category_weight else None
 
+        token_rows = [
+            result for result in results
+            if result["prompt_tokens"] is not None or result["completion_tokens"] is not None
+        ]
+        cost_rows = [result["metadata"]["cost"] for result in results if "cost" in result["metadata"]]
+        known_costs = [
+            row for row in cost_rows
+            if isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool)
+        ]
+        cost_bases = sorted({row["basis"] for row in cost_rows})
+
         return {
             "benchmark_id": benchmark_id,
             "provider": provider,
@@ -206,6 +239,21 @@ class BenchmarkEngine:
             "scored_failed_tests": len(results) - passed_tests,
             "score_percent": score_percent,
             "category_scores": category_scores,
+            "token_usage": {
+                "input_tokens": sum(result["prompt_tokens"] or 0 for result in token_rows) if token_rows else None,
+                "output_tokens": sum(result["completion_tokens"] or 0 for result in token_rows) if token_rows else None,
+                "reported_for_tests": len(token_rows),
+                "total_tests": len(results),
+            },
+            "cost_accounting": {
+                "currency": "USD",
+                "amount": round(sum(float(row["amount"]) for row in known_costs), 12) if known_costs else None,
+                "basis": "mixed" if len(cost_bases) > 1 else cost_bases[0] if cost_bases else "unknown",
+                "bases_observed": cost_bases,
+                "reported_for_tests": len(cost_rows),
+                "known_amount_tests": len(known_costs),
+                "total_tests": len(results),
+            },
             "duration_ms": (completed_at - started_at).total_seconds() * 1000,
             "scoring_method": "deterministic_reference_v1",
             "results": results,

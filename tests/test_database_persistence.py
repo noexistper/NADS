@@ -572,8 +572,12 @@ def test_benchmark_runs_persist_and_compare(test_database):
         "scoring_method": "deterministic_reference_v1",
         "category_scores": {"reasoning": 75.0, "coding": 60.0},
         "results": [
-            {"test_id": "reasoning-one", "category": "reasoning", "passed": True},
-            {"test_id": "coding-one", "category": "coding", "passed": False},
+            {"test_id": "reasoning-one", "category": "reasoning", "passed": True,
+             "prompt_tokens": 8, "completion_tokens": 3,
+             "metadata": {"cost": {"currency": "USD", "amount": 0.0002, "basis": "pricing_estimate"}}},
+            {"test_id": "coding-one", "category": "coding", "passed": False,
+             "prompt_tokens": 4, "completion_tokens": 2,
+             "metadata": {"cost": {"currency": "USD", "amount": None, "basis": "unknown"}}},
         ],
         "started_at": "2026-01-01T00:00:00+00:00",
         "completed_at": "2026-01-01T00:00:01+00:00",
@@ -597,6 +601,10 @@ def test_benchmark_runs_persist_and_compare(test_database):
 
     assert stored["results"][0]["test_id"] == "reasoning-one"
     assert stored["category_scores"] == {"reasoning": 75.0, "coding": 60.0}
+    assert stored["token_usage"]["input_tokens"] == 12
+    assert stored["token_usage"]["output_tokens"] == 5
+    assert stored["cost_accounting"]["amount"] == 0.0002
+    assert stored["cost_accounting"]["basis"] == "mixed"
     assert comparison[0]["benchmark_runs"] == 2
     assert comparison[0]["average_score_percent"] == 80.0
     assert comparison[0]["best_score_percent"] == 85.0

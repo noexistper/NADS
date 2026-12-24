@@ -1,7 +1,11 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 import app.api.benchmarks as benchmark_api
+from app.database.connection import Base
+from app.database.benchmark_definition_repository import BenchmarkDefinitionRepository
 
 
 RUN = {
@@ -149,4 +153,54 @@ def test_benchmark_api_rejects_unknown_provider(monkeypatch):
     )
 
     assert response.status_code == 404
+
+
+def test_custom_benchmark_definition_is_operator_managed_and_persistent(tmp_path, monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin-benchmark-key")
+    engine = create_engine(f"sqlite:///{tmp_path / 'custom-benchmarks.sqlite'}")
+    Base.metadata.create_all(engine)
+    repository = BenchmarkDefinitionRepository(
+        session_factory=sessionmaker(bind=engine), initializer=lambda: None,
+    )
+    monkeypatch.setattr(benchmark_api, "benchmark_definition_repository", repository)
+    client = create_client()
+    definition = {
+        "name": "Private spatial capability",
+        "description": "Deterministic custom evaluation",
+        "capability": "spatial_reasoning_v2",
+        "prompts": [{
+            "prompt": "A private test prompt", "evaluation_method": "rubric",
+            "rubric": [{"label": "mentions axes", "any_of": ["three axes", "x y z"]}],
+        }],
+    }
+    try:
+        response = client.put(
+            "/api/v1/benchmarks/definitions/spatial-reasoning-v2",
+            headers={"Authorization": "Bearer test-admin-benchmark-key"}, json=definition,
+        )
+        listed = client.get(
+            "/api/v1/benchmarks/definitions",
+            headers={"Authorization": "Bearer test-admin-benchmark-key"},
+        )
+        assert response.status_code == 200
+        assert listed.status_code == 200
+        assert listed.json()["custom"]["spatial-reasoning-v2"]["capability"] == "spatial_reasoning_v2"
+        assert repository.get("spatial-reasoning-v2")["prompts"][0]["evaluation_method"] == "rubric"
+        denied = client.put(
+            "/api/v1/benchmarks/definitions/other-capability",
+            headers={"Authorization": "Bearer read-only"}, json=definition,
+        )
+        assert denied.status_code == 401
+    finally:
+        engine.dispose()
+
+
+def test_custom_benchmark_definition_rejects_unsupported_scoring_configuration(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin-benchmark-key")
+    response = create_client().put(
+        "/api/v1/benchmarks/definitions/custom-probe",
+        headers={"Authorization": "Bearer test-admin-benchmark-key"},
+        json={"name": "Bad", "prompts": [{"prompt": "x", "evaluation_method": "python_exec"}]},
+    )
+    assert response.status_code == 400
 

@@ -67,6 +67,7 @@ class MockBenchmarkProviderManager:
             "response": response,
             "execution_time_ms": 5.0,
             "usage": {"prompt_tokens": 12, "completion_tokens": 7},
+            "metadata": {"cost": {"currency": "USD", "amount": 0.0004, "basis": "pricing_estimate", "source": "fixture"}},
         }
 
 
@@ -88,6 +89,9 @@ def test_benchmark_engine_scores_and_aggregates_without_history():
     assert result["scored_failed_tests"] == 0
     assert result["score_percent"] == 100.0
     assert result["category_scores"] == {"reasoning": 100.0}
+    assert result["token_usage"] == {"input_tokens": 24, "output_tokens": 14, "reported_for_tests": 2, "total_tests": 2}
+    assert result["cost_accounting"]["amount"] == 0.0008
+    assert result["cost_accounting"]["basis"] == "pricing_estimate"
     assert len(provider_manager.calls) == 2
     assert all(call[3]["record_history"] is False for call in provider_manager.calls)
     assert all(call[3]["budget_scope_id"] == "project-benchmark-r3" for call in provider_manager.calls)
@@ -110,3 +114,25 @@ def test_benchmark_engine_rejects_empty_and_unknown_categories():
             assert expected_message in str(error)
         else:
             raise AssertionError("Expected invalid benchmark categories to fail")
+
+
+def test_benchmark_engine_runs_open_vocabulary_custom_category():
+    provider_manager = MockBenchmarkProviderManager()
+    tasks = {
+        "spatial-reasoning-v2": {
+            "name": "Private spatial reasoning probe",
+            "capability": "spatial_reasoning_v2",
+            "prompts": [{
+                "id": "private_probe_1", "prompt": "120 GBP", "weight": 1.0,
+                "evaluation_method": "exact_numeric", "expected_answer": "150",
+            }],
+        },
+    }
+    result = asyncio.run(BenchmarkEngine(provider_manager, task_loader=lambda: tasks).run_benchmark(
+        provider="lab-gateway-x", model_id="unpublished-model-r17",
+        categories=["spatial-reasoning-v2"],
+    ))
+    assert result["provider"] == "lab-gateway-x"
+    assert result["model_id"] == "unpublished-model-r17"
+    assert result["category_scores"] == {"spatial-reasoning-v2": 100.0}
+    assert result["results"][0]["passed"] is True

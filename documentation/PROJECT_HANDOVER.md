@@ -2,6 +2,18 @@
 
 Updated: 2026-12-24
 
+## Current completion checkpoint
+
+- Current uncommitted implementation: operator-managed custom benchmark definitions with an open category/capability vocabulary, deterministic bounded scoring, persistent SQLite storage, benchmark execution through the existing authorized ProviderManager path, and durable per-case plus aggregate token/cost evidence.
+- Custom model and provider identities are accepted without model-name assumptions. Definitions are data only; generated code is inspected by the existing static AST contract scorer and is never executed. Rubric and numeric data are bounded and normalized before persistence.
+- Verification: **421 passed, 10 expected skips** full regression; **29 passed** targeted benchmark/API/database persistence suite; evaluation-specific subset **16 passed** before the last persistence serialization assertion was added. `git diff --check` passed. No live inference, paid provider call, download, deployment, or production database migration was performed.
+- Weighted progress: previous **65.13%**, current **66.63%**, remaining **33.38%**. Only the custom measured-evaluation-history criterion moved (25% to 100%); multimodal/resource/cost evaluation remains 0% and capability evaluation is not complete.
+- Current recovery base: `ff97c99`; this implementation and updated docs have not yet been committed. Continue with full regression after the last serialization change, then checkpoint locally before moving to the next release criterion.
+
+## Latest weighted release status
+
+Capability evaluation now has a persistent operator-managed data-only benchmark-definition registry. The benchmark API accepts unknown category IDs for compare/trend and records unknown provider/model identifiers. Custom tasks support exact numeric references, bounded text rubrics, and a non-executing AST code contract. Each execution remains subject to existing operator, external-spend and budget authorization. Sanitized cost basis/source and token usage are retained within case records and aggregate summaries are reconstructed from persisted records. Remaining high-weight gaps remain trusted plugin/runtime onboarding, adaptive residency scheduling, binary/multimodal handover, cross-workflow user/project ownership, general heterogeneous workflows, complete dashboard controls, and integrated acceptance/security review.
+
 ## Latest recovery checkpoint
 
 - Code checkpoint: `58e60e4 Configure isolated NADS data roots`.
