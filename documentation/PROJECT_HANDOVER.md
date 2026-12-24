@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint before this work: `928f405` (universal I/O handover); artifact/auth changes are being checkpointed now.
+- Latest committed source checkpoint: `7dfc00d` (secure artifact storage and provider authorization). Parent handover checkpoint: `928f405`.
 - Latest full regression: **324 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Persistent artifact storage and central external-execution authorization now pass targeted tests. No live paid-provider calls or downloads were made.
+- Persistent artifact storage and central external-execution authorization now pass targeted tests. No live paid-provider calls or downloads were made. The first implementation milestone is committed as `7dfc00d`.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 

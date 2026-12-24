@@ -72,9 +72,10 @@ Adapter-mediated artifact dispatch, durable lifecycle/user-policy history and co
 
 ## Latest Git checkpoint
 
-- Starting checkpoint: `928f405 Record universal I/O handover checkpoint`.
-- Branch: `main`; local repository was clean at start.
-- No remote push or deployment is planned.
+- Current verified checkpoint: `7dfc00d Add secure artifact storage and provider authorization`.
+- Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
+- Branch: `main`; working tree was clean after checkpoint creation.
+- No remote push or deployment was performed.
 
 ## Known limitations and blockers
 
