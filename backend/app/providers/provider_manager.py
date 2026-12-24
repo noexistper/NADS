@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.providers.base import BaseProvider
+from app.providers.local_inference_lease import LocalInferenceLease
 from app.finance.cost_accounting import calculate_execution_cost
 from app.intelligence.model_registry import model_registry
 from app.database.financial_policy_repository import (
@@ -118,6 +119,7 @@ class ProviderManager:
         local = getattr(provider, "execution_scope", "external") == "local"
         key = self._model_call_key(provider_name, model)
         acquired = False
+        host_lease = None
         if local:
             with self._model_call_lock:
                 self._queued_model_calls[key] = self._queued_model_calls.get(key, 0) + 1
@@ -148,6 +150,13 @@ class ProviderManager:
                         pass
                     acquired = bool(acquire_task.result())
                 acquired = True
+                host_lease = await self._acquire_host_inference_lease(cancel_event)
+            except BaseException:
+                if host_lease is not None:
+                    host_lease.release()
+                if acquired:
+                    self._local_inference_gate.release()
+                raise
             finally:
                 with self._model_call_lock:
                     queued = self._queued_model_calls.get(key, 0)
@@ -158,16 +167,46 @@ class ProviderManager:
         try:
             self._begin_model_call(provider_name, model)
         except Exception:
+            if host_lease is not None:
+                host_lease.release()
             if acquired:
                 self._local_inference_gate.release()
             raise
-        return key, acquired
+        return key, acquired, host_lease
+
+    @staticmethod
+    async def _acquire_host_inference_lease(cancel_event=None):
+        while True:
+            attempt = asyncio.create_task(asyncio.to_thread(LocalInferenceLease.try_acquire))
+            try:
+                lease = await asyncio.shield(attempt)
+            except asyncio.CancelledError:
+                lease = await attempt
+                if lease is not None:
+                    lease.release()
+                raise
+            if lease is not None:
+                return lease
+            if cancel_event is None:
+                await asyncio.sleep(0.05)
+                continue
+            if cancel_event.is_set():
+                raise asyncio.CancelledError
+            try:
+                await asyncio.wait_for(cancel_event.wait(), timeout=0.05)
+            except asyncio.TimeoutError:
+                continue
+            raise asyncio.CancelledError
 
     def _end_provider_call(self, admission) -> None:
-        key, acquired = admission
+        key, acquired, host_lease = admission
         self._end_model_call(key)
-        if acquired:
-            self._local_inference_gate.release()
+        try:
+            if host_lease is not None:
+                host_lease.release()
+        finally:
+            if acquired:
+                self._local_inference_gate.release()
 
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
