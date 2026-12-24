@@ -4,9 +4,9 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 45%
-**Current verified estimate:** 46% (46.38 weighted points)
-**Remaining:** 54% (53.62 weighted points)
+**Previous checkpoint estimate:** 46%
+**Current verified estimate:** 48% (47.63 weighted points)
+**Remaining:** 52% (52.37 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`.
 
@@ -20,13 +20,13 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted constrained selection/spend/privacy policy 0% | 50% | 4.00 |
 | General-purpose orchestration | 10 | multi-model collaboration 75%; persistent jobs/recovery 75%; general dependency/artifact workflows 25%; dynamic controls/conflict/verification across modalities 25% | 50% | 5.00 |
 | Resource management | 8 | host/container monitoring/history 75%; resource admission/single inference 75%; provider limits/reservations/residency 25%; adaptive resource-aware concurrency 0% | 43.75% | 3.50 |
-| Financial controls | 10 | token/rate metadata 50%; estimated/actual/unknown cost ledger 25%; central explicit authorization on provider execution paths 100%; persisted spend budgets/reservations and dashboard 25% | 50% | 5.00 |
+| Financial controls | 10 | token/rate metadata 50%; estimated/actual/unknown cost ledger with persistent per-execution records 75%; central explicit authorization on provider execution paths 100%; persisted spend budgets/reservations and dashboard 25% | 62.5% | 6.25 |
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; resource/financial/audit controls 25% | 43.75% | 2.63 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **46.38%** |
+| **Total** | **100** |  |  | **47.63%** |
 
-Rounded project estimate: **46%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
+Rounded project estimate: **48%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
 
 ## Completed
 
@@ -37,6 +37,7 @@ Rounded project estimate: **46%**. The criterion scores are a consistent estimat
 - Generic input/output format declarations, bounded envelopes, artifact-reference metadata and compatibility preflight exist.
 - Persistent workspace-scoped artifact storage enforces per-artifact/workspace byte limits, SHA-256 and length checks on retrieval, operator-gated API access, opaque references and no delete route; targeted artifact/API tests passed.
 - Provider execution defaults to denying external providers unless explicitly authorized. Text, embeddings, image/audio/video, benchmarks, collaboration and workspace entry points carry the opt-in. Background project automation remains local-only by default. Approved and denied attempts are recorded in durable execution history.
+- Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 
 ## Partially implemented
@@ -44,7 +45,7 @@ Rounded project estimate: **46%**. The criterion scores are a consistent estimat
 - Provider/runtime/plugin registration works through existing adapter registries, but trusted package discovery, external-agent contracts, streaming/cancellation dispatch and complete remote resource/rate-limit reports are missing.
 - Model lifecycle changes now persist with restart-safe transition snapshots, deduplication and paged retrieval. Provider/model evaluation evidence and configurable user selection/privacy policy history remain incomplete.
 - I/O contracts and compatibility checks are metadata/preflight only. Artifact persistence and retrieval are in place; adapter format negotiation, user data-sharing policy and model-to-model artifact handover remain.
-- Recommendation and manual choice exist, but configurable persistent provider/privacy policies, spend budgets, pricing and cost reservations do not.
+- Recommendation and manual choice exist, but configurable persistent provider/privacy policies, spend budgets and cost reservations do not. Pricing is stored per model and per-execution costs are recorded; cross-project aggregation and budget reservation remain.
 - Resource admission and local single-inference safety exist; adaptive multi-provider concurrency and residency management remain.
 - Existing dashboards expose actual API-backed functions but do not yet provide the full live multi-project control centre.
 
@@ -53,34 +54,34 @@ Rounded project estimate: **46%**. The criterion scores are a consistent estimat
 1. Adapter-mediated artifact dispatch with format negotiation, capability checks, data-sharing authorization and no implicit binary-to-prompt conversion.
 2. Extend durable lifecycle history to provider/model evaluation evidence; add persisted user policy changes and approvals as an auditable timeline.
 3. Persist local/cloud/provider/privacy selection policy with configurable scope and revocation; per-request external execution authorization is centrally enforced.
-4. Provider-specific pricing, request/token usage ledger, reservations and actual/estimated/unknown costs with project/provider budgets.
+4. Enforce persistent project/provider spending budgets and reservations, aggregate actual/estimated/unknown costs, and expose ledger summaries in the dashboard.
 5. Trusted explicit plugin mechanism, external-agent interfaces, execution streaming/cancel and provider rate-limit contracts.
 6. General-purpose task graph, typed artifact handover, conflict handling and live dashboard controls.
 7. Deterministic security/resource/budget/recovery acceptance, authorized local Ollama integration, final audit and delivery documentation.
 
 ## Current milestone
 
-Durable lifecycle history and user-policy history. Model lifecycle transition recording is verified; evaluation history and persisted configurable policy changes remain. Artifact dispatch and pricing/budget enforcement follow.
+Per-model pricing and execution cost accounting. Reported, estimated, local-fee and unknown outcomes are persisted with provider execution history; persistent spend budgets/reservations and dashboard aggregation remain.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
-- Latest targeted lifecycle/database/provider/API/orchestration regression: **60 passed**.
-- Latest full regression: **325 passed, 10 expected skips**.
+- Latest targeted pricing/accounting/registry regression: **17 passed**.
+- Latest full regression: **328 passed, 10 expected skips**.
 - Live integration in this milestone: none run. No paid provider requests or downloads were made.
 - Local Docker/Ollama live verification: not repeated for this checkpoint.
 
 ## Latest Git checkpoint
 
-- Current verified checkpoint: `febf5b9 Persist model lifecycle transition history`.
+- Current committed checkpoint before this milestone: `41a2621 Record lifecycle history verification`; pricing/accounting changes are pending checkpointing.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
-- Branch: `main`; working tree was clean after checkpoint creation.
+- Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
 ## Known limitations and blockers
 
 - Artifact format negotiation, adapter dispatch, data-sharing scopes and cross-agent handover are pending.
-- Central per-request authorization is enforced and auditable, but pricing, spend budgets/reservations and provider-policy history remain incomplete; no paid calls were made.
+- Central per-request authorization is enforced and auditable. Per-model pricing and per-execution cost accounting are implemented; spend budgets/reservations, provider-policy history and cost dashboard aggregation remain incomplete. No paid calls were made.
 - Lifecycle transition history is persistent; model evaluation evidence history and user selection/privacy policy history are not yet implemented.
 - Generic content schemas do not yet validate JSON Schema or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.

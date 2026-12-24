@@ -2,6 +2,8 @@ import asyncio
 
 from app.providers.provider_manager import ProviderManager
 from app.providers.base import BaseProvider
+from app.intelligence.model_registry import model_registry
+from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
 
 
 class MockProvider:
@@ -187,6 +189,37 @@ def test_explicit_authorization_is_preserved_in_external_execution_history():
     assert result.success is True
     assert result.metadata["paid_execution_authorized"] is True
     assert history[0].metadata["paid_execution_authorized"] is True
+
+
+def test_external_execution_uses_registered_rates_for_persistent_cost_metadata():
+    model_id = "private-gateway:pricing-fixture"
+    model_registry.register(ModelRecord(
+        model_id=model_id,
+        name="Pricing Fixture",
+        provider="private-gateway",
+        provider_type="private-gateway",
+        status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(),
+        cost_per_million_input_tokens=2.0,
+        cost_per_million_output_tokens=4.0,
+    ))
+    manager = ProviderManager()
+    manager.register(MockProvider("private-gateway", {
+        "response": "result",
+        "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+    }))
+    manager._record_execution = lambda *args, **kwargs: None
+
+    result = asyncio.run(manager.generate(
+        provider_name="private-gateway",
+        model=model_id,
+        prompt="estimate this call",
+        paid_execution_authorized=True,
+    ))
+
+    assert result.metadata["cost"]["basis"] == "pricing_estimate"
+    assert result.metadata["cost"]["amount"] == 0.004
+    assert result.metadata["authorization"]["approved"] is True
 
 
 def test_openai_response_is_normalized_without_losing_provider_metadata(

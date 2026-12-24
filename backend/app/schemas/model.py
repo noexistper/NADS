@@ -99,6 +99,8 @@ class CustomModelRegistration(BaseModel):
     output_formats: list[str] = Field(default_factory=list, max_length=40)
     input_contracts: list[IOFormatContract] = Field(default_factory=list, max_length=40)
     output_contracts: list[IOFormatContract] = Field(default_factory=list, max_length=40)
+    cost_per_million_input_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
+    cost_per_million_output_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
 
     @field_validator("model_id")
     @classmethod

@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.providers.base import BaseProvider
+from app.finance.cost_accounting import calculate_execution_cost
+from app.intelligence.model_registry import model_registry
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionResult,
@@ -329,6 +331,29 @@ class ProviderManager:
             db.close()
 
     @staticmethod
+    def _apply_cost_metadata(
+        result, provider, model: str, raw_result: dict[str, Any], paid_execution_authorized: bool,
+    ) -> None:
+        pricing_model = model_registry.get(model)
+        if pricing_model is None and ":" in model:
+            pricing_model = model_registry.get(model.split(":", 1)[1])
+        if pricing_model is not None:
+            pricing_model = pricing_model.model_dump(mode="python")
+        usage = result.usage.model_dump() if getattr(result, "usage", None) is not None else {}
+        result.metadata["authorization"] = {
+            "required": getattr(provider, "execution_scope", "external") != "local",
+            "approved": bool(paid_execution_authorized),
+            "execution_scope": getattr(provider, "execution_scope", "external"),
+        }
+        result.metadata["cost"] = calculate_execution_cost(
+            provider=provider.provider_name,
+            execution_scope=getattr(provider, "execution_scope", "external"),
+            usage=usage,
+            pricing_model=pricing_model,
+            raw_result=raw_result,
+        )
+
+    @staticmethod
     def _normalize_usage(raw_result: dict[str, Any]) -> ExecutionUsage:
         """Translate provider-specific usage fields into NADS token counts."""
 
@@ -495,6 +520,7 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
 
         start_time = time.perf_counter()
+        raw_result = {}
 
         try:
             available = await self._probe_availability(provider)
@@ -551,6 +577,8 @@ class ProviderManager:
                 error=str(error)
             )
 
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+
         if record_history:
             self._record_execution(
                 result=result,
@@ -586,6 +614,7 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
 
         start_time = time.perf_counter()
+        raw_result = {}
         try:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
@@ -626,6 +655,8 @@ class ProviderManager:
                 execution_time_ms=elapsed_ms,
                 error=str(error),
             )
+
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
 
         if record_history:
             summary = ExecutionResult(
@@ -683,6 +714,7 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
 
         start_time = time.perf_counter()
+        raw_result = {}
         try:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
@@ -725,6 +757,8 @@ class ProviderManager:
                 error=str(error),
             )
 
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+
         if record_history:
             self._record_execution(
                 result=result,
@@ -765,6 +799,7 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
 
         start_time = time.perf_counter()
+        raw_result = {}
         try:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
@@ -812,6 +847,8 @@ class ProviderManager:
                 execution_time_ms=elapsed_ms,
                 error=str(error),
             )
+
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
 
         if record_history:
             summary = ExecutionResult(
@@ -890,6 +927,7 @@ class ProviderManager:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
 
         start_time = time.perf_counter()
+        raw_result = {}
         try:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
@@ -940,6 +978,8 @@ class ProviderManager:
                 execution_time_ms=elapsed_ms,
                 error=str(error),
             )
+
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
 
         if record_history:
             summary = ExecutionResult(

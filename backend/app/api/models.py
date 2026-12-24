@@ -1,6 +1,8 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from datetime import datetime, timezone
+from typing import Literal
+from pydantic import BaseModel, Field
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
@@ -24,6 +26,14 @@ router = APIRouter(
     tags=["Model Intelligence"],
     dependencies=[Depends(require_api_key)],
 )
+
+
+class ModelPricingUpdateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    currency: Literal["USD"] = "USD"
+    input_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
+    output_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
 
 
 # Existing live Ollama endpoint.
@@ -124,12 +134,42 @@ async def register_custom_model(request: CustomModelRegistration):
             output_contracts=request.output_contracts,
         ),
         api_endpoint=request.api_endpoint,
+        cost_per_million_input_tokens=request.cost_per_million_input_tokens,
+        cost_per_million_output_tokens=request.cost_per_million_output_tokens,
         tags=["custom", "chat-completions"],
     )
     model_repository.save_many([model])
     model_registry.register(model)
 
     return model.model_dump(mode="json")
+
+
+@router.put("/{model_id:path}/pricing", dependencies=[Depends(require_operator)])
+def update_model_pricing(model_id: str, request: ModelPricingUpdateRequest):
+    stored = model_repository.get(model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    try:
+        model = ModelRecord.model_validate(stored)
+    except Exception as error:
+        raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+    model.cost_per_million_input_tokens = request.input_cost_per_million_tokens
+    model.cost_per_million_output_tokens = request.output_cost_per_million_tokens
+    model.provider_metadata = {
+        **model.provider_metadata,
+        "pricing_currency": request.currency,
+        "pricing_source": "operator_configured",
+        "pricing_updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    model_repository.save_many([model])
+    model_registry.register(model)
+    return {
+        "model_id": model.model_id,
+        "currency": request.currency,
+        "input_cost_per_million_tokens": model.cost_per_million_input_tokens,
+        "output_cost_per_million_tokens": model.cost_per_million_output_tokens,
+        "source": "operator_configured",
+    }
 
 
 @router.get("/{model_id:path}/lifecycle")

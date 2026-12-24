@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `febf5b9` (durable model lifecycle transition history). Parent handover checkpoint: `928f405`; artifact and authorization milestone is `7dfc00d`.
-- Latest full regression: **325 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history now has deduplicated persistent events and paged retrieval; targeted lifecycle/database tests passed 60. No live paid-provider calls or downloads were made.
+- Latest committed source checkpoint: `41a2621` (lifecycle verification documentation); pricing/accounting changes are pending checkpointing. Lifecycle code is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest full regression: **328 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
+- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs now persist in execution history; targeted accounting tests passed 17. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -34,7 +34,7 @@ Updated: 2026-12-24
 
 1. Add adapter-mediated typed artifact dispatch, format negotiation and explicit data-sharing scopes; keep storage access workspace-scoped.
 2. Persist provider/model evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
-3. Add provider-specific pricing, token/cost ledger, reservations and persisted spend budgets. The central explicit paid-provider authorization gate is already enforced on execution entry points and records decisions in execution history.
+3. Add persistent spend-budget reservations, cross-project/provider cost aggregation and dashboard visibility. Pricing configuration and per-execution cost provenance now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
 6. Complete resource/rate-limit governance and deterministic recovery/security/budget acceptance.

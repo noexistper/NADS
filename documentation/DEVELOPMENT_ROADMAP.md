@@ -33,6 +33,12 @@ Verification: 124 targeted tests passed; full regression is **324 passed, 10 exp
 
 Model lifecycle snapshots now append durable state-transition events to an additive SQLite table. Repeated identical observations are deduplicated using a stable snapshot fingerprint, and a paged history endpoint returns prior states. The snapshot API continues to use cached provider connectivity and does not make network probes or inference calls. The repository tests verify persistence, transition detection and ordering. Full regression: **325 passed, 10 expected skips**. Evaluation evidence history and configurable user selection/privacy policy history remain outstanding.
 
+
+
+## Financial accounting milestone (2026-12-24)
+
+Operator-configured USD input/output token rates are available on model records. Provider execution now attaches a common cost record: provider-reported USD when supplied, a rate-based estimate when token usage and configured rates are available, known zero provider API fee for local inference, or unknown when evidence is insufficient. Cost and authorization metadata are persisted in existing execution history when recording is enabled. Targeted accounting/registry tests passed 17; full regression is **328 passed, 10 expected skips**. No paid provider request was made. Persistent spend budgets/reservations and dashboard aggregation remain incomplete.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.
