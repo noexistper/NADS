@@ -42,6 +42,8 @@ class AgentJobRepository:
             "synthesizer_provider": job.payload.get("synthesizer_provider"),
             "synthesizer_model": job.payload.get("synthesizer_model"),
             "reassignment_history": list(job.payload.get("reassignment_history", []))[-20:],
+            "completed_stages": len(job.payload.get("completed_stages", [])),
+            "stage_count": len(job.payload.get("stages", [])),
         }
 
     def enqueue(self, payload: dict) -> dict:
@@ -68,6 +70,41 @@ class AgentJobRepository:
         with self.sessions() as db:
             job = db.get(AgentJob, job_id)
             return dict(job.payload) if job is not None else None
+
+    def checkpoint_pipeline_stage(self, job_id: str, stage: dict) -> bool:
+        """Persist a bounded artifact-reference stage result while its job lease is active."""
+        if not isinstance(stage, dict) or not isinstance(stage.get("index"), int):
+            return False
+        with self.sessions.begin() as db:
+            job = db.get(AgentJob, job_id)
+            if job is None or job.status != "running" or job.payload.get("job_type") != "artifact_pipeline":
+                return False
+            payload = dict(job.payload)
+            completed = list(payload.get("completed_stages", []))
+            planned = payload.get("stages", [])
+            if stage["index"] >= len(planned):
+                return False
+            expected = planned[stage["index"]]
+            if (
+                not isinstance(expected, dict)
+                or stage.get("model_id") != expected.get("model_id")
+                or stage.get("provider") != expected.get("provider")
+                or stage.get("success") is not True
+            ):
+                return False
+            if stage["index"] < len(completed):
+                return completed[stage["index"]] == stage
+            if stage["index"] != len(completed) or len(completed) >= 8:
+                return False
+            # Checkpoints contain only bounded metadata and opaque artifact refs, never file content.
+            import json
+            encoded = json.dumps(stage, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode("utf-8")) > 32_000:
+                return False
+            completed.append(stage)
+            payload["completed_stages"] = completed
+            job.payload = payload
+            return True
 
     def list_all(self, limit: int, offset: int, status: str | None) -> list[dict]:
         query = select(AgentJob)
@@ -171,9 +208,16 @@ class AgentJobRepository:
             job = db.get(AgentJob, job_id)
             if job is None or job.status not in {"paused", "interrupted"}:
                 return False
-            if job.status == "interrupted" and job.payload.get("job_type") not in {None, "collaboration"}:
+            if job.status == "interrupted" and job.payload.get("job_type") not in {
+                None, "collaboration", "artifact_pipeline",
+            }:
                 return False
             payload = dict(job.payload)
+            if payload.get("job_type") == "artifact_pipeline":
+                resume_count = int(payload.get("resume_count", 0))
+                if resume_count >= 2:
+                    return False
+                payload["resume_count"] = resume_count + 1
             # Authorization belongs to a single resumed dispatch, never to the
             # durable job's historical payload.
             payload["paid_execution_authorized"] = bool(paid_execution_authorized)

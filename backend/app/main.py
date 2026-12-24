@@ -99,6 +99,7 @@ async def lifespan(app: FastAPI):
         development_session_repository=development_session_repository,
         development_scheduler=development_scheduler,
         workspace_task_handler=development_task_executor.execute,
+        artifact_pipeline_handler=workspaces_api.run_queued_artifact_pipeline,
     )
     workspaces_api.agent_job_worker = worker
     agents_api.agent_job_worker = worker

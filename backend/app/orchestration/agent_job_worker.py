@@ -23,6 +23,7 @@ class AgentJobWorker:
         development_session_repository: DevelopmentSessionRepository | None = None,
         development_scheduler=None,
         workspace_task_handler: Callable[[dict], Awaitable[dict]] | None = None,
+        artifact_pipeline_handler: Callable[[dict], Awaitable[dict]] | None = None,
     ):
         self.repository = repository
         self.engine = engine
@@ -31,6 +32,7 @@ class AgentJobWorker:
         self.development_sessions = development_session_repository
         self.development_scheduler = development_scheduler
         self.workspace_task_handler = workspace_task_handler
+        self.artifact_pipeline_handler = artifact_pipeline_handler
         self._running_tasks: dict[str, asyncio.Task] = {}
         self._cancel_reasons: dict[str, str] = {}
 
@@ -97,7 +99,17 @@ class AgentJobWorker:
                     clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
                 )
                 return True
-            if payload.get("job_type") == "workspace_repair":
+            if payload.get("job_type") == "artifact_pipeline":
+                if self.artifact_pipeline_handler is None:
+                    raise RuntimeError("Artifact pipeline job handler is unavailable.")
+                payload["job_id"] = job_id
+                result = await asyncio.wait_for(
+                    self.artifact_pipeline_handler(payload), job_timeout,
+                )
+                self.repository.finish(
+                    job_id, "completed" if result.get("success") else "failed", result=result,
+                )
+            elif payload.get("job_type") == "workspace_repair":
                 if self.workspace_repair_handler is None:
                     raise RuntimeError("Workspace repair job handler is unavailable.")
                 result = await asyncio.wait_for(
@@ -186,7 +198,9 @@ class AgentJobWorker:
             raise
         except asyncio.TimeoutError:
             self.repository.finish(
-                job_id, "failed", "Job reached its execution deadline.",
+                job_id,
+                "interrupted" if payload.get("job_type") == "artifact_pipeline" else "failed",
+                "Job reached its execution deadline.",
                 clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
             )
             if payload.get("session_id") and self.development_sessions is not None:

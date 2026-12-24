@@ -1,4 +1,5 @@
 import base64
+import hashlib
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -225,3 +226,70 @@ def test_workspace_artifact_pipeline_is_operator_gated_and_forwards_consent_per_
     assert dispatch.kwargs["data_sharing_authorized"] is True
     assert dispatch.kwargs["paid_execution_authorized"] is True
     assert dispatch.kwargs["output_formats"] == ["text/plain", "text/plain"]
+
+
+def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_inline_content(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "artifact-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "artifact-reader-key")
+    workspace_id = "e" * 32
+    raw = b"persisted objective"
+    reference = ArtifactReference(
+        artifact_id="artifact:stored-objective", sha256=hashlib.sha256(raw).hexdigest(),
+        byte_length=len(raw), media_type="text/plain", format="text/plain",
+    )
+    model = ModelRecord(
+        model_id="private:model-r31", name="R31", provider="private", provider_type="custom",
+        status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(input_formats=["text/plain"], output_formats=["text/plain"]),
+    )
+
+    class FakeWorkspaceService:
+        def get(self, requested):
+            assert requested == workspace_id
+            return {"workspace_id": requested}
+
+    class FakeArtifactRepository:
+        def get(self, requested_workspace, artifact_id):
+            if requested_workspace != workspace_id or artifact_id != reference.artifact_id:
+                return None
+            return {
+                "sha256": reference.sha256, "byte_length": reference.byte_length,
+                "media_type": reference.media_type, "format": reference.format,
+            }
+
+    class FakeModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class FakeJobRepository:
+        def enqueue(self, payload):
+            self.payload = payload
+            return {"job_id": "pipeline-job", "status": "queued"}
+
+    jobs = FakeJobRepository()
+    monkeypatch.setattr(workspace_api, "workspace_service", FakeWorkspaceService())
+    monkeypatch.setattr(workspace_api, "artifact_repository", FakeArtifactRepository())
+    monkeypatch.setattr(workspace_api, "model_repository", FakeModelRepository())
+    monkeypatch.setattr(workspace_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(workspace_api.provider_manager, "authorize_execution", lambda *args: None)
+    client = make_client()
+    path = f"/api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline/jobs"
+    headers = {"Authorization": "Bearer artifact-admin-key"}
+    body = {
+        "input": {"parts": [{
+            "content_kind": "text", "format": "text/plain", "artifact": reference.model_dump(),
+        }]},
+        "stages": [{"model_id": model.model_id}, {"model_id": model.model_id}],
+        "data_sharing_authorized": True,
+    }
+
+    denied = client.post(path, headers={"Authorization": "Bearer artifact-reader-key"}, json=body)
+    assert denied.status_code == 403
+    consent_required = client.post(path, headers=headers, json={**body, "data_sharing_authorized": False})
+    assert consent_required.status_code == 403
+    accepted = client.post(path, headers=headers, json=body)
+
+    assert accepted.status_code == 202
+    assert jobs.payload["job_type"] == "artifact_pipeline"
+    assert jobs.payload["input"]["parts"][0]["inline_data"] is None
+    assert jobs.payload["stages"][0]["provider"] == "private"

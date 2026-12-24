@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from app.intelligence.io_compatibility import io_compatibility_evaluator
@@ -371,6 +372,8 @@ class ArtifactDispatchService:
         max_output_tokens: int = 2048,
         data_sharing_authorized: bool = False,
         paid_execution_authorized: bool = False,
+        completed_stages: list[dict[str, Any]] | None = None,
+        on_stage_completed: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> dict[str, Any]:
         """Run a bounded typed model chain, handing each stage only a persisted artifact ref."""
         count = len(models)
@@ -415,9 +418,43 @@ class ArtifactDispatchService:
                     f"Pipeline stage {index + 1} cannot accept the previous stage media type."
                 )
 
+        completed_stages = completed_stages or []
+        if len(completed_stages) > count:
+            raise ArtifactDispatchError("Persisted pipeline checkpoints exceed the current stage count.")
         stages = []
         stage_input = envelope
         for index, model in enumerate(models):
+            if index < len(completed_stages):
+                checkpoint = completed_stages[index]
+                if (
+                    not isinstance(checkpoint, dict)
+                    or checkpoint.get("index") != index
+                    or checkpoint.get("provider") != model.provider
+                    or checkpoint.get("model_id") != model.model_id
+                    or checkpoint.get("success") is not True
+                ):
+                    raise ArtifactDispatchError("Persisted pipeline checkpoint does not match the current stage.")
+                output = checkpoint.get("output")
+                parts = output.get("parts") if isinstance(output, dict) else None
+                if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+                    raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact output.")
+                part = parts[0]
+                if part.get("format") != output_formats[index] or part.get("content_kind") != output_content_kinds[index]:
+                    raise ArtifactDispatchError("Persisted pipeline output no longer matches its declared format.")
+                try:
+                    reference = ArtifactReference.model_validate(part.get("artifact"))
+                except Exception as error:
+                    raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact reference.") from error
+                stored = self.artifacts.get(workspace_id, reference.artifact_id)
+                if stored is None or any(stored.get(key) != value for key, value in (
+                    ("sha256", reference.sha256),
+                    ("byte_length", reference.byte_length),
+                    ("media_type", reference.media_type),
+                    ("format", reference.format),
+                )):
+                    raise ArtifactDispatchError("Persisted pipeline artifact is missing or changed.")
+                stages.append(checkpoint)
+                continue
             if index:
                 previous = stages[-1]["output"]["parts"]
                 if len(previous) != 1 or not previous[0].get("artifact"):
@@ -439,5 +476,10 @@ class ArtifactDispatchService:
                 output_format=output_formats[index],
                 output_content_kind=output_content_kinds[index],
             )
-            stages.append({"index": index, **result})
+            stage = {"index": index, **result}
+            stages.append(stage)
+            if on_stage_completed is not None:
+                callback_result = on_stage_completed(stage)
+                if hasattr(callback_result, "__await__"):
+                    await callback_result
         return {"workspace_id": workspace_id, "success": True, "stages": stages, "output": stages[-1]["output"]}

@@ -310,6 +310,11 @@ async def control_agent_job(
         for key in ("provider", "synthesizer_provider"):
             if payload.get(key):
                 providers.add(str(payload[key]))
+        providers.update(
+            str(stage.get("provider"))
+            for stage in payload.get("stages", [])
+            if isinstance(stage, dict) and stage.get("provider")
+        )
         request_data = request or AgentJobControlRequest()
         try:
             for provider_name in sorted(providers):

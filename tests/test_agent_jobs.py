@@ -52,6 +52,63 @@ def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     assert repo.claim_next(60) is None
 
 
+def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({
+        "job_type": "artifact_pipeline", "paid_execution_authorized": True,
+        "stages": [
+            {"model_id": "private:a", "provider": "private"},
+            {"model_id": "private:b", "provider": "private"},
+        ],
+    })
+    claimed = repo.claim_next(600)
+    assert claimed[0] == job["job_id"]
+    first = {
+        "index": 0, "provider": "private", "model_id": "private:a", "success": True,
+        "output": {"parts": [{"content_kind": "structured_data", "format": "application/json",
+                               "media_type": "application/json", "artifact": {
+                                   "artifact_id": "artifact:opaque", "sha256": "a" * 64,
+                                   "byte_length": 4, "media_type": "application/json",
+                                   "format": "application/json", "provenance": {},
+                               }}]},
+    }
+    assert repo.checkpoint_pipeline_stage(job["job_id"], first)
+    assert repo.checkpoint_pipeline_stage(job["job_id"], first)
+    assert not repo.checkpoint_pipeline_stage(job["job_id"], {**first, "index": 1})
+    repo.finish(job["job_id"], "interrupted", "simulated restart")
+
+    assert repo.resume(job["job_id"], paid_execution_authorized=False)
+    payload = repo.get_payload(job["job_id"])
+    assert payload["completed_stages"] == [first]
+    assert payload["paid_execution_authorized"] is False
+    assert payload["resume_count"] == 1
+    assert repo.claim_next(600)[0] == job["job_id"]
+    repo.finish(job["job_id"], "interrupted", "second interruption")
+    assert repo.resume(job["job_id"], paid_execution_authorized=False)
+    repo.claim_next(600)
+    repo.finish(job["job_id"], "interrupted", "retry boundary")
+    assert not repo.resume(job["job_id"], paid_execution_authorized=False)
+
+
+def test_agent_worker_dispatches_persistent_artifact_pipeline_handler(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({"job_type": "artifact_pipeline", "stages": [{"model_id": "model-x"}]})
+    observed = []
+
+    async def pipeline_handler(payload):
+        observed.append(payload)
+        return {"success": True, "workspace_id": "workspace-a", "stages": []}
+
+    worker = AgentJobWorker(
+        repo, CollaborationEngine(agents_api.provider_manager, CollaborationRepository(sessions)),
+        artifact_pipeline_handler=pipeline_handler,
+    )
+    assert asyncio.run(worker.run_next()) is True
+    assert repo.get(job["job_id"])["status"] == "completed"
+    assert observed[0]["job_id"] == job["job_id"]
+    assert repo.get(job["job_id"])["result"]["workspace_id"] == "workspace-a"
+
+
 def test_agent_job_result_column_migration_preserves_queued_rows(tmp_path):
     engine = create_engine(f"sqlite:///{(tmp_path / 'old-jobs.db').as_posix()}")
     with engine.begin() as connection:

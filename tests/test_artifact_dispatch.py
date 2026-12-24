@@ -61,7 +61,7 @@ class FakeArtifacts:
     def get(self, workspace_id, artifact_id):
         if workspace_id != "workspace-a":
             return None
-        if artifact_id == "artifact:output01":
+        if artifact_id.startswith("artifact:output"):
             return self.created.get(artifact_id)
         if artifact_id != "artifact:input01":
             return None
@@ -76,7 +76,7 @@ class FakeArtifacts:
     def create(self, workspace_id, content, media_type, format, provenance):
         self.saved.append((workspace_id, content, media_type, format, provenance))
         reference = ArtifactReference(
-            artifact_id="artifact:output01",
+            artifact_id=f"artifact:output{len(self.saved):02d}",
             sha256=hashlib.sha256(content).hexdigest(),
             byte_length=len(content),
             media_type=media_type,
@@ -236,6 +236,40 @@ def test_model_pipeline_bounds_stage_count_and_keeps_contract_mismatch_fail_clos
             data_sharing_authorized=True,
         ))
     assert providers.calls == []
+
+
+def test_model_pipeline_resumes_from_verified_artifact_checkpoint_without_repeating_stage():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    models = [make_json_model(artifact_reference=True), make_json_model(artifact_reference=True)]
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+    }])
+    checkpoints = []
+
+    async def stop_after_durable_stage(stage):
+        checkpoints.append(stage)
+        raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=models, envelope=envelope,
+            output_formats=["application/json", "application/json"],
+            data_sharing_authorized=True, on_stage_completed=stop_after_durable_stage,
+        ))
+    assert len(providers.calls) == 1
+    assert checkpoints[0]["index"] == 0
+
+    result = asyncio.run(service.dispatch_pipeline(
+        workspace_id="workspace-a", models=models, envelope=envelope,
+        output_formats=["application/json", "application/json"],
+        data_sharing_authorized=True, completed_stages=checkpoints,
+    ))
+
+    assert len(providers.calls) == 2
+    assert [stage["index"] for stage in result["stages"]] == [0, 1]
+    assert result["success"] is True
 
 
 def test_artifact_dispatch_rejects_envelope_reference_format_mismatch():

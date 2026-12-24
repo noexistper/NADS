@@ -1957,6 +1957,93 @@ async def dispatch_workspace_artifact_pipeline(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+@router.post(
+    "/{workspace_id}/artifacts/dispatch-pipeline/jobs",
+    status_code=202,
+    dependencies=[Depends(require_operator)],
+)
+def queue_workspace_artifact_pipeline(
+    workspace_id: str,
+    request: WorkspaceArtifactPipelineRequest,
+):
+    try:
+        workspace_service.get(workspace_id)
+    except WorkspaceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from error
+    if not request.data_sharing_authorized:
+        raise HTTPException(
+            status_code=403,
+            detail="Persistent model-to-model handover requires explicit data-sharing authorization.",
+        )
+    for part in request.input.parts:
+        if part.artifact is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Persistent pipelines require workspace artifact references for initial input.",
+            )
+        stored = artifact_repository.get(workspace_id, part.artifact.artifact_id)
+        if stored is None or any(stored.get(key) != value for key, value in (
+            ("sha256", part.artifact.sha256),
+            ("byte_length", part.artifact.byte_length),
+            ("media_type", part.artifact.media_type),
+            ("format", part.artifact.format),
+        )):
+            raise HTTPException(status_code=422, detail="Pipeline input artifact is missing or changed.")
+
+    stages = []
+    for stage in request.stages:
+        stored = model_repository.get(stage.model_id)
+        if stored is None:
+            raise HTTPException(status_code=404, detail=f"Model not found: {stage.model_id}.")
+        try:
+            model = ModelRecord.model_validate(stored)
+            provider_manager.authorize_execution(model.provider, request.paid_execution_authorized)
+        except ProviderExecutionNotAuthorized as error:
+            raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
+        except Exception as error:
+            raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+        stages.append({**stage.model_dump(), "provider": model.provider})
+
+    return agent_job_repository.enqueue({
+        "job_type": "artifact_pipeline",
+        "workspace_id": workspace_id,
+        "input": request.input.model_dump(mode="json"),
+        "stages": stages,
+        "max_output_tokens": request.max_output_tokens,
+        "data_sharing_authorized": True,
+        "paid_execution_authorized": request.paid_execution_authorized,
+        "budgets": {"execution_timeout_seconds": 900},
+    })
+
+
+async def run_queued_artifact_pipeline(payload: dict) -> dict:
+    """Worker entry point; each successful artifact stage is checkpointed before continuing."""
+    models = []
+    for stage in payload.get("stages", []):
+        stored = model_repository.get(stage.get("model_id"))
+        if stored is None:
+            raise ArtifactDispatchError("A pipeline model is no longer registered.")
+        models.append(ModelRecord.model_validate(stored))
+
+    async def checkpoint(stage_result: dict):
+        if not agent_job_repository.checkpoint_pipeline_stage(payload["job_id"], stage_result):
+            raise RuntimeError("Could not persist the completed pipeline stage checkpoint.")
+
+    return await artifact_dispatch_service.dispatch_pipeline(
+        workspace_id=payload["workspace_id"],
+        models=models,
+        envelope=UniversalInputEnvelope.model_validate(payload["input"]),
+        instructions=[stage.get("instructions") for stage in payload["stages"]],
+        output_formats=[stage.get("output_format", "text/plain") for stage in payload["stages"]],
+        output_content_kinds=[stage.get("output_content_kind") or "" for stage in payload["stages"]],
+        max_output_tokens=payload.get("max_output_tokens", 2048),
+        data_sharing_authorized=bool(payload.get("data_sharing_authorized")),
+        paid_execution_authorized=bool(payload.get("paid_execution_authorized")),
+        completed_stages=payload.get("completed_stages", []),
+        on_stage_completed=checkpoint,
+    )
+
+
 @router.get("/{workspace_id}")
 def get_workspace(workspace_id: str):
     try:
