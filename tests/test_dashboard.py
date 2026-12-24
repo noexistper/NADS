@@ -91,6 +91,7 @@ def test_dashboard_assets_are_served_without_external_dependencies():
     assert "Save pipeline assignments" in script.text
     assert "Pipeline progress:" in script.text
     assert "View pipeline outputs" in script.text
+    assert "waits for stage(s)" in script.text
     assert "Workspace:" in script.text
     assert "agent.role" in script.text and "agent.provider" in script.text
     assert "loadWorkspaceArtifacts" in script.text

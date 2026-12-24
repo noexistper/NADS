@@ -208,7 +208,8 @@ def test_workspace_artifact_pipeline_is_operator_gated_and_forwards_consent_per_
         "input": {"parts": [{
             "content_kind": "text", "format": "text/plain", "inline_data": "handover objective",
         }]},
-        "stages": [{"model_id": "private:model-a"}, {"model_id": "private:model-b"}],
+        "stages": [{"model_id": "private:model-a", "depends_on": []},
+                   {"model_id": "private:model-b", "depends_on": [0]}],
         "data_sharing_authorized": True,
         "paid_execution_authorized": True,
     }
@@ -226,6 +227,7 @@ def test_workspace_artifact_pipeline_is_operator_gated_and_forwards_consent_per_
     assert dispatch.kwargs["data_sharing_authorized"] is True
     assert dispatch.kwargs["paid_execution_authorized"] is True
     assert dispatch.kwargs["output_formats"] == ["text/plain", "text/plain"]
+    assert dispatch.kwargs["stage_dependencies"] == [[], [0]]
 
 
 def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_inline_content(monkeypatch):
@@ -279,7 +281,8 @@ def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_in
         "input": {"parts": [{
             "content_kind": "text", "format": "text/plain", "artifact": reference.model_dump(),
         }]},
-        "stages": [{"model_id": model.model_id}, {"model_id": model.model_id}],
+        "stages": [{"model_id": model.model_id, "depends_on": []},
+                   {"model_id": model.model_id, "depends_on": [0]}],
         "data_sharing_authorized": True,
     }
 
@@ -293,3 +296,5 @@ def test_persistent_artifact_pipeline_requires_artifact_input_and_enqueues_no_in
     assert jobs.payload["job_type"] == "artifact_pipeline"
     assert jobs.payload["input"]["parts"][0]["inline_data"] is None
     assert jobs.payload["stages"][0]["provider"] == "private"
+    assert [stage["depends_on"] for stage in jobs.payload["stages"]] == [[], [0]]
+    assert jobs.payload["stage_dependencies"] == [[], [0]]

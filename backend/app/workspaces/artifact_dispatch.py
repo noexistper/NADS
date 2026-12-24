@@ -369,13 +369,14 @@ class ArtifactDispatchService:
         instructions: list[str | None] | None = None,
         output_formats: list[str] | None = None,
         output_content_kinds: list[str] | None = None,
+        stage_dependencies: list[list[int]] | None = None,
         max_output_tokens: int = 2048,
         data_sharing_authorized: bool = False,
         paid_execution_authorized: bool = False,
         completed_stages: list[dict[str, Any]] | None = None,
         on_stage_completed: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> dict[str, Any]:
-        """Run a bounded typed model chain, handing each stage only a persisted artifact ref."""
+        """Run a bounded typed model DAG, handing stages only persisted artifact refs."""
         count = len(models)
         if not 2 <= count <= 8:
             raise ArtifactDispatchError("A model handover pipeline requires between 2 and 8 stages.")
@@ -389,6 +390,7 @@ class ArtifactDispatchService:
             output_content_kinds = [""] * count
         if not all(len(values) == count for values in (instructions, output_formats, output_content_kinds)):
             raise ArtifactDispatchError("Every pipeline stage requires matching output and instruction settings.")
+        normalized_dependencies = self.validate_stage_dependencies(count, stage_dependencies)
         resolved_kinds = []
         for requested, format_name in zip(output_content_kinds, output_formats):
             candidates = [kind for kind, fmt in self._adapters if fmt == format_name]
@@ -399,72 +401,97 @@ class ArtifactDispatchService:
                 raise ArtifactDispatchError(
                     f"Pipeline stage {index + 1} requires an unambiguous registered output adapter for {content_kind}:{format_name}."
                 )
-        for index in range(1, count):
-            previous_format = output_formats[index - 1]
-            previous_kind = output_content_kinds[index - 1]
-            adapter = self._adapters.get((previous_kind, previous_format))
-            if adapter is None:
+        for index, dependencies in enumerate(normalized_dependencies):
+            input_formats = (
+                [output_formats[dependency] for dependency in dependencies]
+                if dependencies else [part.format for part in envelope.parts]
+            )
+            compatibility = io_compatibility_evaluator.evaluate(
+                models[index], input_formats, [output_formats[index]],
+            )
+            if compatibility["state"] != "compatible":
                 raise ArtifactDispatchError(
-                    f"No registered adapter supports pipeline handover {previous_kind}:{previous_format}."
+                    f"Pipeline stage {index + 1} I/O contract is {compatibility['state']}; "
+                    "all stage contracts must be compatible before execution."
                 )
-            next_model = models[index]
-            input_contract = self._contract(next_model, "input", previous_format)
-            if input_contract is None or not input_contract.supports_artifact_reference:
-                raise ArtifactDispatchError(
-                    f"Pipeline stage {index + 1} does not declare artifact-reference input for {previous_format}."
-                )
-            if input_contract.media_type not in {None, adapter.media_type}:
-                raise ArtifactDispatchError(
-                    f"Pipeline stage {index + 1} cannot accept the previous stage media type."
-                )
+            for dependency in dependencies:
+                previous_format = output_formats[dependency]
+                previous_kind = output_content_kinds[dependency]
+                adapter = self._adapters.get((previous_kind, previous_format))
+                if adapter is None:
+                    raise ArtifactDispatchError(
+                        f"No registered adapter supports pipeline handover {previous_kind}:{previous_format}."
+                    )
+                input_contract = self._contract(models[index], "input", previous_format)
+                if input_contract is None or not input_contract.supports_artifact_reference:
+                    raise ArtifactDispatchError(
+                        f"Pipeline stage {index + 1} does not declare artifact-reference input for {previous_format}."
+                    )
+                if input_contract.media_type not in {None, adapter.media_type}:
+                    raise ArtifactDispatchError(
+                        f"Pipeline stage {index + 1} cannot accept the previous stage media type."
+                    )
 
         completed_stages = completed_stages or []
         if len(completed_stages) > count:
             raise ArtifactDispatchError("Persisted pipeline checkpoints exceed the current stage count.")
-        stages = []
-        stage_input = envelope
-        for index, model in enumerate(models):
-            if index < len(completed_stages):
-                checkpoint = completed_stages[index]
-                if (
-                    not isinstance(checkpoint, dict)
-                    or checkpoint.get("index") != index
-                    or checkpoint.get("provider") != model.provider
-                    or checkpoint.get("model_id") != model.model_id
-                    or checkpoint.get("success") is not True
-                ):
-                    raise ArtifactDispatchError("Persisted pipeline checkpoint does not match the current stage.")
-                output = checkpoint.get("output")
-                parts = output.get("parts") if isinstance(output, dict) else None
-                if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
-                    raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact output.")
-                part = parts[0]
-                if part.get("format") != output_formats[index] or part.get("content_kind") != output_content_kinds[index]:
-                    raise ArtifactDispatchError("Persisted pipeline output no longer matches its declared format.")
-                try:
-                    reference = ArtifactReference.model_validate(part.get("artifact"))
-                except Exception as error:
-                    raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact reference.") from error
-                stored = self.artifacts.get(workspace_id, reference.artifact_id)
-                if stored is None or any(stored.get(key) != value for key, value in (
-                    ("sha256", reference.sha256),
-                    ("byte_length", reference.byte_length),
-                    ("media_type", reference.media_type),
-                    ("format", reference.format),
-                )):
-                    raise ArtifactDispatchError("Persisted pipeline artifact is missing or changed.")
-                stages.append(checkpoint)
-                continue
-            if index:
-                previous = stages[-1]["output"]["parts"]
-                if len(previous) != 1 or not previous[0].get("artifact"):
-                    raise ArtifactDispatchError("Pipeline handover requires one persisted artifact output per stage.")
-                stage_input = UniversalInputEnvelope(parts=[{
-                    "content_kind": previous[0]["content_kind"],
-                    "format": previous[0]["format"],
-                    "media_type": previous[0]["media_type"],
-                    "artifact": previous[0]["artifact"],
-                }])
+        completed_by_index: dict[int, dict[str, Any]] = {}
+        for checkpoint in completed_stages:
+            if not isinstance(checkpoint, dict):
+                raise ArtifactDispatchError("Persisted pipeline checkpoint is invalid.")
+            index = checkpoint.get("index")
+            if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= count or index in completed_by_index:
+                raise ArtifactDispatchError("Persisted pipeline checkpoint index is invalid.")
+            if (
+                checkpoint.get("provider") != models[index].provider
+                or checkpoint.get("model_id") != models[index].model_id
+                or checkpoint.get("success") is not True
+                or any(dependency not in {item.get("index") for item in completed_stages if isinstance(item, dict)}
+                       for dependency in normalized_dependencies[index])
+            ):
+                raise ArtifactDispatchError("Persisted pipeline checkpoint does not match its stage or dependencies.")
+            output = checkpoint.get("output")
+            parts = output.get("parts") if isinstance(output, dict) else None
+            if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+                raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact output.")
+            part = parts[0]
+            if part.get("format") != output_formats[index] or part.get("content_kind") != output_content_kinds[index]:
+                raise ArtifactDispatchError("Persisted pipeline output no longer matches its declared format.")
+            try:
+                reference = ArtifactReference.model_validate(part.get("artifact"))
+            except Exception as error:
+                raise ArtifactDispatchError("Persisted pipeline checkpoint has an invalid artifact reference.") from error
+            stored = self.artifacts.get(workspace_id, reference.artifact_id)
+            if stored is None or any(stored.get(key) != value for key, value in (
+                ("sha256", reference.sha256), ("byte_length", reference.byte_length),
+                ("media_type", reference.media_type), ("format", reference.format),
+            )):
+                raise ArtifactDispatchError("Persisted pipeline artifact is missing or changed.")
+            completed_by_index[index] = checkpoint
+
+        pending = set(range(count)) - set(completed_by_index)
+        while pending:
+            ready = [index for index in sorted(pending)
+                     if all(dependency in completed_by_index for dependency in normalized_dependencies[index])]
+            if not ready:
+                raise ArtifactDispatchError("Pipeline could not find a dependency-ready stage.")
+            index = ready[0]  # One stage at a time; central resource admission owns inference concurrency.
+            model = models[index]
+            if normalized_dependencies[index]:
+                input_parts = []
+                for dependency in normalized_dependencies[index]:
+                    previous = completed_by_index[dependency]["output"]["parts"]
+                    if len(previous) != 1 or not previous[0].get("artifact"):
+                        raise ArtifactDispatchError("Pipeline handover requires one persisted artifact output per dependency.")
+                    input_parts.append({
+                        "content_kind": previous[0]["content_kind"],
+                        "format": previous[0]["format"],
+                        "media_type": previous[0]["media_type"],
+                        "artifact": previous[0]["artifact"],
+                    })
+                stage_input = UniversalInputEnvelope(parts=input_parts)
+            else:
+                stage_input = envelope
             result = await self.dispatch(
                 workspace_id=workspace_id,
                 model=model,
@@ -477,9 +504,56 @@ class ArtifactDispatchService:
                 output_content_kind=output_content_kinds[index],
             )
             stage = {"index": index, **result}
-            stages.append(stage)
+            completed_by_index[index] = stage
+            pending.remove(index)
             if on_stage_completed is not None:
                 callback_result = on_stage_completed(stage)
                 if hasattr(callback_result, "__await__"):
                     await callback_result
-        return {"workspace_id": workspace_id, "success": True, "stages": stages, "output": stages[-1]["output"]}
+        stages = [completed_by_index[index] for index in range(count)]
+        dependency_indexes = {dependency for dependencies in normalized_dependencies for dependency in dependencies}
+        sinks = [index for index in range(count) if index not in dependency_indexes]
+        return {
+            "workspace_id": workspace_id,
+            "success": True,
+            "stages": stages,
+            "outputs": [stages[index]["output"] for index in sinks],
+            "output": stages[sinks[-1]]["output"],
+        }
+
+    @staticmethod
+    def validate_stage_dependencies(
+        count: int, stage_dependencies: list[list[int]] | None,
+    ) -> list[list[int]]:
+        if stage_dependencies is None:
+            stage_dependencies = [[]] + [[index - 1] for index in range(1, count)]
+        if not isinstance(stage_dependencies, list) or len(stage_dependencies) != count:
+            raise ArtifactDispatchError("Every pipeline stage requires a bounded dependency list.")
+        normalized: list[list[int]] = []
+        for index, dependencies in enumerate(stage_dependencies):
+            if not isinstance(dependencies, list) or len(dependencies) > 3:
+                raise ArtifactDispatchError("Each pipeline stage may have at most three dependencies.")
+            if any(isinstance(item, bool) or not isinstance(item, int) for item in dependencies):
+                raise ArtifactDispatchError("Pipeline dependencies must reference stage indexes.")
+            if len(set(dependencies)) != len(dependencies) or any(
+                item < 0 or item >= count or item == index for item in dependencies
+            ):
+                raise ArtifactDispatchError("Pipeline dependencies contain an invalid, duplicate or self reference.")
+            normalized.append(list(dependencies))
+        visited: set[int] = set()
+        visiting: set[int] = set()
+
+        def visit(index: int) -> None:
+            if index in visiting:
+                raise ArtifactDispatchError("Pipeline dependencies must not contain cycles.")
+            if index in visited:
+                return
+            visiting.add(index)
+            for dependency in normalized[index]:
+                visit(dependency)
+            visiting.remove(index)
+            visited.add(index)
+
+        for index in range(count):
+            visit(index)
+        return normalized

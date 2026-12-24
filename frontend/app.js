@@ -2109,7 +2109,7 @@ async function loadAgentJobs() {
         appendText(
           item,
           "small",
-          `Stage ${stage.index + 1}: ${stage.provider || "provider"} / ${stage.model_id || "model"} — ${stage.state}`,
+          `Stage ${stage.index + 1}: ${stage.provider || "provider"} / ${stage.model_id || "model"} — ${stage.state}${stage.depends_on?.length ? `; waits for stage(s) ${stage.depends_on.map((index) => index + 1).join(", ")}` : "; root input"}`,
         );
       }
       if (job.result) {

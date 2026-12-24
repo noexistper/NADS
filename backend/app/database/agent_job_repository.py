@@ -25,28 +25,47 @@ class AgentJobRepository:
             if isinstance(item, dict)
         }
         summary = []
-        for index, stage in enumerate(planned if isinstance(planned, list) else []):
+        completed_indexes = set(completed)
+        planned_stages = planned if isinstance(planned, list) else []
+
+        def dependencies_for(index: int, stage: dict) -> list[int]:
+            dependencies = stage.get("depends_on")
+            if dependencies is None:
+                return [index - 1] if index else []
+            return dependencies if isinstance(dependencies, list) else []
+
+        running_index = next((index for index, stage in enumerate(planned if isinstance(planned, list) else [])
+                              if index not in completed_indexes and all(
+                                  dependency in completed_indexes for dependency in dependencies_for(
+                                      index, stage if isinstance(stage, dict) else {},
+                                  )
+                              )), None)
+        for index, stage in enumerate(planned_stages):
             result = completed.get(index)
+            dependencies = dependencies_for(index, stage if isinstance(stage, dict) else {})
             if result:
                 state = "completed"
                 output = result.get("output")
-            elif job.status == "running" and index == len(completed):
+            elif job.status == "running" and index == running_index:
                 state = "running"
                 output = None
             elif job.status in {"paused", "interrupted"}:
                 state = "paused"
                 output = None
-            elif job.status == "failed" and index == len(completed):
+            elif job.status == "failed" and index == running_index:
                 state = "failed"
                 output = None
             elif job.status == "completed":
                 state = "completed"
                 output = None
             else:
-                state = "queued" if job.status == "queued" else "pending"
+                state = "queued" if job.status == "queued" and all(
+                    dependency in completed_indexes for dependency in dependencies
+                ) else "waiting"
                 output = None
             summary.append({
                 "index": index,
+                "depends_on": list(dependencies),
                 "provider": stage.get("provider") if isinstance(stage, dict) else None,
                 "model_id": stage.get("model_id") if isinstance(stage, dict) else None,
                 "state": state,
@@ -145,9 +164,15 @@ class AgentJobRepository:
                 or stage.get("success") is not True
             ):
                 return False
-            if stage["index"] < len(completed):
-                return completed[stage["index"]] == stage
-            if stage["index"] != len(completed) or len(completed) >= 8:
+            if stage["index"] in {item.get("index") for item in completed if isinstance(item, dict)}:
+                return next((item for item in completed if item.get("index") == stage["index"]), None) == stage
+            if len(completed) >= 8:
+                return False
+            dependencies = expected.get("depends_on")
+            if dependencies is None:
+                dependencies = [stage["index"] - 1] if stage["index"] else []
+            completed_indexes = {item.get("index") for item in completed if isinstance(item, dict)}
+            if not isinstance(dependencies, list) or any(item not in completed_indexes for item in dependencies):
                 return False
             # Checkpoints contain only bounded metadata and opaque artifact refs, never file content.
             import json
@@ -155,6 +180,7 @@ class AgentJobRepository:
             if len(encoded.encode("utf-8")) > 32_000:
                 return False
             completed.append(stage)
+            completed.sort(key=lambda item: item.get("index", -1))
             payload["completed_stages"] = completed
             job.payload = payload
             return True

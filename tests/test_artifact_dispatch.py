@@ -215,6 +215,114 @@ def test_typed_model_pipeline_requires_consent_and_hands_off_persisted_json_arti
     assert result["output"]["parts"][0]["artifact"]["format"] == "application/json"
 
 
+def test_typed_artifact_pipeline_runs_dependency_dag_and_joins_persisted_parent_outputs():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    models = [make_json_model(artifact_reference=True) for _ in range(4)]
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json",
+        "inline_data": {"objective": "fan out and join"},
+    }])
+
+    result = asyncio.run(service.dispatch_pipeline(
+        workspace_id="workspace-a", models=models, envelope=envelope,
+        output_formats=["application/json"] * 4,
+        stage_dependencies=[[], [0], [0], [1, 2]],
+        data_sharing_authorized=True,
+    ))
+
+    assert [call["prompt"] for call in providers.calls] == [
+        'structured_data input (application/json):\n{"objective":"fan out and join"}',
+        'structured_data input (application/json):\n{"accepted":true,"count":2}',
+        'structured_data input (application/json):\n{"accepted":true,"count":2}',
+        ('structured_data input (application/json):\n{"accepted":true,"count":2}'
+         '\n\nstructured_data input (application/json):\n{"accepted":true,"count":2}'),
+    ]
+    assert [stage["index"] for stage in result["stages"]] == [0, 1, 2, 3]
+    assert len(result["outputs"]) == 1
+    assert len(artifacts.saved) == 4
+
+
+def test_typed_artifact_dag_resume_reuses_fanout_checkpoints_and_runs_join_once():
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    models = [make_json_model(artifact_reference=True) for _ in range(4)]
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+    }])
+    checkpoints = []
+
+    async def interrupt_after_right_branch(stage):
+        checkpoints.append(stage)
+        if stage["index"] == 2:
+            raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=models, envelope=envelope,
+            output_formats=["application/json"] * 4,
+            stage_dependencies=[[], [0], [0], [1, 2]], data_sharing_authorized=True,
+            on_stage_completed=interrupt_after_right_branch,
+        ))
+    assert [stage["index"] for stage in checkpoints] == [0, 1, 2]
+    assert len(providers.calls) == 3
+
+    result = asyncio.run(service.dispatch_pipeline(
+        workspace_id="workspace-a", models=models, envelope=envelope,
+        output_formats=["application/json"] * 4,
+        stage_dependencies=[[], [0], [0], [1, 2]], data_sharing_authorized=True,
+        completed_stages=checkpoints,
+    ))
+    assert len(providers.calls) == 4
+    assert [stage["index"] for stage in result["stages"]] == [0, 1, 2, 3]
+
+
+def test_failed_artifact_dag_stage_never_dispatches_its_join_dependant():
+    class FailingBranchProviders(JsonFakeProviders):
+        async def generate(self, **kwargs):
+            self.calls.append(kwargs)
+            if len(self.calls) == 2:
+                raise RuntimeError("synthetic branch failure")
+            return ExecutionResult(provider=kwargs["provider_name"], model_id=kwargs["model"],
+                                   response='{"ok":true}')
+
+    providers = FailingBranchProviders()
+    service = ArtifactDispatchService(FakeArtifacts(), providers)
+    with pytest.raises(RuntimeError, match="synthetic branch failure"):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[make_json_model(artifact_reference=True) for _ in range(4)],
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+            }]),
+            output_formats=["application/json"] * 4,
+            stage_dependencies=[[], [0], [0], [1, 2]], data_sharing_authorized=True,
+        ))
+    assert len(providers.calls) == 2
+
+
+@pytest.mark.parametrize("dependencies", [
+    [[2], [0], [1]],
+    [[], [0, 0]],
+])
+def test_typed_artifact_pipeline_rejects_invalid_dependency_graphs_before_provider_calls(dependencies):
+    artifacts = FakeArtifacts()
+    providers = JsonFakeProviders()
+    service = ArtifactDispatchService(artifacts, providers)
+    models = [make_json_model(artifact_reference=True) for _ in range(len(dependencies))]
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+    }])
+    with pytest.raises(ArtifactDispatchError):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=models, envelope=envelope,
+            output_formats=["application/json"] * len(models), stage_dependencies=dependencies,
+            data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
+
+
 def test_model_pipeline_bounds_stage_count_and_keeps_contract_mismatch_fail_closed():
     artifacts = FakeArtifacts()
     providers = JsonFakeProviders()

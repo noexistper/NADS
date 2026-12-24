@@ -112,6 +112,7 @@ class WorkspaceArtifactPipelineStage(BaseModel):
     instructions: str | None = Field(default=None, max_length=20000)
     output_format: str = Field(default="text/plain", min_length=1, max_length=120)
     output_content_kind: str | None = Field(default=None, min_length=1, max_length=80)
+    depends_on: list[int] | None = Field(default=None, max_length=3)
 
 
 class WorkspaceArtifactPipelineRequest(BaseModel):
@@ -1938,6 +1939,11 @@ async def dispatch_workspace_artifact_pipeline(
         except Exception as error:
             raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
     try:
+        dependency_values = [stage.depends_on for stage in request.stages]
+        stage_dependencies = (
+            None if all(value is None for value in dependency_values)
+            else [value or [] for value in dependency_values]
+        )
         return await artifact_dispatch_service.dispatch_pipeline(
             workspace_id=workspace_id,
             models=models,
@@ -1945,6 +1951,7 @@ async def dispatch_workspace_artifact_pipeline(
             instructions=[stage.instructions for stage in request.stages],
             output_formats=[stage.output_format for stage in request.stages],
             output_content_kinds=[stage.output_content_kind or "" for stage in request.stages],
+            stage_dependencies=stage_dependencies,
             max_output_tokens=request.max_output_tokens,
             data_sharing_authorized=request.data_sharing_authorized,
             paid_execution_authorized=request.paid_execution_authorized,
@@ -1975,6 +1982,17 @@ def queue_workspace_artifact_pipeline(
             status_code=403,
             detail="Persistent model-to-model handover requires explicit data-sharing authorization.",
         )
+    dependency_values = [stage.depends_on for stage in request.stages]
+    stage_dependencies = (
+        None if all(value is None for value in dependency_values)
+        else [value or [] for value in dependency_values]
+    )
+    try:
+        stage_dependencies = artifact_dispatch_service.validate_stage_dependencies(
+            len(request.stages), stage_dependencies,
+        )
+    except ArtifactDispatchError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     for part in request.input.parts:
         if part.artifact is None:
             raise HTTPException(
@@ -2004,11 +2022,15 @@ def queue_workspace_artifact_pipeline(
             raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
         stages.append({**stage.model_dump(), "provider": model.provider})
 
+    for index, stage in enumerate(stages):
+        stage["depends_on"] = stage_dependencies[index]
+
     return agent_job_repository.enqueue({
         "job_type": "artifact_pipeline",
         "workspace_id": workspace_id,
         "input": request.input.model_dump(mode="json"),
         "stages": stages,
+        "stage_dependencies": stage_dependencies,
         "max_output_tokens": request.max_output_tokens,
         "data_sharing_authorized": True,
         "paid_execution_authorized": request.paid_execution_authorized,
@@ -2038,6 +2060,7 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         instructions=[stage.get("instructions") for stage in payload["stages"]],
         output_formats=[stage.get("output_format", "text/plain") for stage in payload["stages"]],
         output_content_kinds=[stage.get("output_content_kind") or "" for stage in payload["stages"]],
+        stage_dependencies=payload.get("stage_dependencies"),
         max_output_tokens=payload.get("max_output_tokens", 2048),
         data_sharing_authorized=bool(payload.get("data_sharing_authorized")),
         paid_execution_authorized=bool(payload.get("paid_execution_authorized")),

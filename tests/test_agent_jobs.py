@@ -113,6 +113,41 @@ def test_artifact_pipeline_checkpoints_are_durable_ordered_and_resume_bounded(se
     assert not repo.resume(job["job_id"], paid_execution_authorized=False)
 
 
+def test_artifact_dag_checkpoints_allow_independent_ready_stages_and_block_join_until_ready(sessions):
+    repo = AgentJobRepository(sessions)
+    job = repo.enqueue({
+        "job_type": "artifact_pipeline",
+        "stages": [
+            {"provider": "p", "model_id": "m0", "depends_on": []},
+            {"provider": "p", "model_id": "m1", "depends_on": [0]},
+            {"provider": "p", "model_id": "m2", "depends_on": [0]},
+            {"provider": "p", "model_id": "m3", "depends_on": [1, 2]},
+        ],
+    })
+    claim = repo.claim_next(600)
+
+    def checkpoint(index):
+        return {
+            "index": index, "provider": "p", "model_id": f"m{index}", "success": True,
+            "output": {"parts": [{"content_kind": "structured_data", "format": "application/json",
+                "media_type": "application/json", "artifact": {
+                    "artifact_id": f"artifact:{index}", "sha256": "a" * 64,
+                    "byte_length": 4, "media_type": "application/json", "format": "application/json",
+                }}]},
+        }
+
+    lease = claim[1]["_lease_id"]
+    assert repo.checkpoint_pipeline_stage(job["job_id"], lease, checkpoint(0))
+    assert not repo.checkpoint_pipeline_stage(job["job_id"], lease, checkpoint(3))
+    assert repo.checkpoint_pipeline_stage(job["job_id"], lease, checkpoint(2))
+    assert repo.checkpoint_pipeline_stage(job["job_id"], lease, checkpoint(1))
+    assert repo.checkpoint_pipeline_stage(job["job_id"], lease, checkpoint(3))
+    payload = repo.get_payload(job["job_id"])
+    assert [stage["index"] for stage in payload["completed_stages"]] == [0, 1, 2, 3]
+    summary = repo.get(job["job_id"])
+    assert summary["pipeline_stages"][3]["depends_on"] == [1, 2]
+
+
 def test_pipeline_reassignment_is_audited_and_completed_stages_are_immutable(sessions):
     repo = AgentJobRepository(sessions)
     job = repo.enqueue({
