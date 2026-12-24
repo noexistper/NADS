@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Dashboard pipeline and artifact controls (2026-12-24)
+
+- Added a workspace workflow form that stores the initial text as an artifact, requires explicit inter-model sharing consent, asks before authorizing external execution, and queues two ordered registered model stages using the persistent pipeline API.
+- Job cards now show pipeline stage count and each stage's provider, model and state. Existing pause/resume/cancel controls include interrupted pipelines, pipeline results are inspectable, and workspace artifact listing offers protected downloads.
+- Static dashboard integration tests, artifact pipeline/API/job tests: **57 passed**. Full regression: **391 passed, 10 expected skips**. `node --check frontend/app.js` and `git diff --check` passed. No browser automation or live provider calls were run for this milestone.
+- Weighted completion: **63.63%** (previous **63.25%**). The dashboard workflow/control criterion advanced from 25% to 50%; dependency graphs, cross-project filtering and controls for all workflow types remain.
+
 ## Durable typed model-pipeline recovery (2026-12-24)
 
 - Added operator-only persistent artifact-pipeline jobs to the existing agent-job queue. Initial content must already be stored as a workspace artifact; queue records contain references and bounded stage configuration, not inline file content.
