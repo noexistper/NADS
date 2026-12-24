@@ -13,6 +13,9 @@ let canOperate = false;
 let pendingRecommendedTeam = null;
 let dashboardSession = 0;
 const mediaObjectUrls = new Map();
+let localResourceReportTargets = [];
+let lastLocalResourceReportAt = 0;
+let refreshingLocalResourceReports = false;
 
 const byId = (id) => document.getElementById(id);
 const connectionForm = byId("connectionForm");
@@ -274,6 +277,7 @@ async function loadProviders() {
   const data = await api("/api/v1/providers/status");
   const container = byId("providerStatus");
   container.replaceChildren();
+  localResourceReportTargets = [];
   for (const provider of data.providers || []) {
     const card = document.createElement("div");
     card.className = "provider-card";
@@ -292,6 +296,9 @@ async function loadProviders() {
     const reportOutput = document.createElement("pre");
     reportOutput.className = "result-box compact-note";
     reportOutput.setAttribute("aria-live", "polite");
+    if (provider.execution_scope === "local" && provider.adapter_contract?.resource_reporting === true) {
+      localResourceReportTargets.push({ provider: provider.provider, output: reportOutput });
+    }
     for (const reportType of ["resources", "usage", "pricing", "rate_limits"]) {
       const button = document.createElement("button");
       button.type = "button";
@@ -317,6 +324,30 @@ async function loadProviders() {
     }
     card.append(reports, reportOutput);
     container.append(card);
+  }
+  if (canOperate) await refreshLocalResourceReports();
+}
+
+async function refreshLocalResourceReports() {
+  if (!canOperate || refreshingLocalResourceReports || !localResourceReportTargets.length) return;
+  refreshingLocalResourceReports = true;
+  lastLocalResourceReportAt = Date.now();
+  const session = dashboardSession;
+  try {
+    await Promise.all(localResourceReportTargets.map(async ({ provider, output }) => {
+      try {
+        const report = await api(
+          `/api/v1/providers/${encodeURIComponent(provider)}/reports/resources`,
+        );
+        if (session === dashboardSession && output.isConnected) {
+          output.textContent = JSON.stringify(report, null, 2);
+        }
+      } catch (error) {
+        if (session === dashboardSession && output.isConnected) output.textContent = error.message;
+      }
+    }));
+  } finally {
+    refreshingLocalResourceReports = false;
   }
 }
 
@@ -1978,6 +2009,7 @@ setInterval(async () => {
   const session = dashboardSession;
   try {
     await Promise.all([loadAgentJobs(), loadWorkspaceSessions(), loadResourceSnapshot()]);
+    if (Date.now() - lastLocalResourceReportAt >= 15000) await refreshLocalResourceReports();
   } catch (error) {
     if (session === dashboardSession) byId("agentJobStatus").textContent = error.message;
   } finally {

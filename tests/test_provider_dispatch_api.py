@@ -86,6 +86,9 @@ def test_stream_and_provider_report_routes_are_operator_protected_and_normalized
     pricing = client.get("/api/v1/providers/synthetic-dispatch/reports/pricing",
                          headers=operator)
     assert pricing.json()["report"]["source"] == "synthetic"
+    status = client.get("/api/v1/providers/status", headers=operator)
+    assert status.status_code == 200
+    assert status.json()["providers"][0]["execution_scope"] == "external"
     limits = client.get("/api/v1/providers/synthetic-dispatch/reports/rate_limits",
                         headers=operator)
     assert limits.status_code == 200

@@ -574,6 +574,7 @@ class ProviderManager:
             return {
                 "provider": provider.provider_name,
                 "registered": True,
+                "execution_scope": getattr(provider, "execution_scope", "unknown"),
                 "adapter_contract": (
                     provider.adapter_contract()
                     if callable(getattr(provider, "adapter_contract", None))
