@@ -1,5 +1,15 @@
 # NADS Development Roadmap and Progress
 
+## OpenAI Responses streaming adapter (2026-12-24)
+
+- OpenAI SSE deltas, completion, failure and incomplete events are translated to the common provider stream contract. Input/output tokens, finish reason and bounded response identity metadata are preserved. No provider-side cancellation is claimed.
+- Mocked provider/manager/API suite: **44 passed**. Full regression: **380 passed, 10 expected skips**. No paid request or live network inference was made. Implementation checkpoint: `1070aa9`.
+
+## Explicit JSON null input (2026-12-24)
+
+- Content envelopes distinguish an explicitly supplied JSON `null` from an omitted payload. An artifact envelope that includes a null placeholder beside its reference remains valid.
+- Targeted artifact/I/O/API tests: **17 passed**. Full regression: **381 passed, 10 expected skips**. Implementation checkpoint: `8ede5a2`.
+
 ## Trusted extensible artifact adapter registry (2026-12-24)
 
 - Replaced hard-coded text/JSON dispatch selection with an injectable registry keyed by open content-kind and format labels. Built-in adapters preserve text and JSON validation; a synthetic unknown private format verifies input resolution and typed output persistence without changing the dispatcher.
