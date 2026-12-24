@@ -81,7 +81,7 @@ Persistent model-evaluation history is verified after financial policy, model-se
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint before this milestone: `de35286 Record artifact validation and source tracking`; model-evaluation history is verified locally and pending checkpointing.
+- Latest Git checkpoint: `88e7ef2 Persist model evaluation evidence history` (parent `de35286`).
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
