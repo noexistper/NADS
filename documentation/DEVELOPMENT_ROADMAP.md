@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Dashboard workflow assignment visibility (2026-12-24)
+
+- Job cards now show workspace scope and each assigned collaboration role/provider/model pair, in addition to current workflow status and errors.
+- Targeted job/dashboard suite: **41 passed**; frontend syntax check passed. No provider execution occurred.
+- Weighted completion remains **63.63%** (previous **63.63%**); assignment visibility is part of the already-scored workflow-monitoring criterion. Per-task live progress, dependency graphs, and complete controls for all job types remain.
+
 ## Workspace-scoped workflow visibility (2026-12-24)
 
 - Added database-level filters to persistent job listing for a specific workspace or for general workflows without a workspace. The two filters are mutually exclusive and run before pagination.
