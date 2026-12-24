@@ -1,0 +1,46 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database.connection import Base
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+class FinancialPolicy(Base):
+    __tablename__ = "financial_policies"
+
+    policy_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    external_execution_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    max_spend_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    spent_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    reserved_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class FinancialPolicyEvent(Base):
+    __tablename__ = "financial_policy_events"
+
+    event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    policy_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(30), nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class FinancialReservation(Base):
+    __tablename__ = "financial_reservations"
+
+    reservation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    actual_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_basis: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

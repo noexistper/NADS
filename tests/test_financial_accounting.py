@@ -1,7 +1,14 @@
+import asyncio
+import importlib
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 from app.finance.cost_accounting import calculate_execution_cost
+from app.providers.provider_manager import ProviderExecutionNotAuthorized, ProviderManager
+provider_manager_module = importlib.import_module("app.providers.provider_manager")
+from app.intelligence.model_registry import model_registry
 from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
 import app.api.models as models_api
 from sqlalchemy import create_engine
@@ -9,6 +16,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.database.connection import Base
 from app.database.execution_history_repository import ExecutionHistoryRepository
+from app.database.financial_policy_repository import FinancialPolicyError, FinancialPolicyRepository
+import app.api.financial as financial_api
 
 
 def test_cost_accounting_distinguishes_reported_estimated_and_unknown():
@@ -107,3 +116,125 @@ def test_execution_cost_summary_keeps_cost_bases_separate_and_skips_denials():
         assert summary["recorded_rows"] == 4
     finally:
         engine.dispose()
+
+
+def test_financial_policy_persists_history_and_enforces_reservations():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    try:
+        initial = policy.get_policy()
+        assert initial["external_execution_enabled"] is False
+        configured = policy.update_policy(enabled=True, max_spend_usd=1.0, actor_role="operator")
+        assert configured["remaining_usd"] == 1.0
+        reservation = policy.reserve(provider="custom", model_id="custom:test", amount_usd=0.7)
+        with pytest.raises(FinancialPolicyError, match="budget is exhausted"):
+            policy.reserve(provider="custom", model_id="custom:test", amount_usd=0.4)
+        settled = policy.settle(reservation, 0.5, "provider_reported")
+        assert settled["spent_usd"] == 0.5
+        assert settled["reserved_usd"] == 0.0
+        assert settled["remaining_usd"] == 0.5
+        history = policy.list_history()
+        assert history[0]["actor_role"] == "operator"
+        assert history[0]["snapshot"]["max_spend_usd"] == 1.0
+        unknown_reservation = policy.reserve(provider="custom", model_id="custom:test", amount_usd=0.3)
+        held = policy.settle(unknown_reservation, None, "unknown")
+        assert held["reserved_usd"] == 0.3
+        reconciled = policy.reconcile(unknown_reservation, 0.2, "provider_reported", "admin")
+        assert reconciled["spent_usd"] == 0.7
+        assert reconciled["reserved_usd"] == 0.0
+        assert policy.list_reservations()[0]["status"] == "reconciled"
+    finally:
+        engine.dispose()
+
+
+def test_provider_manager_requires_both_explicit_approval_and_persistent_budget(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = FinancialPolicyRepository(sessions, initializer=lambda: None)
+    monkeypatch.setattr(provider_manager_module, "financial_policy_repository", policy)
+    model_id = "budget-fixture:private-r17"
+    model_registry.register(ModelRecord(
+        model_id=model_id, name="Budget Fixture", provider="budget-fixture",
+        provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(),
+        cost_per_million_input_tokens=1.0,
+        cost_per_million_output_tokens=1.0,
+    ))
+    calls = []
+
+    class ExternalProvider:
+        provider_name = "budget-fixture"
+        execution_scope = "external"
+
+        async def is_available(self):
+            return True
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return {
+                "model": model_id,
+                "response": "mocked response",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+                "cost_usd": 0.000008,
+            }
+
+    manager = ProviderManager()
+    manager.register(ExternalProvider())
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+    try:
+        with pytest.raises(ProviderExecutionNotAuthorized, match="persistent financial policy"):
+            asyncio.run(manager.generate(
+                "budget-fixture", model_id, "mock only", paid_execution_authorized=True,
+            ))
+        assert calls == []
+        policy.update_policy(enabled=True, max_spend_usd=1.0, actor_role="operator")
+        result = asyncio.run(manager.generate(
+            "budget-fixture", model_id, "mock only", paid_execution_authorized=True,
+        ))
+        assert len(calls) == 1
+        assert result.metadata["financial_policy"]["reservation_status"] == "settled"
+        assert policy.get_policy()["spent_usd"] == 0.000008
+    finally:
+        engine.dispose()
+
+
+def test_financial_policy_api_requires_operator_and_returns_durable_policy_history(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "financial-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "financial-reader")
+
+    class FakePolicy:
+        def __init__(self):
+            self.history = []
+
+        def get_policy(self):
+            return {"external_execution_enabled": False, "max_spend_usd": 0.0}
+
+        def update_policy(self, **kwargs):
+            self.history.append(kwargs)
+            return {"external_execution_enabled": kwargs["enabled"], "max_spend_usd": kwargs["max_spend_usd"]}
+
+        def list_history(self, limit):
+            return [{"actor_role": "admin", "action": "policy_updated"}][:limit]
+
+    monkeypatch.setattr(financial_api, "financial_policy_repository", FakePolicy())
+    app = FastAPI()
+    app.include_router(financial_api.router)
+    client = TestClient(app)
+    reader = {"Authorization": "Bearer financial-reader"}
+    admin = {"Authorization": "Bearer financial-admin"}
+
+    denied = client.put("/api/v1/financial/policy", headers=reader, json={
+        "external_execution_enabled": True, "max_spend_usd": 10,
+    })
+    updated = client.put("/api/v1/financial/policy", headers=admin, json={
+        "external_execution_enabled": True, "max_spend_usd": 10,
+    })
+    history = client.get("/api/v1/financial/policy/history", headers=reader)
+
+    assert denied.status_code == 403
+    assert updated.status_code == 200
+    assert updated.json()["max_spend_usd"] == 10
+    assert history.json()["events"][0]["action"] == "policy_updated"

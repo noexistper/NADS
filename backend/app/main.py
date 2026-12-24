@@ -28,6 +28,7 @@ from app.api.agents import collaboration_engine, router as agents_router
 from app.api.dashboard import register_dashboard
 from app.api.access import router as access_router
 from app.api.resources import router as resources_router
+from app.api.financial import router as financial_router
 from app.database.collaboration_repository import collaboration_repository
 from app.database.agent_job_repository import agent_job_repository
 from app.database.development_session_repository import development_session_repository
@@ -152,4 +153,5 @@ app.include_router(workspaces_router)
 app.include_router(agents_router)
 app.include_router(access_router)
 app.include_router(resources_router)
+app.include_router(financial_router)
 register_dashboard(app)

@@ -151,6 +151,8 @@ async function refreshExecutionsAfterMedia() {
 
 function setOperatorAccess(allowed) {
   canOperate = Boolean(allowed);
+  byId("authorizeNextExternalCall").disabled = !canOperate;
+  if (!canOperate) byId("authorizeNextExternalCall").checked = false;
   for (const formId of [
     "taskForm",
     "collaborationForm",
@@ -163,6 +165,7 @@ function setOperatorAccess(allowed) {
     "audioTranscriptionForm",
     "speechGenerationForm",
     "videoGenerationForm",
+    "financialPolicyForm",
   ]) {
     for (const button of byId(formId).querySelectorAll('button[type="submit"]')) {
       button.disabled = !allowed;
@@ -172,6 +175,13 @@ function setOperatorAccess(allowed) {
   byId("requestDependencyEnvironmentButton").disabled = !allowed;
   byId("approveDependencyEnvironmentButton").disabled = !allowed;
   byId("applyProposalButton").disabled = !allowed || !pendingProposal;
+}
+
+function consumePaidExecutionAuthorization() {
+  const control = byId("authorizeNextExternalCall");
+  const approved = Boolean(canOperate && control.checked);
+  control.checked = false;
+  return approved;
 }
 
 function populateModelSelector(elementId, models) {
@@ -983,6 +993,34 @@ async function loadExecutionCostSummary() {
   ].join("\n");
 }
 
+async function loadFinancialPolicy() {
+  const [policy, history] = await Promise.all([
+    api("/api/v1/financial/policy"),
+    api("/api/v1/financial/policy/history?limit=20"),
+  ]);
+  byId("externalExecutionEnabled").checked = Boolean(policy.external_execution_enabled);
+  byId("maxExternalSpend").value = String(policy.max_spend_usd ?? 0);
+  byId("financialPolicyStatus").textContent = [
+    `External execution: ${policy.external_execution_enabled ? "enabled" : "disabled"}`,
+    `USD ceiling: ${policy.max_spend_usd ?? 0}`,
+    `Spent: ${policy.spent_usd ?? 0}`,
+    `Reserved: ${policy.reserved_usd ?? 0}`,
+    `Remaining: ${policy.remaining_usd ?? 0}`,
+    `Budget exceeded: ${policy.budget_exceeded ? "yes" : "no"}`,
+    `Overrun recorded: ${policy.overrun_usd ?? 0}`,
+  ].join("\n");
+  const container = byId("financialPolicyHistory");
+  container.replaceChildren();
+  for (const event of history.events || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${event.action} by ${event.actor_role}`);
+    appendText(item, "small", event.created_at || "time unavailable");
+    appendText(item, "p", `External execution ${event.snapshot?.external_execution_enabled ? "enabled" : "disabled"}; ceiling $${event.snapshot?.max_spend_usd ?? 0}.`);
+    container.append(item);
+  }
+}
+
 async function refreshAll() {
   const checks = await Promise.allSettled([
     loadProviders(),
@@ -996,6 +1034,7 @@ async function refreshAll() {
     loadChangeHistory(),
     loadExecutions(),
     loadExecutionCostSummary(),
+    loadFinancialPolicy(),
   ]);
   const failed = checks.filter((item) => item.status === "rejected");
   if (failed.length) {
@@ -1236,6 +1275,7 @@ byId("planDevelopmentSessionButton").addEventListener("click", async (event) => 
           provider: selectedModel.dataset.provider,
           model: selectedModel.value,
           objective,
+          paid_execution_authorized: consumePaidExecutionAuthorization(),
           requirements: byId("developmentSessionRequirements").value
             .split(/\r?\n/).map((requirement) => requirement.trim()).filter(Boolean),
         }),
@@ -1343,8 +1383,24 @@ byId("alertOlderButton").addEventListener("click", () => loadAlerts(true));
 byId("changeRefreshButton").addEventListener("click", () => loadChangeHistory());
 byId("changeOlderButton").addEventListener("click", () => loadChangeHistory(true));
 byId("executionRefreshButton").addEventListener("click", () => Promise.all([
-  loadExecutions(), loadExecutionCostSummary(),
+  loadExecutions(), loadExecutionCostSummary(), loadFinancialPolicy(),
 ]));
+byId("financialPolicyForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/v1/financial/policy", {
+      method: "PUT",
+      body: JSON.stringify({
+        external_execution_enabled: byId("externalExecutionEnabled").checked,
+        max_spend_usd: Number(byId("maxExternalSpend").value),
+      }),
+    });
+    await loadFinancialPolicy();
+    setConnectionStatus("External-provider policy and spending ceiling saved.", "success");
+  } catch (error) {
+    setConnectionStatus(error.message, "error");
+  }
+});
 byId("executionOlderButton").addEventListener("click", () => loadExecutions(true));
 byId("modelSearch").addEventListener("input", renderModels);
 byId("modelProviderFilter").addEventListener("change", renderModels);
@@ -1414,6 +1470,7 @@ byId("taskForm").addEventListener("submit", async (event) => {
   const payload = {
     task: byId("taskInput").value,
     record_history: true,
+    paid_execution_authorized: consumePaidExecutionAuthorization(),
   };
   if (providerType) payload.provider_type = providerType;
   const modelId = byId("taskModel").value;
@@ -1446,6 +1503,7 @@ byId("imageAnalysisForm").addEventListener("submit", async (event) => {
       prompt: byId("imagePrompt").value,
       mime_type: encoded.mimeType,
       image_base64: encoded.data,
+      paid_execution_authorized: consumePaidExecutionAuthorization(),
     };
     if (byId("imageModel").value.trim()) payload.model = byId("imageModel").value.trim();
     const result = await api("/api/v1/executions/image-analysis", {
@@ -1475,6 +1533,7 @@ byId("audioTranscriptionForm").addEventListener("submit", async (event) => {
     const payload = {
       mime_type: encoded.mimeType,
       audio_base64: encoded.data,
+      paid_execution_authorized: consumePaidExecutionAuthorization(),
     };
     if (byId("transcriptionModel").value.trim()) {
       payload.model = byId("transcriptionModel").value.trim();
@@ -1507,6 +1566,7 @@ byId("speechGenerationForm").addEventListener("submit", async (event) => {
         text: byId("speechText").value,
         voice: byId("speechVoice").value,
         response_format: byId("speechFormat").value,
+        paid_execution_authorized: consumePaidExecutionAuthorization(),
       }),
     });
     if (!canOperate) return;
@@ -1531,6 +1591,7 @@ byId("videoGenerationForm").addEventListener("submit", async (event) => {
       num_frames: Number(byId("videoFrames").value),
       num_inference_steps: Number(byId("videoSteps").value),
       guidance_scale: Number(byId("videoGuidance").value),
+      paid_execution_authorized: consumePaidExecutionAuthorization(),
     };
     const negativePrompt = byId("videoNegativePrompt").value.trim();
     if (negativePrompt) payload.negative_prompt = [negativePrompt];
@@ -1558,6 +1619,7 @@ byId("benchmarkForm").addEventListener("submit", async (event) => {
   const payload = {
     provider: selected.dataset.provider,
     model_id: selected.value,
+    paid_execution_authorized: consumePaidExecutionAuthorization(),
   };
   const category = byId("benchmarkCategory").value;
   if (category !== "all") payload.categories = [category];
@@ -1749,6 +1811,7 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
           : {}),
         record_history: true,
         decompose_task: byId("decomposeTask").checked,
+        ...(!recommendOnly ? { paid_execution_authorized: consumePaidExecutionAuthorization() } : {}),
       }),
       },
     );
@@ -1803,6 +1866,7 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
     if (generate) {
       payload.provider = model.dataset.provider;
       payload.model = model.value;
+      payload.paid_execution_authorized = consumePaidExecutionAuthorization();
     }
     const result = await api(generate ? "/api/v1/workspaces/generate" : "/api/v1/workspaces/", {
       method: "POST",
@@ -1845,6 +1909,7 @@ byId("proposalForm").addEventListener("submit", async (event) => {
           provider: selected.dataset.provider,
           model: selected.value,
           instructions: byId("proposalInstructions").value,
+          paid_execution_authorized: consumePaidExecutionAuthorization(),
         }),
       },
     );

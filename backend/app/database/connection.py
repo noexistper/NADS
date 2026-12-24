@@ -43,6 +43,7 @@ def create_database():
     from app.database.models.resource_snapshot import ResourceSnapshot
     from app.database.models.stored_artifact import StoredArtifact
     from app.database.models.model_lifecycle_event import ModelLifecycleEvent
+    from app.database.models.financial_policy import FinancialPolicy, FinancialPolicyEvent, FinancialReservation
 
     Base.metadata.create_all(bind=engine)
     upgrade_model_record_schema(engine)

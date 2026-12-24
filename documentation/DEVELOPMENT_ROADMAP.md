@@ -51,6 +51,12 @@ A first adapter-backed dispatch path now accepts only declared `text/plain` cont
 
 The execution-history API now aggregates bounded history windows while keeping provider-reported amounts, configured-rate estimates, known local provider API fees and unknowns separate. The dashboard shows this breakdown and refreshes it after multimodal execution. Targeted accounting/API/provider tests passed 24; the full suite is **334 passed, 10 expected skips** and `node --check frontend/app.js` passed. Persistent spend budgets, reservations and per-project/provider limits remain outstanding.
 
+
+
+## Persistent financial policy milestone (2026-12-24)
+
+External calls now require both per-request authorization and an operator-enabled persistent global policy with a positive USD ceiling. The manager estimates/reserves cost before every external provider execution path; unavailable prices conservatively reserve the remaining global budget. Reported/estimated costs settle reservations. Unknown costs retain the reservation until an operator reconciles it through the protected API. Policy changes are durably attributed to the operator role and exposed with history; the dashboard displays enabled state, spent, reserved and remaining amounts. Targeted financial/provider/API tests passed 92; full regression is **337 passed, 10 expected skips** and frontend JavaScript syntax check passed. No paid API call was made. Per-project/provider ceilings, cross-process atomic coordination, and dashboard reconciliation controls remain outstanding.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

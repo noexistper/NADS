@@ -9,6 +9,10 @@ from typing import Any
 from app.providers.base import BaseProvider
 from app.finance.cost_accounting import calculate_execution_cost
 from app.intelligence.model_registry import model_registry
+from app.database.financial_policy_repository import (
+    FinancialPolicyError,
+    financial_policy_repository,
+)
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionResult,
@@ -98,6 +102,96 @@ class ProviderManager:
         self._require_execution_authorization(
             provider, paid_execution_authorized, operation="provider execution preflight"
         )
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, "unknown", "provider execution preflight")
+
+    def _deny_paid_policy(self, provider, model: str, operation: str, message: str) -> None:
+        self._record_execution(
+            ExecutionResult(
+                success=False,
+                provider=getattr(provider, "provider_name", "unknown"),
+                model_id=model,
+                response="",
+                metadata={"authorization": {"required": True, "approved": True,
+                            "execution_scope": getattr(provider, "execution_scope", "external")},
+                          "financial_policy": {"allowed": False, "operation": operation}},
+                error=message,
+            ),
+            prompt=f"[financial policy denied] {operation} was not started.",
+        )
+        raise ProviderExecutionNotAuthorized(message)
+
+    def _require_paid_policy(self, provider, model: str, operation: str) -> dict[str, Any]:
+        try:
+            policy = financial_policy_repository.get_policy()
+        except Exception as error:
+            self._deny_paid_policy(
+                provider, model, operation,
+                "Persistent financial policy could not be read; external execution is denied.",
+            )
+        if not policy.get("external_execution_enabled"):
+            self._deny_paid_policy(
+                provider, model, operation,
+                "External execution is disabled by the persistent financial policy.",
+            )
+        if policy.get("remaining_usd", 0) <= 0:
+            self._deny_paid_policy(
+                provider, model, operation,
+                "No external-provider spending budget remains.",
+            )
+        return policy
+
+    def _reserve_paid_execution(
+        self, provider, model: str, input_text: str, max_output_tokens: int,
+        *, estimate_supported: bool = True,
+    ) -> str | None:
+        if getattr(provider, "execution_scope", "external") == "local":
+            return None
+        policy = self._require_paid_policy(provider, model, "provider execution")
+        priced_model = model_registry.get(model)
+        if priced_model is None and ":" in model:
+            priced_model = model_registry.get(model.split(":", 1)[1])
+        if priced_model is None or not estimate_supported:
+            reservation_amount = policy["remaining_usd"]
+        else:
+            input_rate = priced_model.cost_per_million_input_tokens
+            output_rate = priced_model.cost_per_million_output_tokens
+            if input_rate is None or output_rate is None:
+                reservation_amount = policy["remaining_usd"]
+            else:
+                input_tokens = max(1, (len(input_text) + 3) // 4)
+                output_tokens = max(1, min(max_output_tokens, 100_000))
+                estimate = (input_tokens * input_rate + output_tokens * output_rate) / 1_000_000
+                reservation_amount = min(policy["remaining_usd"], estimate * 2)
+        try:
+            return financial_policy_repository.reserve(
+                provider=provider.provider_name,
+                model_id=model,
+                amount_usd=reservation_amount,
+            )
+        except FinancialPolicyError as error:
+            self._deny_paid_policy(provider, model, "provider execution", str(error))
+
+    @staticmethod
+    def _settle_paid_execution(reservation_id: str | None, result) -> None:
+        if reservation_id is None:
+            return
+        cost = result.metadata.get("cost") or {}
+        basis = cost.get("basis", "unknown")
+        amount = cost.get("amount")
+        try:
+            state = financial_policy_repository.settle(reservation_id, amount, basis)
+            result.metadata["financial_policy"] = {
+                "reservation_id": reservation_id,
+                "reservation_status": state.get("reservation_status", "settled"),
+                "budget": state,
+            }
+        except Exception:
+            logger.exception("Failed to settle external execution cost reservation %s", reservation_id)
+            result.metadata["financial_policy"] = {
+                "reservation_id": reservation_id,
+                "reservation_status": "settlement_error",
+            }
 
     def list_providers(self) -> list[dict[str, Any]]:
         return [
@@ -518,6 +612,14 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
+        max_output_tokens = kwargs.get("max_output_tokens", 2048)
+        if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool):
+            max_output_tokens = 2048
+        prompt_for_estimate = prompt + "\n" + str(kwargs.get("instructions") or "")
+        reservation_id = self._reserve_paid_execution(
+            provider, model, prompt_for_estimate, max_output_tokens,
+            estimate_supported=not bool(kwargs.get("image_data_urls")),
+        )
 
         start_time = time.perf_counter()
         raw_result = {}
@@ -578,6 +680,7 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        self._settle_paid_execution(reservation_id, result)
 
         if record_history:
             self._record_execution(
@@ -612,6 +715,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
+        reservation_id = self._reserve_paid_execution(
+            provider, model, " ".join(inputs), 0,
+        )
 
         start_time = time.perf_counter()
         raw_result = {}
@@ -657,6 +763,7 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        self._settle_paid_execution(reservation_id, result)
 
         if record_history:
             summary = ExecutionResult(
@@ -712,6 +819,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
+        reservation_id = self._reserve_paid_execution(
+            provider, model, "", 0, estimate_supported=False,
+        )
 
         start_time = time.perf_counter()
         raw_result = {}
@@ -758,6 +868,7 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        self._settle_paid_execution(reservation_id, result)
 
         if record_history:
             self._record_execution(
@@ -797,6 +908,9 @@ class ProviderManager:
             )
 
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
+        reservation_id = self._reserve_paid_execution(
+            provider, model, text, 0, estimate_supported=False,
+        )
 
         start_time = time.perf_counter()
         raw_result = {}
@@ -849,6 +963,7 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        self._settle_paid_execution(reservation_id, result)
 
         if record_history:
             summary = ExecutionResult(
@@ -925,6 +1040,9 @@ class ProviderManager:
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="video generation")
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
+        reservation_id = self._reserve_paid_execution(
+            provider, model, prompt, 0, estimate_supported=False,
+        )
 
         start_time = time.perf_counter()
         raw_result = {}
@@ -980,6 +1098,7 @@ class ProviderManager:
             )
 
         self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        self._settle_paid_execution(reservation_id, result)
 
         if record_history:
             summary = ExecutionResult(

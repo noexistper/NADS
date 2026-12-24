@@ -454,6 +454,17 @@
             <button id="executionRefreshButton" class="button secondary" type="button">Refresh</button>
           </div>
           <pre id="executionCostSummary" class="result-box" aria-live="polite">Cost totals will appear after loading execution history.</pre>
+          <form id="financialPolicyForm" class="stack-form">
+            <h3 class="subheading">External provider policy</h3>
+            <p class="muted compact-note">Enabling this policy sets a global USD spending ceiling. Every external inference request still needs its own explicit authorization.</p>
+            <label class="inline-check"><input id="externalExecutionEnabled" type="checkbox"> Allow explicitly authorized external calls</label>
+            <label class="inline-check"><input id="authorizeNextExternalCall" type="checkbox" disabled> Authorize the next inference request for external execution (one request only)</label>
+            <label for="maxExternalSpend">Global USD spending ceiling</label>
+            <input id="maxExternalSpend" type="number" min="0" max="1000000" step="0.01" value="0" required>
+            <button class="button secondary" type="submit">Save external policy</button>
+          </form>
+          <pre id="financialPolicyStatus" class="result-box" aria-live="polite">Financial policy not loaded.</pre>
+          <div id="financialPolicyHistory" class="item-list"></div>
           <div id="executionHistory" class="item-list"></div>
           <button id="executionOlderButton" class="button secondary" type="button" disabled>Load older executions</button>
         </article>

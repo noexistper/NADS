@@ -5,9 +5,9 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest verified source checkpoint: `2eb566f` (execution cost summaries in dashboard). Artifact dispatch is `22b7766`; pricing accounting is `a33db1b`. Financial accounting is `a33db1b`; lifecycle history is `febf5b9`; authorization and storage are `7dfc00d`. Lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
-- Latest full regression: **334 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted provider/API/orchestration/artifact regression: **126 passed**.
-- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries now separate reported, estimated, local API-fee and unknown records in the API and dashboard; targeted financial/API/provider tests passed 24. No live paid-provider calls or downloads were made.
+- Latest committed source checkpoint before this milestone: `92c02b8` (cost dashboard checkpoint); persistent financial policy code and the one-request dashboard authorization control are verified locally and pending checkpointing. Cost summaries are `2eb566f`; artifact dispatch is `22b7766`; pricing accounting is `a33db1b`; lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest full regression: **337 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Latest targeted financial/provider/API/workspace/orchestration regression: **91 passed**; `node --check frontend/app.js` passed.
+- Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries separate reported, estimated, local API-fee and unknown records. A persistent global external-execution toggle and USD ceiling now gate provider dispatch with reservations, settlement, unknown-cost holds, operator reconciliation, and policy history; targeted financial/API/provider tests passed 92. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 
@@ -32,9 +32,9 @@ Updated: 2026-12-24
 
 ## Current task and order
 
-1. Extend the verified text/plain artifact dispatch to other explicitly supported formats, schema validation, and multi-model handover without implicit binary conversion.
-2. Persist provider/model evaluation snapshots, model preferences, user-policy changes and confirmed teams with additive migrations only.
-3. Add persistent spend-budget reservations and project/provider limits. Pricing configuration, per-execution cost provenance and bounded dashboard cost summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history.
+1. Persist broader user model-selection/privacy policies and confirmed teams with additive migrations only; financial policy history is already persisted.
+2. Extend the verified text/plain artifact dispatch to other explicitly supported formats, schema validation, and multi-model handover without implicit binary conversion.
+3. Add per-project/provider budgets, cross-process reservation coordination and dashboard reconciliation controls. Global policy, reservations, pricing, cost provenance and bounded dashboard summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history. The dashboard now exposes one-request consent separately from the persistent policy.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
 5. Extend persistent general-purpose dependency orchestration and dashboard lifecycle controls.
 6. Complete resource/rate-limit governance and deterministic recovery/security/budget acceptance.
