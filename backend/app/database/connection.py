@@ -65,6 +65,24 @@ def create_database():
     upgrade_financial_scope_schema(engine)
     upgrade_development_session_schema(engine)
     upgrade_collaboration_run_schema(engine)
+    upgrade_execution_history_schema(engine)
+
+
+def upgrade_execution_history_schema(target_engine):
+    """Add nullable credential-owner attribution without rewriting history."""
+    inspector = inspect(target_engine)
+    if "execution_history" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("execution_history")}
+    with target_engine.begin() as connection:
+        if "principal_id" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE execution_history ADD COLUMN principal_id VARCHAR(80)"
+            )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_execution_history_principal_id "
+            "ON execution_history (principal_id)"
+        )
 
 
 def upgrade_collaboration_run_schema(target_engine):

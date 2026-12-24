@@ -1,10 +1,14 @@
 import asyncio
+from importlib import import_module
 import pytest
 
+provider_manager_module = import_module("app.providers.provider_manager")
 from app.providers.provider_manager import ProviderManager, ProviderRateLimitExceeded
 from app.providers.base import BaseProvider
 from app.intelligence.model_registry import model_registry
+from app.schemas.execution import ExecutionResult
 from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
+from app.security.api_key import principal_scope
 
 
 class MockProvider:
@@ -680,3 +684,37 @@ def test_record_history_false_skips_automatic_history(monkeypatch):
 
     assert result.success is True
     assert recorded == []
+
+
+def test_recorded_execution_history_captures_only_hashed_principal_identity(monkeypatch):
+    captured = {}
+
+    class FakeSession:
+        def close(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    class FakeRepository:
+        def __init__(self, _session):
+            pass
+
+        def create(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(provider_manager_module, "SessionLocal", FakeSession)
+    monkeypatch.setattr(
+        provider_manager_module, "ExecutionHistoryRepository", FakeRepository,
+    )
+    manager = ProviderManager()
+
+    with principal_scope("credential_" + "a" * 64):
+        manager._record_execution(
+            ExecutionResult(provider="private-provider", model_id="private-model", response="ok"),
+            "private prompt",
+        )
+
+    assert captured["principal_id"] == "credential_" + "a" * 64
+    assert "private prompt" == captured["prompt"]
+    assert "credential_" + "a" * 64 != "private bearer secret"

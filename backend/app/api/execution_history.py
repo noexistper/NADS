@@ -23,7 +23,11 @@ from app.schemas.execution import (
     SpeechGenerationResult,
     VideoGenerationResult,
 )
-from app.security.api_key import require_api_key, require_operator
+from app.security.api_key import (
+    get_current_principal_id,
+    require_api_key,
+    require_operator,
+)
 
 router = APIRouter(
     prefix="/api/v1/executions",
@@ -504,8 +508,10 @@ def list_executions(
     model_id: str | None = None,
     success: bool | None = None,
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
+    principal_id = get_current_principal_id() if role == "read_only" else None
 
     records = repository.list(
         limit=limit,
@@ -513,6 +519,7 @@ def list_executions(
         provider=provider,
         model_id=model_id,
         success=success,
+        principal_id=principal_id,
     )
 
     return {
@@ -521,6 +528,7 @@ def list_executions(
             provider=provider,
             model_id=model_id,
             success=success,
+            principal_id=principal_id,
         ),
         "executions": [
             {
@@ -548,10 +556,12 @@ def list_executions(
 @router.get("/statistics")
 def execution_statistics(
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
 
-    return repository.get_statistics()
+    principal_id = get_current_principal_id() if role == "read_only" else None
+    return repository.get_statistics(principal_id=principal_id)
 
 
 @router.get("/cost-summary")
@@ -560,19 +570,25 @@ def execution_cost_summary(
     provider: str | None = None,
     model_id: str | None = None,
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
-    return repository.get_cost_summary(limit=limit, provider=provider, model_id=model_id)
+    principal_id = get_current_principal_id() if role == "read_only" else None
+    return repository.get_cost_summary(
+        limit=limit, provider=provider, model_id=model_id, principal_id=principal_id,
+    )
 
 @router.get("/performance")
 def model_performance(
     provider: str | None = None,
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
 
     results = repository.get_model_performance(
-        provider=provider
+        provider=provider,
+        principal_id=get_current_principal_id() if role == "read_only" else None,
     )
 
     return {
@@ -584,11 +600,13 @@ def model_performance(
 def compare_models(
     request: ModelComparisonRequest,
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
 
     results = repository.compare_models(
-        model_ids=request.model_ids
+        model_ids=request.model_ids,
+        principal_id=get_current_principal_id() if role == "read_only" else None,
     )
 
     return {
@@ -609,10 +627,12 @@ def compare_models(
 def get_execution(
     execution_id: int,
     db: Session = Depends(get_db),
+    role: str = Depends(require_api_key),
 ):
     repository = ExecutionHistoryRepository(db)
 
-    record = repository.get_by_id(execution_id)
+    principal_id = get_current_principal_id() if role == "read_only" else None
+    record = repository.get_by_id(execution_id, principal_id=principal_id)
 
     if record is None:
         raise HTTPException(

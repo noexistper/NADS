@@ -11,6 +11,7 @@ from app.database.connection import (
     DATABASE_PATH,
     DATABASE_URL,
     upgrade_collaboration_run_schema,
+    upgrade_execution_history_schema,
     upgrade_model_record_schema,
 )
 
@@ -136,5 +137,38 @@ def test_collaboration_project_scope_migration_is_additive_and_idempotent():
         assert "budget_scope_id" in {
             column["name"] for column in inspect(engine).get_columns("collaboration_runs")
         }
+    finally:
+        engine.dispose()
+
+
+def test_execution_history_owner_migration_preserves_existing_rows():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE execution_history (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, "
+                "model_id TEXT NOT NULL, success BOOLEAN NOT NULL, prompt TEXT NOT NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO execution_history (id, provider, model_id, success, prompt) "
+                "VALUES (1, 'local-lab', 'private-model', 1, 'existing prompt')"
+            )
+
+        upgrade_execution_history_schema(engine)
+        upgrade_execution_history_schema(engine)
+
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT id, prompt, principal_id FROM execution_history WHERE id = 1"
+            ).one()
+        columns = {column["name"] for column in inspect(engine).get_columns("execution_history")}
+        assert row == (1, "existing prompt", None)
+        assert "principal_id" in columns
+        indexes = {index["name"] for index in inspect(engine).get_indexes("execution_history")}
+        assert "ix_execution_history_principal_id" in indexes
     finally:
         engine.dispose()

@@ -31,11 +31,13 @@ class ExecutionHistoryRepository:
         execution_time_ms: float | None = None,
         finish_reason: str | None = None,
         execution_metadata: dict | None = None,
+        principal_id: str | None = None,
     ) -> ExecutionHistory:
 
         execution = ExecutionHistory(
             provider=provider,
             model_id=model_id,
+            principal_id=principal_id,
             success=success,
             prompt=prompt,
             response=response,
@@ -56,14 +58,14 @@ class ExecutionHistoryRepository:
 
     def get_by_id(
         self,
-        execution_id: int
+        execution_id: int,
+        principal_id: str | None = None,
     ) -> ExecutionHistory | None:
 
-        return (
-            self.db.query(ExecutionHistory)
-            .filter(ExecutionHistory.id == execution_id)
-            .first()
-        )
+        query = self.db.query(ExecutionHistory).filter(ExecutionHistory.id == execution_id)
+        if principal_id is not None:
+            query = query.filter(ExecutionHistory.principal_id == principal_id)
+        return query.first()
 
     def list(
         self,
@@ -72,9 +74,12 @@ class ExecutionHistoryRepository:
         provider: str | None = None,
         model_id: str | None = None,
         success: bool | None = None,
+        principal_id: str | None = None,
     ) -> list[ExecutionHistory]:
 
         query = self.db.query(ExecutionHistory)
+        if principal_id is not None:
+            query = query.filter(ExecutionHistory.principal_id == principal_id)
 
         if provider is not None:
             query = query.filter(
@@ -104,9 +109,12 @@ class ExecutionHistoryRepository:
         provider: str | None = None,
         model_id: str | None = None,
         success: bool | None = None,
+        principal_id: str | None = None,
     ) -> int:
 
         query = self.db.query(func.count(ExecutionHistory.id))
+        if principal_id is not None:
+            query = query.filter(ExecutionHistory.principal_id == principal_id)
 
         if provider is not None:
             query = query.filter(
@@ -125,31 +133,24 @@ class ExecutionHistoryRepository:
 
         return query.scalar() or 0
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self, principal_id: str | None = None) -> dict:
 
-        total = self.count()
-        successful = self.count(success=True)
-        failed = self.count(success=False)
+        total = self.count(principal_id=principal_id)
+        successful = self.count(success=True, principal_id=principal_id)
+        failed = self.count(success=False, principal_id=principal_id)
 
-        average_time = (
-            self.db.query(
-                func.avg(ExecutionHistory.execution_time_ms)
-            )
-            .filter(
-                ExecutionHistory.execution_time_ms.isnot(None)
-            )
-            .scalar()
-        )
+        average_query = self.db.query(func.avg(ExecutionHistory.execution_time_ms))
+        token_query = self.db.query(func.sum(ExecutionHistory.total_tokens))
+        if principal_id is not None:
+            average_query = average_query.filter(ExecutionHistory.principal_id == principal_id)
+            token_query = token_query.filter(ExecutionHistory.principal_id == principal_id)
+        average_time = average_query.filter(
+            ExecutionHistory.execution_time_ms.isnot(None)
+        ).scalar()
 
-        total_tokens = (
-            self.db.query(
-                func.sum(ExecutionHistory.total_tokens)
-            )
-            .filter(
-                ExecutionHistory.total_tokens.isnot(None)
-            )
-            .scalar()
-        )
+        total_tokens = token_query.filter(
+            ExecutionHistory.total_tokens.isnot(None)
+        ).scalar()
 
         return {
             "total_executions": total,
@@ -168,8 +169,11 @@ class ExecutionHistoryRepository:
 
     def get_cost_summary(
         self, limit: int = 10_000, provider: str | None = None, model_id: str | None = None,
+        principal_id: str | None = None,
     ) -> dict[str, Any]:
         query = self.db.query(ExecutionHistory)
+        if principal_id is not None:
+            query = query.filter(ExecutionHistory.principal_id == principal_id)
         if provider is not None:
             query = query.filter(ExecutionHistory.provider == provider)
         if model_id is not None:
@@ -205,6 +209,7 @@ class ExecutionHistoryRepository:
     def get_model_performance(
         self,
         provider: str | None = None,
+        principal_id: str | None = None,
     ) -> List[dict]:
         """
         Calculate measured performance for each provider/model pair.
@@ -243,6 +248,8 @@ class ExecutionHistoryRepository:
             ).label("total_tokens"),
         )
 
+        if principal_id is not None:
+            query = query.filter(ExecutionHistory.principal_id == principal_id)
         if provider is not None:
             query = query.filter(
                 ExecutionHistory.provider == provider
@@ -310,6 +317,7 @@ class ExecutionHistoryRepository:
     def compare_models(
         self,
         model_ids: List[str],
+        principal_id: str | None = None,
     ) -> List[dict]:
         """
         Compare selected models using recorded execution data.
@@ -336,11 +344,14 @@ class ExecutionHistoryRepository:
                 ).label("average_tokens"),
             ).filter(
                 ExecutionHistory.model_id == model_id
-            ).group_by(
+            )
+
+            if principal_id is not None:
+                query = query.filter(ExecutionHistory.principal_id == principal_id)
+            query = query.group_by(
                 ExecutionHistory.provider,
                 ExecutionHistory.model_id,
             )
-
             rows = query.all()
 
             for row in rows:

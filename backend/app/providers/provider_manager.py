@@ -796,6 +796,7 @@ class ProviderManager:
             repository.create(
                 provider=result.provider,
                 model_id=result.model_id,
+                principal_id=get_current_principal_id(),
                 success=result.success,
                 prompt=prompt,
                 response=result.response or None,

@@ -40,6 +40,12 @@ class ExecutionHistory(Base):
         index=True,
     )
 
+    principal_id: Mapped[str | None] = mapped_column(
+        String(80),
+        nullable=True,
+        index=True,
+    )
+
     success: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

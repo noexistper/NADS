@@ -1,9 +1,14 @@
 import base64
+import hashlib
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 import app.api.execution_history as execution_api
+from app.database.execution_history_repository import ExecutionHistoryRepository
+from app.database.models.execution_history import ExecutionHistory
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionResult,
@@ -575,3 +580,76 @@ def test_video_generation_auto_selects_unknown_provider_and_model(monkeypatch):
     assert allocation_calls[0]["required_operation"] == "video_generation"
     assert execution_calls[0]["provider_name"] == "private-motion-gateway"
     assert execution_calls[0]["model"] == "motion-lab/model-v8"
+
+
+def test_read_only_execution_history_is_scoped_to_authenticated_credential(
+    monkeypatch, tmp_path,
+):
+    reader_key = "history-reader-key"
+    operator_key = "history-operator-key"
+    monkeypatch.setenv("NADS_API_KEY", "history-admin-key")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", reader_key)
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", operator_key)
+    principal_a = "credential_" + hashlib.sha256(reader_key.encode()).hexdigest()
+    principal_b = "credential_" + hashlib.sha256(b"another-user-key").hexdigest()
+    engine = create_engine(f"sqlite:///{(tmp_path / 'history.sqlite3').as_posix()}")
+    ExecutionHistory.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with sessions() as db:
+        repository = ExecutionHistoryRepository(db)
+        first = repository.create(
+            provider="private-provider", model_id="model-a", success=True,
+            prompt="private prompt A", response="private response A", total_tokens=7,
+            principal_id=principal_a,
+            execution_metadata={"cost": {"basis": "pricing_estimate", "amount": 0.02}},
+        )
+        first_id = first.id
+        repository.create(
+            provider="private-provider", model_id="model-b", success=True,
+            prompt="private prompt B", response="private response B", total_tokens=13,
+            principal_id=principal_b,
+        )
+        repository.create(
+            provider="private-provider", model_id="legacy-model", success=True,
+            prompt="unowned legacy prompt", response="legacy response", total_tokens=2,
+        )
+
+    app = FastAPI()
+    app.include_router(execution_api.router)
+
+    def override_get_db():
+        with sessions() as db:
+            yield db
+
+    app.dependency_overrides[execution_api.get_db] = override_get_db
+    with TestClient(app) as client:
+        reader_headers = {"Authorization": f"Bearer {reader_key}"}
+        reader_list = client.get("/api/v1/executions/", headers=reader_headers).json()
+        reader_stats = client.get("/api/v1/executions/statistics", headers=reader_headers).json()
+        reader_costs = client.get("/api/v1/executions/cost-summary", headers=reader_headers).json()
+        reader_performance = client.get("/api/v1/executions/performance", headers=reader_headers).json()
+        reader_comparison = client.post(
+            "/api/v1/executions/compare", headers=reader_headers,
+            json={"model_ids": ["model-a", "model-b", "legacy-model"]},
+        ).json()
+        own_detail = client.get(
+            f"/api/v1/executions/{first_id}", headers=reader_headers,
+        )
+        other_detail = client.get(
+            f"/api/v1/executions/{first_id + 1}", headers=reader_headers,
+        )
+        operator_list = client.get(
+            "/api/v1/executions/",
+            headers={"Authorization": f"Bearer {operator_key}"},
+        ).json()
+
+    engine.dispose()
+    assert reader_list["total"] == 1
+    assert [item["prompt"] for item in reader_list["executions"]] == ["private prompt A"]
+    assert reader_stats["total_executions"] == 1
+    assert reader_costs["counts"]["pricing_estimate"] == 1
+    assert [item["model_id"] for item in reader_performance["performance"]] == ["model-a"]
+    assert [item["model_id"] for item in reader_comparison["comparison"]] == ["model-a"]
+    assert own_detail.status_code == 200
+    assert other_detail.status_code == 404
+    assert operator_list["total"] == 3
