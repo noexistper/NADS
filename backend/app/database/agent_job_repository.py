@@ -317,7 +317,11 @@ class AgentJobRepository:
                 job.payload = payload
                 job.status = "interrupted"
                 job.lease_id = None
-                job.error = "Worker lease expired. Submit a new job to run it again."
+                job.error = (
+                    "Worker lease expired; verified pipeline stages can be resumed."
+                    if payload.get("job_type") == "artifact_pipeline"
+                    else "Worker lease expired. Submit a new job to run it again."
+                )
                 job.finished_at = now
         return recovered
 
