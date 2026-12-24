@@ -1,5 +1,12 @@
 # NADS Development Roadmap and Progress
 
+## Local provider streaming and manager cancellation (2026-12-24)
+
+- Added Ollama streaming through its newline-delimited generate API. NADS maps chunks to common deltas and normalizes token counts, finish reason, and provider duration metadata while retaining the existing context ceiling and local-only request path.
+- Stream cancellation now always requests local manager-side stream closure. Provider-specific cancellation is optional, best-effort, and bounded to two seconds; this avoids reporting cancellation as unsupported when the adapter stream itself can be closed.
+- Targeted provider/stream tests: **39 passed**. Full regression: **371 passed, 10 expected skips**. `git diff --check` passed. No live inference, paid call, download, or deployment was performed.
+- Active stream handles remain process-local and do not recover across restart. Other built-in provider streaming and resource/usage/pricing reporting remain unimplemented.
+
 ## Provider execution dispatch milestone (2026-12-24)
 
 - Connected the normalized provider stream interface to `ProviderManager`, the operator SSE API, persistent execution accounting, external authorization and global/scoped financial reservations. Stream text, terminal usage/cost/finish metadata and cancellation are normalized; bounded event/output limits and sanitized failures are enforced.

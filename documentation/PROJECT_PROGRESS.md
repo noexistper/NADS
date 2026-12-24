@@ -4,8 +4,8 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 59.88% (provider dispatch and rate-limit reports)
-**Current verified estimate:** 59.88% (59.875 weighted points)
+**Previous checkpoint estimate:** 59.88% (credential-scoped financial attribution)
+**Current verified estimate:** 59.88% (59.875 weighted points; local streaming/cancellation did not complete another full weighted criterion)
 **Remaining:** 40.13% (40.125 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`. The previous document's displayed total did not equal the sum of its component rows; that arithmetic was corrected in the last checkpoint. Financial reservations now carry a stable one-way API-credential identity and support per-credential ceilings; project identity for generic workflows remains incomplete.
@@ -26,7 +26,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
 | **Total** | **100** |  |  | **59.88%** |
 
-Rounded project estimate remains **59.88%** because this checkpoint added verified basic job controls without satisfying another complete weighted acceptance criterion. Since the prior scored checkpoint at 58.00%, provider stream/cancel/report dispatch and operator dashboard report controls added verified capability. Enforceable provider rate-limit admission, trusted plugins, and live built-in adapter feature support remain excluded. This is not a claim of production readiness.
+Rounded project estimate remains **59.88%** because this checkpoint added verified Ollama streaming and manager-level cancellation without satisfying another complete weighted acceptance criterion. The 40.13% remaining work is unchanged. Enforceable provider rate-limit admission, trusted plugins, other built-in adapter feature support, and broader orchestration acceptance remain. This is not a claim of production readiness.
 
 ## Completed
 
@@ -48,12 +48,12 @@ Rounded project estimate remains **59.88%** because this checkpoint added verifi
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
 - `BaseProvider` exposes optional streaming, cancellation, resource, usage, and pricing report interfaces. `adapter_contract()` warns when an adapter declares a capability without implementing its interface; third-party plugins are not automatically loaded.
-- ProviderManager dispatches normalized streaming start/delta/completed/failed events, enforces the existing external authorization and financial reservation gates, caps stream event and output size, persists a final execution record, and routes operator cancellation to active provider streams. Operator-only provider resource/usage/pricing report routes verify declared adapter support and bound/redact returned data. Provider cards expose report controls. No built-in provider currently implements these optional methods; synthetic adapters verify the dispatch paths.
+- ProviderManager dispatches normalized streaming start/delta/completed/failed events, enforces the existing external authorization and financial reservation gates, caps stream event and output size, persists a final execution record, and routes operator cancellation to active provider streams. Ollama now implements newline-delimited local generation streaming with token counts, finish reason, and timing metadata. Manager-level cancellation closes a stream even without a provider-side cancellation method; provider-side cancellation is best-effort and bounded. Operator-only provider resource/usage/pricing report routes verify declared adapter support and bound/redact returned data. Synthetic adapters verify these dispatch paths; other built-in providers do not yet implement stream/report operations.
 - General persistent agent jobs now expose operator-gated pause, resume, and cancel controls in the API and dashboard. Running pause/cancel reaches the worker task boundary. Resume requeues from the beginning rather than claiming a mid-inference checkpoint; external-provider resume requires fresh explicit authorization and does not reuse the previous job's authorization bit.
 
 ## Partially implemented
 
-- Provider/runtime/plugin registration works through existing adapter registries and stream/cancel/resource/usage/pricing/rate-limit reporting dispatch exists for adapters that implement the interface. Trusted package discovery, external-agent contracts, provider rate-limit admission enforcement, and built-in stream/report implementations remain.
+- Provider/runtime/plugin registration works through existing adapter registries. Local Ollama streaming and manager-level cancellation are verified; other built-in providers and resource/usage/pricing reports still depend on adapters that implement those interfaces. Trusted package discovery, external-agent contracts, and provider rate-limit admission enforcement remain.
 - Model lifecycle transitions and evidence-based model-evaluation snapshots persist with deduplication and paged retrieval. Provider evaluation history, measured evaluation provenance and per-user selection/privacy policy history remain incomplete.
 - Selection and financial policies are global operator-managed settings because current authentication identifies role, not individual users. Per-user and per-project preference scopes, privacy/data-sharing policies and revocation history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters and a bounded JSON-schema string subset. General JSON Schema, binary/multimodal formats, conversion and model-to-model handover are not implemented.
@@ -73,19 +73,20 @@ Rounded project estimate remains **59.88%** because this checkpoint added verifi
 
 ## Current milestone
 
-Provider report dispatch, persistent job controls, and credential-scoped financial attribution are verified. User-scoped financial reservations use a stable one-way hash of the authenticated API key across direct and queued provider calls, with additive reservation/session migrations. Targeted auth/finance/job tests: **55 passed**; full regression: **369 passed, 10 expected skips**. Rate-limit reports remain informational; pause/resume restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
+Local Ollama streaming, manager-level cancellation, persistent job controls, and credential-scoped financial attribution are verified. User-scoped financial reservations use a stable one-way hash of the authenticated API key across direct and queued provider calls, with additive reservation/session migrations. Stream/provider targeted tests: **39 passed**; full regression: **371 passed, 10 expected skips**. Rate-limit reports remain informational; pause/resume restarts a collaboration from the beginning. Next work: trusted adapter/plugin onboarding, generic project attribution, and broader team/artifact orchestration.
 
 ## Test and integration status
 
 - Regression at original directive checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
 - Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
-- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**. Latest full regression: **369 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint; no live inference was run in these batches. Python compilation, `node --check frontend/app.js`, and `git diff --check` passed.
+- Provider dispatch/API/security tests: **47 passed** at the provider-dispatch checkpoint; targeted provider manager/API tests: **16 passed**; targeted persistent job/control tests: **31 passed**; targeted auth/finance/job batch: **55 passed**; targeted stream/provider batch: **39 passed**. Latest full regression: **371 passed, 10 expected skips**. Financial scoped-budget suite: **14 passed**. Live Docker runtime smoke: **9 passed** at the earlier checkpoint; no live inference was run in this batch. `git diff --check` passed.
 - No paid provider requests, model/image/dependency downloads, or deployment were performed.
 
 ## Latest Git checkpoint
 
-- Latest verified implementation checkpoint: `0ca72e0 Enforce credential scoped financial budgets`; full regression is 369 passed, 10 expected skips. Prior checkpoints `9074d16` (job controls) and `246ede5` (rate-limit reporting) remain preserved.
+- Latest verified implementation checkpoint: `dcc5cd9 Add local Ollama streaming and manager cancellation`; full regression is 371 passed, 10 expected skips. Previous checkpoint `0ca72e0 Enforce credential scoped financial budgets` remains preserved.
+- Latest documentation checkpoint: pending commit for this verified stream milestone; previous checkpoint `235623f Record credential budget checkpoint`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
