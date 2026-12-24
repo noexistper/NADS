@@ -132,8 +132,9 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
 
-- Latest implementation checkpoint: pending cross-process inference admission checkpoint.
-- Latest full regression before this resource change: **439 passed, 10 expected skips**; latest targeted lease/provider tests: **25 passed**.
+- Latest implementation checkpoint: `9db841a Serialize local inference across NADS processes`.
+- Latest full regression: **440 passed, 10 expected skips**; latest targeted cross-process lease/provider tests: **25 passed**.
+- Latest documentation checkpoint: `b36467d Record host-wide inference admission checkpoint`.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
 - Latest documentation pointer: `0e3467a Record orchestration ownership checkpoint`.
 
