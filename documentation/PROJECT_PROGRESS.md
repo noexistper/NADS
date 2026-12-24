@@ -117,7 +117,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `ff97c99 Scope execution history to credential owners`; latest documentation checkpoint: `40a55ae Refresh NADS recovery checkpoint pointers`.
+- Latest implementation checkpoint: `ff97c99 Scope execution history to credential owners`; latest progress snapshot: `4ead262 Refresh current NADS release progress`.
 - Latest full regression: **418 passed, 10 expected skips**. Latest deterministic integrated workflow acceptance: `bab0880`; latest isolated FastAPI startup acceptance: `58e60e4`.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
