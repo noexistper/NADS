@@ -1,8 +1,10 @@
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Query
 
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
+from app.database.model_evaluation_repository import model_evaluation_repository
 from app.security.api_key import require_api_key
 
 router = APIRouter(
@@ -23,10 +25,11 @@ async def evaluate_all_models():
             "evaluations": []
         }
 
-    evaluations = [
-        model_evaluator.evaluate(model)
-        for model in models
-    ]
+    evaluations = []
+    for model in models:
+        result = model_evaluator.evaluate(model)
+        event = model_evaluation_repository.record(model.model_id, result)
+        evaluations.append({**result, "history": event})
 
     return {
         "model_count": len(evaluations),
@@ -45,4 +48,18 @@ async def evaluate_single_model(model_id: str):
             detail=f"Model not found: {model_id}"
         )
 
-    return model_evaluator.evaluate(model)
+    result = model_evaluator.evaluate(model)
+    result["history"] = model_evaluation_repository.record(model.model_id, result)
+    return result
+
+
+@router.get("/history")
+async def get_model_evaluation_history(
+    model_id: str = Query(min_length=1, max_length=512),
+    limit: int = Query(default=50, ge=1, le=200),
+    before_id: int | None = Query(default=None, ge=1),
+):
+    if model_registry.get(model_id) is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    events = model_evaluation_repository.list_for_model(model_id, limit, before_id)
+    return {"model_id": model_id, "count": len(events), "evaluations": events}

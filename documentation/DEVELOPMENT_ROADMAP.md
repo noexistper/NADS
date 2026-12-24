@@ -79,6 +79,10 @@ The text/plain dispatch path now validates model input/output contract media typ
 
 The same checkpoint corrected a Git ignore collision: Python source in `backend/app/workspaces/` had been ignored by the user-data `workspaces/` rule. The package source is now tracked explicitly while the root user workspace directory stays ignored. Verified Git checkpoint: `1c0b735 Track workspace runtime source and validate artifacts`.
 
+### Persistent model-evaluation evidence history (2026-12-24)
+
+Evidence-based evaluator snapshots now persist in an additive SQLite event table with model ID, method, fingerprint, evaluation result and timestamp. Identical consecutive snapshots are deduplicated, including concurrent writes across SQLite connections, and a paged history route exposes prior results. Evaluation endpoints persist the deterministic metadata/capability assessment; they do not trigger model inference or claim benchmark evidence. The dashboard lifecycle view now shows the current evaluation and history. Targeted evaluator/lifecycle/allocator/security tests: **17 passed**; full regression: **349 passed, 10 expected skips**; `node --check frontend/app.js` passed. Provider health transition history, model-version evaluation comparisons and custom/measured benchmark provenance remain.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.

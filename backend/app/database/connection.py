@@ -45,6 +45,7 @@ def create_database():
     from app.database.models.model_lifecycle_event import ModelLifecycleEvent
     from app.database.models.financial_policy import FinancialPolicy, FinancialPolicyEvent, FinancialReservation
     from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
+    from app.database.models.model_evaluation_event import ModelEvaluationEvent
 
     Base.metadata.create_all(bind=engine)
     upgrade_model_record_schema(engine)

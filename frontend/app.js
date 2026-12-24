@@ -245,10 +245,15 @@ function renderModels() {
       const session = dashboardSession;
       lifecycleButton.disabled = true;
       try {
-        const state = await api(
-          `/api/v1/models/${encodeURIComponent(model.model_id)}/lifecycle`,
-        );
-        if (session === dashboardSession) showResult("modelLifecycle", state);
+        const modelId = encodeURIComponent(model.model_id);
+        const [state, evaluation] = await Promise.all([
+          api(`/api/v1/models/${modelId}/lifecycle`),
+          api(`/api/v1/evaluation/models/${modelId}`),
+        ]);
+        const history = await api(`/api/v1/evaluation/history?model_id=${modelId}&limit=20`);
+        if (session === dashboardSession) {
+          showResult("modelLifecycle", { lifecycle: state, capability_evaluation: evaluation, evaluation_history: history });
+        }
       } catch (error) {
         if (session === dashboardSession) showResult("modelLifecycle", error.message);
       } finally {

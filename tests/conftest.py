@@ -56,3 +56,13 @@ def allow_deterministic_external_provider_fixtures(monkeypatch):
     for module_name in ("app.api.models", "app.api.intelligence", "app.api.agents"):
         module = importlib.import_module(module_name)
         monkeypatch.setattr(module, "model_selection_policy_repository", selection_policy)
+    evaluation_api = importlib.import_module("app.api.evaluation")
+
+    class TestEvaluationRepository:
+        def record(self, model_id, evaluation, method="evidence_based"):
+            return {"event_id": 1, "changed": True}
+
+        def list_for_model(self, model_id, limit=50, before_id=None):
+            return []
+
+    monkeypatch.setattr(evaluation_api, "model_evaluation_repository", TestEvaluationRepository())

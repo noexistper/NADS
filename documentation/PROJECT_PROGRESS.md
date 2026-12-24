@@ -4,9 +4,9 @@ Updated: 2026-12-24
 
 ## Overall completion
 
-**Previous checkpoint estimate:** 55%
-**Current verified estimate:** 56% (55.63 weighted points)
-**Remaining:** 44% (44.37 weighted points)
+**Previous checkpoint estimate:** 56% (55.63 weighted points)
+**Current verified estimate:** 56% (56.13 weighted points)
+**Remaining:** 44% (43.87 weighted points)
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% based on implementation and evidence. A criterion is complete only when its behavior exists and has automated or live evidence. Regression test counts do not directly increase completion. For a component, completion is the mean of its four criteria; overall completion is the sum of `weight × component completion`.
 
@@ -14,7 +14,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | --- | ---: | --- | ---: | ---: |
 | Universal model registry | 12 | dynamic identity/provider/capabilities 100%; persistence 100%; lifecycle/config/preferences 50%; provenance/duplicate deployment handling 25% | 68.75% | 8.25 |
 | Provider, runtime and plugin connectivity | 10 | common adapter contract 50%; discovery/auth/connectivity separation 50%; trusted plugin and external-agent protocol 0%; streaming/cancel/resource/rate/usage interoperability 0% | 25% | 2.50 |
-| Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable transition history with deduplication and paging 50%; model-specific capability/authorization/resource readiness 25% | 56.25% | 4.50 |
+| Lifecycle and execution readiness | 8 | independent snapshot dimensions 75%; non-invasive health observation 75%; durable lifecycle/evaluation history with deduplication and paging 75%; model-specific capability/authorization/resource readiness 25% | 62.5% | 5.00 |
 | Generic I/O and artifact handling | 10 | extensible formats/contracts 50%; compatibility preflight 50%; persistent workspace-scoped, operator-gated, hash-verified artifact store 100%; text/plain dispatch with consent, opaque refs and bounded schema/byte validation 75% | 68.75% | 6.88 |
 | Capability evaluation and benchmarking | 8 | declared/inferred/verified evidence 75%; open capability registration 75%; custom measured evaluation history 25%; authorized multimodal/resource/cost evaluation 0% | 43.75% | 3.50 |
 | Recommendations and user policies | 8 | automatic allocation evidence 50%; manual pinning 75%; recommend/confirm team 75%; persisted selection and external-execution/spend policies with audit history 75% | 68.75% | 5.50 |
@@ -24,7 +24,7 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Unified dashboard | 6 | dynamic model/provider manager 75%; model lifecycle and team recommendation/confirmation 50%; live multi-project task graph and controls 25%; financial cost summary, reservation visibility and operator reconciliation 75% | 56.25% | 3.38 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 25% | 62.5% | 3.75 |
 | Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50%; accurate roadmap/setup/handover 75%; general-purpose acceptance and final audit 0% | 50% | 2.00 |
-| **Total** | **100** |  |  | **55.63%** |
+| **Total** | **100** |  |  | **56.13%** |
 
 Rounded project estimate: **56%**. The criterion scores are a consistent estimate against the master directive. They are not a claim of production readiness.
 
@@ -41,6 +41,7 @@ Rounded project estimate: **56%**. The criterion scores are a consistent estimat
 - Persistent financial reservations use SQLite `BEGIN IMMEDIATE` around budget read/modify/write operations, so separate server connections cannot reserve against the same stale remaining balance. A two-repository concurrent reservation test verifies the spending ceiling.
 - Financial dashboard now lists persisted external execution reservations and offers operator-only reconciliation for active or unknown-held reservations. Reconciliation requires an amount and explicit evidence basis; read-only users cannot submit it.
 - Operator-managed model-selection policy persists selection mode, allowed providers, preferred and pinned model IDs, exclusions and local-only scope, with actor-attributed history. The allocator honors constraints/preferences, central provider execution fails closed if policy denies a model/provider, and manual/recommend-confirm modes require an explicit model/team before execution.
+- Evidence-based evaluator snapshots are durably stored per model with a stable fingerprint, method, result and timestamp. Identical repeated assessments are deduplicated; changed capability/evaluation results create a new history item. Evaluation does not invoke inference, and the dashboard shows current evidence plus persisted history.
 - The text/plain artifact adapter validates supported JSON-schema string constraints (`type`, `const`, `enum`, `minLength`, `maxLength`), input/output contract byte limits and media types. Artifact references require model-declared support; unsupported schema keywords fail closed before provider execution.
 - Operator-configured per-model USD rates feed a common cost accountant. Execution records distinguish provider-reported, rate-based estimated, local API-fee and unknown costs; token/rate/cost evidence is persisted in execution history when recording is enabled. A bounded aggregate summary separates each cost basis and is visible in the dashboard.
 - Existing isolated Python/JavaScript/TypeScript/Rust runtimes, collaboration queues, API scopes, resource monitor and operator gates are preserved.
@@ -48,7 +49,7 @@ Rounded project estimate: **56%**. The criterion scores are a consistent estimat
 ## Partially implemented
 
 - Provider/runtime/plugin registration works through existing adapter registries, but trusted package discovery, external-agent contracts, streaming/cancellation dispatch and complete remote resource/rate-limit reports are missing.
-- Model lifecycle changes now persist with restart-safe transition snapshots, deduplication and paged retrieval. Provider/model evaluation evidence and per-user selection/privacy policy history remain incomplete.
+- Model lifecycle transitions and evidence-based model-evaluation snapshots persist with deduplication and paged retrieval. Provider evaluation history, measured evaluation provenance and per-user selection/privacy policy history remain incomplete.
 - Selection and financial policies are global operator-managed settings because current authentication identifies role, not individual users. Per-user and per-project preference scopes, privacy/data-sharing policies and revocation history remain incomplete.
 - Artifact dispatch currently supports only declared text/plain model adapters and a bounded JSON-schema string subset. General JSON Schema, binary/multimodal formats, conversion and model-to-model handover are not implemented.
 - Global external-call enablement and a spend ceiling are persistent and audited, with pre-execution reservations, cross-connection serialization, and operator reconciliation in both API and dashboard. Per-project/provider budgets and per-user model-selection/privacy policies remain.
@@ -67,20 +68,20 @@ Rounded project estimate: **56%**. The criterion scores are a consistent estimat
 
 ## Current milestone
 
-Bounded artifact contract validation is verified after persistent financial and model-selection policies. The text adapter enforces a limited string-schema subset, contract size/media restrictions, and explicit artifact-reference support. Full JSON Schema and non-text adapters remain.
+Persistent model-evaluation history is verified after financial policy, model-selection and bounded artifact-contract milestones. Metadata/capability assessments persist with concurrent deduplication and paging; measured benchmarks and provider-health evaluation history remain separate work.
 
 ## Test and integration status
 
 - Regression at starting checkpoint: **317 passed, 10 expected skips**.
 - Latest targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**. Latest financial repository/API subset: **7 passed**.
-- Latest targeted artifact dispatch/I/O/storage regression: **13 passed**; selection-policy regression: **52 passed**.
-- Latest full regression: **346 passed, 10 expected skips**.
+- Latest targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**, including concurrent deduplication.
+- Latest full regression: **349 passed, 10 expected skips**.
 - Live integration in this milestone: none run. `node --check frontend/app.js` passed. No paid provider requests or downloads were made.
 - Local Docker/Ollama live verification: not repeated for this checkpoint.
 
 ## Latest Git checkpoint
 
-- Latest Git checkpoint: `1c0b735 Track workspace runtime source and validate artifacts`. The `.gitignore` exception now tracks `backend/app/workspaces/*.py` while continuing to ignore user workspace data.
+- Latest Git checkpoint before this milestone: `de35286 Record artifact validation and source tracking`; model-evaluation history is verified locally and pending checkpointing.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
 - No remote push or deployment was performed.
@@ -89,7 +90,7 @@ Bounded artifact contract validation is verified after persistent financial and 
 
 - Artifact format negotiation beyond text/plain, full schema validation, conversions and cross-agent handover are pending.
 - Central per-request authorization is enforced and auditable. Per-model pricing, per-execution cost accounting, global spend reservation/reconciliation and dashboard visibility are implemented; per-project/provider budget scopes and per-user selection/privacy policies remain incomplete. No paid calls were made.
-- Lifecycle transition history and global model-selection/financial policy histories are persistent. Per-user policy identities, model evaluation evidence history and privacy/data-sharing policy timelines are not yet implemented.
+- Lifecycle transition history, model-evaluation snapshots and global model-selection/financial policy histories are persistent. Per-user policy identities, measured/custom evaluation evidence provenance and privacy/data-sharing policy timelines are not yet implemented.
 - Generic content schemas do not yet support full JSON Schema validation or perform conversions.
 - Existing cloud live-provider and failed software-development acceptance evidence remain as documented; exhausted Qwen runs will not be repeated.
 - No external blocker prevents deterministic implementation. Live paid-provider validation, external downloads and deployment remain authorization-gated.

@@ -5,12 +5,13 @@ Updated: 2026-12-24
 ## Verified checkpoint
 
 - Branch: `main`
-- Latest committed source checkpoint: `1c0b735` (workspace runtime source tracking and bounded artifact validation). Model-selection implementation is `25a13c5`; cost summaries are `2eb566f`; artifact dispatch is `22b7766`; pricing accounting is `a33db1b`; lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
-- Latest full regression: **346 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted artifact dispatch/I/O/storage regression: **13 passed**; targeted selection-policy/allocator/orchestration/financial/execution regression: **52 passed**; `node --check frontend/app.js` passed.
+- Latest committed source checkpoint before this milestone: `de35286` (artifact validation and source tracking). Model-evaluation history is verified locally and pending checkpointing. Model-selection implementation is `25a13c5`; cost summaries are `2eb566f`; artifact dispatch is `22b7766`; pricing accounting is `a33db1b`; lifecycle history is `febf5b9`; artifact and authorization milestone is `7dfc00d`; original handover checkpoint is `928f405`.
+- Latest full regression: **349 passed, 10 expected skips** (prior verified baseline: 317 passed, 10 expected skips). Targeted model-evaluation/lifecycle/allocator/API-security regression: **17 passed**; targeted artifact dispatch/I/O/storage regression: **13 passed**; selection-policy/allocator/orchestration/financial/execution regression: **52 passed**; `node --check frontend/app.js` passed.
 - Persistent artifact storage and central external-execution authorization are committed as `7dfc00d`. Lifecycle transition history has deduplicated persistent events and paged retrieval. Per-model pricing and reported/estimated/unknown execution costs persist in execution history. A declared text/plain artifact dispatch path validates contracts and consent and stores opaque output refs. Cost summaries separate reported, estimated, local API-fee and unknown records. A persistent global external-execution toggle and USD ceiling now gate provider dispatch with reservations, settlement, unknown-cost holds, operator reconciliation, and policy history; targeted financial/API/provider tests passed 92. No live paid-provider calls or downloads were made.
 - Local concurrency policy remains one inference job. No paid calls or unauthorized downloads were used.
 - Prior generated acceptance workspaces and failed Qwen evidence remain untouched.
 - Workspace runtime source under `backend/app/workspaces/*.py` is tracked explicitly; the root user-data `workspaces/` directory and runtime images/databases remain ignored.
+- Deterministic model evaluation snapshots now persist with deduplication and paged history. They are metadata/capability evidence and do not represent live benchmarks or model inference.
 
 ## Completion checklist
 
@@ -23,7 +24,7 @@ Updated: 2026-12-24
 | Capabilities and evaluation | Partial | Open vocabulary declarations, evidence-aware evaluation and custom task mapping extension exist. Need measured custom evaluations, unsupported state, persistent evidence/version/date/resource/cost history, authorization gates for paid benchmarking. |
 | Selection and recommendations | Partial | Auto allocation, explicit pinned selection, persisted manual/recommend-confirm/authorized-auto modes, provider/model constraints and local-only enforcement. Need per-user/project scopes and explainable multi-factor team recommendations with alternatives and evidence. |
 | General orchestration | Partial | Persistent collaboration/development jobs, configurable roles, bounded retries and recovery. Need generic dependency workflows, heterogeneous modality handover, conflict resolution, model replacement and full pause/resume/reassign controls. |
-| Lifecycle and resources | Partial | Host/model/container/resource snapshots and admission limits exist. Model lifecycle transitions persist with deduplicated paged history; provider/model evaluation history, model residency decisions and provider rate-limit controls remain. |
+| Lifecycle and resources | Partial | Host/model/container/resource snapshots and admission limits exist. Lifecycle transitions and deterministic evidence-based model evaluation snapshots persist with deduplicated paged history. Provider evaluation, model residency decisions and provider rate-limit controls remain. |
 | Financial controls | Partial | Per-model rates, reported/estimated/unknown accounting, persistent per-call reservations, cross-connection budget serialization, global spend policy, central per-request authorization and operator reconciliation are verified. Per-project/provider periods and richer cost evidence remain. |
 | Multimodal execution and artifacts | Partial | Workspace artifact storage is persistent, scoped, bounded and hash-verified; declared text/plain adapter dispatch is available with explicit data-sharing consent and bounded string-schema/byte validation. Full JSON Schema, other types, conversions and multi-model handover remain. |
 | Dashboard | Partial | Dynamic inventory, model lifecycle, provider state, tasks, collaborations, workspaces and histories. Financial policy, one-request approval, reservation visibility/reconciliation, and model-selection policy controls work. Multi-project relationship graph and broad pause/resume/cancel/reassign/replace controls remain. |
@@ -33,7 +34,7 @@ Updated: 2026-12-24
 
 ## Current task and order
 
-1. Persist provider/model evaluation snapshots and confirmed teams with additive migrations only; global model-selection and financial policy histories are now persisted.
+1. Persist confirmed teams and provider/model-version measured evaluation provenance with additive changes; deterministic model evidence snapshots and global model-selection/financial policy histories are persisted.
 2. Extend artifact support beyond text/plain with trusted schema/runtime adapters and explicit multi-model handover; the text path has bounded schema validation.
 3. Add per-project/provider budgets. Global policy, serialized reservations, pricing, cost provenance and bounded dashboard summaries now exist. The central explicit paid-provider authorization gate is enforced on execution entry points and records decisions in execution history. The dashboard exposes one-request consent separately from the persistent policy and supports operator-gated reservation reconciliation. Model-selection policy constraints are persisted and enforced centrally.
 4. Complete the adapter contract with trusted explicit plugin discovery and executable streaming/cancellation/resource/usage interfaces.
