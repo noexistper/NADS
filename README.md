@@ -1,0 +1,47 @@
+# NADS
+
+NADS (NoExiOS Autonomous Development System) is a local-first, general-purpose AI model management and orchestration platform. It provides a dynamic model registry, provider adapters, capability-based recommendations, multi-model workflows, persistent jobs, workspace tools, resource monitoring, financial controls and a unified operator dashboard. Software development is one supported workflow.
+
+## Current status
+
+The project is in active Version 1.0 development and is **not yet production-ready**. The latest documented weighted estimate is 65.13%; the latest full regression recorded 411 passing tests and 10 expected environment-dependent skips. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for the component scoring and [PROJECT_HANDOVER.md](documentation/PROJECT_HANDOVER.md) for the recovery checkpoint and limitations.
+
+## Run locally on Windows
+
+Requirements are Python 3.10 or newer. Ollama is optional for local inference. Docker is optional for isolated workspace execution and must be configured with the preapproved runtime images before those features are used.
+
+From the repository root in PowerShell, install the Python dependencies into a project virtual environment:
+
+```powershell
+py -3 -m venv backend/venv
+./backend/venv/Scripts/python.exe -m pip install -r backend/requirements.txt
+```
+
+Configure at least one NADS bearer key in the process environment before using protected APIs. `NADS_API_KEY` grants admin access, `NADS_OPERATOR_API_KEY` grants operator access, and `NADS_READONLY_API_KEY` grants read-only access. Keep credentials in an operating-system or deployment secret store; do not commit them or put them in source files. Cloud provider keys are optional and are read from process environment variables documented in [DEVELOPMENT_SETUP.md](documentation/DEVELOPMENT_SETUP.md). No paid provider execution is authorized by merely configuring a credential.
+
+Start the service bound to loopback:
+
+```powershell
+./backend/venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+Open the dashboard at <http://127.0.0.1:8000/dashboard>. The API documentation is at <http://127.0.0.1:8000/docs>; health is available at <http://127.0.0.1:8000/health>. Protected APIs require a bearer key. Keep the service bound to `127.0.0.1` unless a separate deployment review authorizes another topology.
+
+## Run tests
+
+```powershell
+./backend/venv/Scripts/python.exe -m pytest
+```
+
+The default suite uses mocked provider responses and does not require paid API calls. Docker/Ollama integration tests that need explicit runtime configuration are skipped unless their documented opt-in is enabled. Review the skip reasons and [DEVELOPMENT_SETUP.md](documentation/DEVELOPMENT_SETUP.md) before running live checks.
+
+## Data and isolation
+
+The SQLite database is stored at `backend/nads.db`. Back it up before upgrades or schema maintenance. Generated workspace code must only run through the isolated Docker execution path; do not run it directly on the host. Dependency downloads, external provider calls, model downloads and deployment remain subject to the documented approval and authorization controls.
+
+## Documentation
+
+- [Development and operator setup](documentation/DEVELOPMENT_SETUP.md)
+- [Weighted project progress](documentation/PROJECT_PROGRESS.md)
+- [Development roadmap](documentation/DEVELOPMENT_ROADMAP.md)
+- [Project handover and recovery state](documentation/PROJECT_HANDOVER.md)

@@ -492,17 +492,18 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
 
     artifacts = Artifacts()
     input_ref = artifacts.create(workspace_id, raw, "application/json", "application/json", {})
-    model = ModelRecord(
-        model_id="synthetic:join-model-r31", name="Synthetic Join Model R31",
-        provider="synthetic-local", provider_type="custom", status=ModelStatus.AVAILABLE,
-        capabilities=ModelCapabilities(), metadata=ModelMetadata(
+    model_ids = ["synthetic:root-r31", "synthetic:fragile-r32", "synthetic:branch-r33",
+                 "synthetic:replacement-r34", "synthetic:join-r35"]
+    models = {model_id: ModelRecord(
+        model_id=model_id, name=model_id, provider="synthetic-local",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(), metadata=ModelMetadata(
             input_contracts=[IOFormatContract(
                 format="application/json", media_type="application/json",
                 supports_artifact_reference=True,
             )],
             output_contracts=[IOFormatContract(format="application/json", media_type="application/json")],
         ),
-    )
+    ) for model_id in model_ids}
 
     class Workspaces:
         def get(self, requested):
@@ -511,13 +512,16 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
 
     class Models:
         def get(self, model_id):
-            return model.model_dump(mode="json") if model_id == model.model_id else None
+            return models[model_id].model_dump(mode="json") if model_id in models else None
 
     class LocalProviders:
         def __init__(self):
             self.calls = []
+            self.fail_once = True
+            self.authorizations = []
 
         def authorize_execution(self, provider, paid_execution_authorized):
+            self.authorizations.append((provider, paid_execution_authorized))
             assert provider == "synthetic-local"
             assert paid_execution_authorized is False
 
@@ -526,6 +530,9 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
 
         async def generate(self, **kwargs):
             self.calls.append(kwargs)
+            if kwargs["model"] == "synthetic:fragile-r32" and self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("synthetic branch failure")
             return ExecutionResult(
                 provider=kwargs["provider_name"], model_id=kwargs["model"],
                 response='{"delivered":true}',
@@ -538,9 +545,13 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
     monkeypatch.setattr(workspaces_api, "agent_job_repository", jobs)
     monkeypatch.setattr(workspaces_api, "provider_manager", providers)
     monkeypatch.setattr(workspaces_api, "artifact_dispatch_service", ArtifactDispatchService(artifacts, providers))
+    monkeypatch.setattr(agents_api, "model_repository", Models())
+    monkeypatch.setattr(agents_api, "agent_job_repository", jobs)
+    monkeypatch.setattr(agents_api, "provider_manager", providers)
 
     app = FastAPI()
     app.include_router(workspaces_api.router)
+    app.include_router(agents_api.router)
     client = TestClient(app)
     queued = client.post(
         f"/api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline/jobs",
@@ -551,10 +562,10 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
                 "artifact": input_ref.model_dump(mode="json"),
             }]},
             "stages": [
-                {"model_id": model.model_id, "output_format": "application/json", "depends_on": []},
-                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [0]},
-                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [0]},
-                {"model_id": model.model_id, "output_format": "application/json", "depends_on": [1, 2]},
+                {"model_id": model_ids[0], "output_format": "application/json", "depends_on": []},
+                {"model_id": model_ids[1], "output_format": "application/json", "depends_on": [0]},
+                {"model_id": model_ids[2], "output_format": "application/json", "depends_on": [0]},
+                {"model_id": model_ids[4], "output_format": "application/json", "depends_on": [1, 2]},
             ],
             "data_sharing_authorized": True,
         },
@@ -564,14 +575,38 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
     worker = AgentJobWorker(
         jobs, engine=None, artifact_pipeline_handler=workspaces_api.run_queued_artifact_pipeline,
     )
+    monkeypatch.setattr(agents_api, "agent_job_worker", worker)
     assert asyncio.run(worker.run_next()) is True
 
+    job = jobs.get(job_id)
+    assert job["status"] == "failed"
+    assert [stage["state"] for stage in job["pipeline_stages"]] == [
+        "completed", "failed", "waiting", "waiting",
+    ]
+    reassigned = client.put(
+        f"/api/v1/agents/jobs/{job_id}/pipeline-stages",
+        headers={"Authorization": "Bearer artifact-dag-admin"},
+        json={"stages": [{"stage_index": 1, "model_id": model_ids[3]}]},
+    )
+    assert reassigned.status_code == 200
+    resumed = client.post(
+        f"/api/v1/agents/jobs/{job_id}/resume",
+        headers={"Authorization": "Bearer artifact-dag-admin"},
+        json={"paid_execution_authorized": False},
+    )
+    assert resumed.status_code == 200 and resumed.json()["status"] == "queued"
+    assert asyncio.run(worker.run_next()) is True
     job = jobs.get(job_id)
     assert job["status"] == "completed"
     assert job["completed_stages"] == 4
     assert [stage["state"] for stage in job["pipeline_stages"]] == ["completed"] * 4
     assert [stage["depends_on"] for stage in job["pipeline_stages"]] == [[], [0], [0], [1, 2]]
-    assert len(providers.calls) == 4
+    assert len(providers.calls) == 5
+    assert [call["model"] for call in providers.calls].count(model_ids[0]) == 1
+    assert model_ids[3] in [call["model"] for call in providers.calls]
+    assert jobs.get_payload(job_id)["resume_count"] == 1
+    assert len(jobs.get_payload(job_id)["pipeline_reassignment_history"]) == 1
+    assert providers.authorizations and all(not paid for _, paid in providers.authorizations)
     assert providers.calls[-1]["prompt"].count("structured_data input (application/json):") == 2
     assert job["result"]["output"]["parts"][0]["artifact"]["format"] == "application/json"
 
