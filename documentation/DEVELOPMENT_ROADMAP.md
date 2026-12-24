@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Persistent collaboration stage recovery (2026-12-24)
+
+- Successful agent results are written as each parallel stage completes. Resume reuses validated successful results, retries unfinished or failed stages, then synthesizes the available team output. Decomposition output is retained when it completed.
+- Resume rejects changed task/team/project-budget inputs, skips only results matching the persisted stage index and identity, and prevents an active persisted run from starting twice. Fresh external authorization is still required; in-flight provider state is not checkpointed.
+- Targeted collaboration recovery/job/database suite: **53 passed**. Full regression: **382 passed, 10 expected skips**. Implementation checkpoint: `64aebe4`.
+
 ## OpenAI Responses streaming adapter (2026-12-24)
 
 - OpenAI SSE deltas, completion, failure and incomplete events are translated to the common provider stream contract. Input/output tokens, finish reason and bounded response identity metadata are preserved. No provider-side cancellation is claimed.
