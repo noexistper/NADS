@@ -166,6 +166,42 @@ class ExecutionHistoryRepository:
             "total_tokens": total_tokens or 0,
         }
 
+    def get_cost_summary(
+        self, limit: int = 10_000, provider: str | None = None, model_id: str | None = None,
+    ) -> dict[str, Any]:
+        query = self.db.query(ExecutionHistory)
+        if provider is not None:
+            query = query.filter(ExecutionHistory.provider == provider)
+        if model_id is not None:
+            query = query.filter(ExecutionHistory.model_id == model_id)
+        total_records = query.count()
+        records = query.order_by(desc(ExecutionHistory.created_at)).limit(limit).all()
+        totals = {"provider_reported": 0.0, "pricing_estimate": 0.0, "known_local_api_fee": 0.0}
+        counts = {"provider_reported": 0, "pricing_estimate": 0, "known_local_api_fee": 0, "unknown": 0}
+        for record in records:
+            metadata = record.execution_metadata or {}
+            authorization = metadata.get("authorization") or {}
+            if record.prompt.startswith("[authorization denied]") and authorization.get("approved") is False:
+                continue
+            cost = metadata.get("cost") or {}
+            basis = cost.get("basis", "unknown")
+            amount = cost.get("amount")
+            if basis in totals and isinstance(amount, (int, float)) and not isinstance(amount, bool):
+                totals[basis] += float(amount)
+                counts[basis] += 1
+            else:
+                counts["unknown"] += 1
+        return {
+            "currency": "USD",
+            "recorded_rows": len(records),
+            "total_matching_rows": total_records,
+            "truncated": total_records > len(records),
+            "limit": limit,
+            "totals": totals,
+            "counts": counts,
+            "note": "Totals combine only recorded evidence; provider-reported and rate-based estimated amounts remain separate.",
+        }
+
     def get_model_performance(
         self,
         provider: str | None = None,

@@ -463,6 +463,17 @@ def execution_statistics(
 
     return repository.get_statistics()
 
+
+@router.get("/cost-summary")
+def execution_cost_summary(
+    limit: int = Query(default=10_000, ge=1, le=50_000),
+    provider: str | None = None,
+    model_id: str | None = None,
+    db: Session = Depends(get_db),
+):
+    repository = ExecutionHistoryRepository(db)
+    return repository.get_cost_summary(limit=limit, provider=provider, model_id=model_id)
+
 @router.get("/performance")
 def model_performance(
     provider: str | None = None,

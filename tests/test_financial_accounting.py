@@ -4,6 +4,11 @@ from fastapi.testclient import TestClient
 from app.finance.cost_accounting import calculate_execution_cost
 from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
 import app.api.models as models_api
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from app.database.connection import Base
+from app.database.execution_history_repository import ExecutionHistoryRepository
 
 
 def test_cost_accounting_distinguishes_reported_estimated_and_unknown():
@@ -74,3 +79,31 @@ def test_operator_can_configure_model_rates_without_provider_execution(monkeypat
     assert saved[0].cost_per_million_input_tokens == 0.25
     assert saved[0].cost_per_million_output_tokens == 1.5
 
+
+
+def test_execution_cost_summary_keeps_cost_bases_separate_and_skips_denials():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    try:
+        with sessions() as db:
+            repo = ExecutionHistoryRepository(db)
+            repo.create("local", "local:m", True, "prompt", execution_metadata={
+                "cost": {"basis": "known_local_api_fee", "amount": 0.0},
+            })
+            repo.create("cloud", "cloud:m", True, "prompt", execution_metadata={
+                "cost": {"basis": "provider_reported", "amount": 0.004},
+            })
+            repo.create("cloud", "cloud:m", True, "prompt", execution_metadata={
+                "cost": {"basis": "pricing_estimate", "amount": 0.006},
+            })
+            repo.create("cloud", "cloud:m", False, "[authorization denied] generation was not started.",
+                        execution_metadata={"authorization": {"approved": False}})
+            summary = repo.get_cost_summary(limit=10)
+        assert summary["totals"]["provider_reported"] == 0.004
+        assert summary["totals"]["pricing_estimate"] == 0.006
+        assert summary["counts"]["known_local_api_fee"] == 1
+        assert summary["counts"]["unknown"] == 0
+        assert summary["recorded_rows"] == 4
+    finally:
+        engine.dispose()

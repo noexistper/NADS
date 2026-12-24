@@ -143,7 +143,7 @@ function renderGeneratedMedia(elementId, result, kind) {
 
 async function refreshExecutionsAfterMedia() {
   try {
-    await loadExecutions();
+    await Promise.all([loadExecutions(), loadExecutionCostSummary()]);
   } catch (error) {
     setConnectionStatus(`Media request completed; execution history could not refresh: ${error.message}`, "error");
   }
@@ -967,6 +967,22 @@ async function loadExecutions(append = false) {
   byId("executionOlderButton").disabled = (data.executions || []).length < pageSize;
 }
 
+async function loadExecutionCostSummary() {
+  const data = await api("/api/v1/executions/cost-summary?limit=10000");
+  const money = (value) => new Intl.NumberFormat(undefined, {
+    style: "currency", currency: data.currency || "USD", maximumFractionDigits: 6,
+  }).format(value || 0);
+  const totals = data.totals || {};
+  const counts = data.counts || {};
+  byId("executionCostSummary").textContent = [
+    `Provider reported: ${money(totals.provider_reported)} (${counts.provider_reported || 0})`,
+    `Rate estimate: ${money(totals.pricing_estimate)} (${counts.pricing_estimate || 0})`,
+    `Local provider API fees: ${money(totals.known_local_api_fee)} (${counts.known_local_api_fee || 0})`,
+    `Unknown cost: ${counts.unknown || 0} execution(s)`,
+    data.truncated ? `Showing ${data.recorded_rows} of ${data.total_matching_rows} matching records.` : "All matching history rows included.",
+  ].join("\n");
+}
+
 async function refreshAll() {
   const checks = await Promise.allSettled([
     loadProviders(),
@@ -979,6 +995,7 @@ async function refreshAll() {
     loadAlerts(),
     loadChangeHistory(),
     loadExecutions(),
+    loadExecutionCostSummary(),
   ]);
   const failed = checks.filter((item) => item.status === "rejected");
   if (failed.length) {
@@ -1325,7 +1342,9 @@ byId("alertRefreshButton").addEventListener("click", () => loadAlerts());
 byId("alertOlderButton").addEventListener("click", () => loadAlerts(true));
 byId("changeRefreshButton").addEventListener("click", () => loadChangeHistory());
 byId("changeOlderButton").addEventListener("click", () => loadChangeHistory(true));
-byId("executionRefreshButton").addEventListener("click", () => loadExecutions());
+byId("executionRefreshButton").addEventListener("click", () => Promise.all([
+  loadExecutions(), loadExecutionCostSummary(),
+]));
 byId("executionOlderButton").addEventListener("click", () => loadExecutions(true));
 byId("modelSearch").addEventListener("input", renderModels);
 byId("modelProviderFilter").addEventListener("change", renderModels);

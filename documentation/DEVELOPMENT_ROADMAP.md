@@ -45,6 +45,12 @@ Operator-configured USD input/output token rates are available on model records.
 
 A first adapter-backed dispatch path now accepts only declared `text/plain` contracts. It validates model input/output declarations, verifies workspace-scoped artifact IDs, hashes, lengths and formats, requires separate data-sharing consent for artifact-backed inputs, calls the provider through the central paid-execution gate, and persists output as a new artifact reference. Unsupported types, unknown contracts, cross-workspace references and mismatched hashes fail closed. Targeted dispatch tests passed 15; full regression is **333 passed, 10 expected skips**. Other content types, conversion and multi-model handover remain incomplete.
 
+
+
+## Cost summary and dashboard milestone (2026-12-24)
+
+The execution-history API now aggregates bounded history windows while keeping provider-reported amounts, configured-rate estimates, known local provider API fees and unknowns separate. The dashboard shows this breakdown and refreshes it after multimodal execution. Targeted accounting/API/provider tests passed 24; the full suite is **334 passed, 10 expected skips** and `node --check frontend/app.js` passed. Persistent spend budgets, reservations and per-project/provider limits remain outstanding.
+
 ## Architecture direction
 
 Keep the existing FastAPI, provider adapter, persistent model inventory, evaluator/allocator, collaboration/job repositories, resource policy, isolated workspace runtime, and static dashboard. Extend those components through stable contracts rather than introducing a second orchestrator. Model lifecycle dimensions should distinguish discovery, runtime availability, authentication, capability evidence, and execution readiness. Provider adapters and agent connectors should be extensible and capability-described. Selection modes should be explicit: operator-pinned, recommendation requiring confirmation, and automatic within saved authorization and budget constraints.
