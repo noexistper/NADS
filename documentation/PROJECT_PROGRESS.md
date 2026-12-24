@@ -134,9 +134,8 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 - Latest implementation checkpoint: `64c88f9 Scope persistent orchestration history by owner`.
 - Latest full regression: **439 passed, 10 expected skips**; latest targeted job/collaboration/migration/workspace tests: **73 passed**.
-- Latest documentation pointer: pending this documentation checkpoint.
 - Previous implementation checkpoint: `09d2aa2 Add typed multimodal artifact input dispatch`; multimodal artifact/provider targeted tests: **72 passed**.
-- Latest documentation pointer: pending this documentation checkpoint.
+- Latest documentation pointer: `0e3467a Record orchestration ownership checkpoint`.
 
 ## Known limitations and blockers
 

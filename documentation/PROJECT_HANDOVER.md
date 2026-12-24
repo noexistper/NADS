@@ -17,6 +17,7 @@ Updated: 2026-12-24
 - Generated projects receive the authenticated creator identity. Legacy workspaces, jobs, and collaboration rows without owner metadata remain available to all credentials for recovery and backward compatibility.
 - Workspace/API/security targeted tests: **36 passed**; focused job/collaboration/migration/workspace suite: **73 passed**; full regression: **439 passed, 10 expected skips**. This is credential-scoped ownership, not human account management, and does not provide transfer, shared membership, legacy migration, or owner-aggregated financial views.
 - Latest implementation checkpoint: `64c88f9 Scope persistent orchestration history by owner`; latest full regression: **439 passed, 10 expected skips**.
+- Latest documentation checkpoint: `0e3467a Record orchestration ownership checkpoint`.
 
 ## Current resource admission checkpoint
 
