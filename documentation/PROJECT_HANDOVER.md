@@ -8,6 +8,8 @@ Provider adapter contract checks prevent false support claims. ProviderManager e
 
 Financial policy provides persistent provider/model/project/user-credential ceilings and links reservations to all configured scopes. Reservations store a one-way hash of the authenticated API credential, and queued jobs restore that identity for accounting. Workspace-bound model calls carry project scope; generic collaboration jobs carry user scope. Unknown cost holds reservations until operator reconciliation. Provider stream, cancellation and bounded/redacted report dispatch are verified. General persistent jobs have operator pause/resume/cancel controls; resume restarts the job and requires fresh external authorization. Generic non-workspace project scope and human account management remain open.
 
+Provider-reported request capacity is checked before all six provider execution families. A declared reporter must return `remaining_requests`; zero, malformed, or failed reports deny that dispatch. This is conditional on adapter reporting and does not supply a local quota for adapters without the feature.
+
 - Branch: `main`
 - Latest implementation checkpoint: `b7dbfbf Enforce provider reported request limits`; previous `41ace10 Report resident Ollama model resources` remains preserved. The project environment is `backend/venv`.
 - Latest full regression: **374 passed, 10 expected skips**. Stream/provider targeted tests: **42 passed**; focused auth/finance/job tests: **55 passed**; provider dispatch/API/security tests: **47 passed** at the earlier checkpoint. Financial scoped-budget suite: **14 passed**. Live restricted Docker runtime tests: **9 passed** at the earlier checkpoint; live Ollama resource report showed zero resident models.
