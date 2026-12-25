@@ -13,6 +13,7 @@ from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.intelligence.io_compatibility import io_compatibility_evaluator
 from app.providers import provider_manager
+from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.schemas.model import (
     CustomModelRegistration,
     ModelRecord,
@@ -279,7 +280,10 @@ def update_model_pricing(model_id: str, request: ModelPricingUpdateRequest):
 
 
 @router.get("/{model_id:path}/lifecycle")
-async def get_model_lifecycle(model_id: str):
+async def get_model_lifecycle(
+    model_id: str, project_id: str | None = Query(default=None, min_length=1, max_length=512),
+    role: str = Depends(require_api_key),
+):
     stored = model_repository.get(model_id)
     if stored is None:
         raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
@@ -313,6 +317,14 @@ async def get_model_lifecycle(model_id: str):
     except Exception:
         adapter_contract = {"contract_version": "unknown", "protocol": "unspecified", "operations": []}
     evaluation = model_evaluator.evaluate(model)
+    selection_denial = None
+    try:
+        selection_denial = model_selection_policy_repository.permission_reason(
+            provider_name=model.provider, model_id=model.model_id,
+            execution_scope=getattr(provider, "execution_scope", "external") if provider else "external",
+        )
+    except Exception:
+        selection_denial = "Saved model selection policy could not be verified."
 
     if provider is None:
         readiness = "adapter_missing"
@@ -335,9 +347,88 @@ async def get_model_lifecycle(model_id: str):
     elif authentication == "unknown":
         readiness = "authentication_unknown"
         reason = "The adapter does not report authentication configuration state."
+    elif selection_denial:
+        readiness = "selection_policy_blocked"
+        reason = selection_denial
     else:
         readiness = "ready_to_attempt"
-        reason = "Provider connectivity and configuration are available; model inference has not been tested here."
+        reason = "Provider connectivity and configuration are available. See operation and resource evidence below."
+
+    operation_capabilities = {
+        "embeddings": "embeddings", "audio_transcription": "audio",
+        "speech_generation": "speech_generation", "video_generation": "video_generation",
+        "image_input": "vision",
+    }
+    operation_readiness = {}
+    for operation in adapter_contract.get("operations", []):
+        capability = operation_capabilities.get(operation)
+        if operation == "generation":
+            state = "provider_supported_model_capability_not_required"
+        elif capability is None:
+            state = "provider_support_only_model_evidence_unknown"
+        elif not getattr(model.capabilities, capability, False):
+            state = "model_capability_unavailable"
+        elif model.capability_evidence.get(capability, "declared") not in {"declared", "verified"}:
+            state = "model_capability_unverified"
+        else:
+            state = "model_capability_confirmed"
+        operation_readiness[operation] = {
+            "state": state, "required_capability": capability,
+            "capability_evidence": model.capability_evidence.get(capability) if capability else None,
+        }
+    resource_state = {"state": "not_assessed", "reason": "Resource admission is evaluated when a task is scheduled."}
+    runtime_control = getattr(provider_manager, "runtime_control", None)
+    project_denial = None
+    if project_id and provider is not None:
+        if not callable(getattr(provider_manager, "authorize_scope", None)):
+            project_denial = "Project policy check is unavailable."
+        else:
+            try:
+                provider_manager.authorize_scope(provider, model.model_id, project_id)
+            except ProviderExecutionNotAuthorized as error:
+                project_denial = str(error)
+    if provider is not None and getattr(provider, "execution_scope", "external") == "local" and runtime_control:
+        try:
+            resource_state = await runtime_control.assess(
+                provider, model.model_id, runtime_control.policy(model.provider),
+                model.metadata.context_length or 2048,
+            )
+        except Exception:
+            resource_state = {"state": "unknown", "reason": "Local resource state could not be verified."}
+    if project_denial:
+        readiness = "project_policy_blocked"
+        reason = project_denial
+    elif resource_state.get("eligible") is False:
+        readiness = "resource_blocked"
+        reason = "; ".join(resource_state.get("reasons") or ["Current resource policy denied admission."])
+    elif resource_state.get("state") == "unknown":
+        readiness = "resource_state_unknown"
+        reason = resource_state["reason"]
+
+    history_evidence = {"state": "unknown", "success": None,
+                        "reason": "No persisted execution-history evidence is available."}
+    try:
+        from app.database.connection import SessionLocal
+        from app.database.execution_history_repository import ExecutionHistoryRepository
+        from app.security.api_key import get_current_principal_id
+
+        with SessionLocal() as db:
+            previous = ExecutionHistoryRepository(db).list(
+                limit=1, provider=model.provider, model_id=model.model_id,
+                principal_id=get_current_principal_id() if role != "admin" else None,
+            )
+        if previous:
+            latest = previous[0]
+            history_evidence = {
+                "state": "recorded", "success": bool(latest.success),
+                "observed_at": latest.created_at.isoformat() if latest.created_at else None,
+                "prompt_tokens": latest.prompt_tokens, "completion_tokens": latest.completion_tokens,
+                "execution_time_ms": latest.execution_time_ms,
+            }
+        else:
+            history_evidence = {"state": "no_recorded_execution", "success": None}
+    except Exception:
+        pass
 
     snapshot = {
         "model_id": model.model_id,
@@ -368,7 +459,13 @@ async def get_model_lifecycle(model_id: str):
         "execution_readiness": {
             "state": readiness,
             "reason": reason,
-            "inference_tested": False,
+            "inference_tested": history_evidence.get("state") == "recorded",
+            "selection_policy": {"allowed": selection_denial is None, "reason": selection_denial},
+            "operations": operation_readiness,
+            "resources": resource_state,
+            "last_recorded_execution": history_evidence,
+            "project_policy": {"project_id": project_id, "allowed": project_denial is None,
+                               "reason": project_denial},
         },
         "authorization": {
             "state": "operator_required_for_execution",
