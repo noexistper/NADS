@@ -9,6 +9,16 @@ from app.intelligence.model_registry import model_registry
 from app.schemas.execution import ExecutionResult
 from app.schemas.model import ModelCapabilities, ModelRecord, ModelStatus
 from app.security.api_key import principal_scope
+from app.database.connection import Base
+from app.database.execution_history_repository import ExecutionHistoryRepository
+from app.database.models.execution_history import ExecutionHistory
+from app.database.models.execution_metering import ExecutionMetering
+from app.schemas.execution import ExecutionUsage
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+
+REAL_MINIMAL_USAGE_RECORDER = ProviderManager._record_minimal_usage
 
 
 class MockProvider:
@@ -796,6 +806,38 @@ def test_record_history_false_skips_automatic_history(monkeypatch):
     assert len(metered) == 1
     assert metered[0][0] is result
     assert metered[0][1] == "generation"
+
+
+def test_minimal_metering_persists_accounting_without_content_history(monkeypatch, tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'content-free-metering.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(provider_manager_module, "SessionLocal", sessions)
+    result = ExecutionResult(
+        success=True, provider="synthetic-local", model_id="identity-not-in-core",
+        response="This output must not be persisted by minimal metering.",
+        usage=ExecutionUsage(prompt_tokens=11, completion_tokens=7, total_tokens=18),
+        execution_time_ms=27.0,
+        metadata={"project_id": "private-project", "cost": {"basis": "pricing_estimate", "amount": 0.0002}},
+    )
+    with principal_scope("credential_content_free_owner"):
+        REAL_MINIMAL_USAGE_RECORDER(ProviderManager(), result, "generation")
+    with sessions() as db:
+        assert db.query(ExecutionHistory).count() == 0
+        row = db.query(ExecutionMetering).one()
+        assert row.principal_id == "credential_content_free_owner"
+        assert row.project_id == "private-project"
+        assert row.operation == "generation"
+        assert (row.prompt_tokens, row.completion_tokens, row.total_tokens) == (11, 7, 18)
+        assert row.cost_basis == "pricing_estimate"
+        assert row.cost_amount_usd == pytest.approx(0.0002)
+        assert not hasattr(row, "prompt") and not hasattr(row, "response")
+        summary = ExecutionHistoryRepository(db).get_cost_summary(
+            limit=10, principal_id="credential_content_free_owner",
+        )
+        assert summary["token_usage"]["total_tokens"] == 18
+        assert summary["counts"]["pricing_estimate"] == 1
+    engine.dispose()
 
 
 def test_recorded_execution_history_captures_only_hashed_principal_identity(monkeypatch):
