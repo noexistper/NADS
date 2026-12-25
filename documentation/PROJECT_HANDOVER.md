@@ -1,5 +1,11 @@
 # NADS Project Handover
 
+## Verified dashboard recovery at f5fd98b
+
+Corrected invalid nested dashboard forms that caused browsers to discard the development-session form and stop the rest of `app.js` during event setup. The shared workspace selector is outside both forms; proposal fields use their own form. Frontend state declarations initialize before use, and regression coverage rejects nested or unclosed forms.
+
+Verification: full regression **476 passed, 10 expected skips**; dashboard tests **2 passed**; live Docker/runtime/restricted-egress **34 passed**; local Ollama queue/project-generation/repair integration **1 passed**; headless Edge verified authentication, model inventory/filtering, rate update, project create/pause and disconnect. Weighted completion remains **80.750%**: the browser defect is fixed, but broad dashboard acceptance is still incomplete. No paid calls, downloads or deployment.
+
 ## Verified release work at ea10efb / 2db4eea
 
 Persistent development sessions can now link to an owned workflow project. The link survives session persistence/restart, travels with queued task payloads, and is supplied to planner, implementation, debugger, and repair model calls. ProviderManager rechecks the active credential’s project access and policy at dispatch. Financial reservations keep the workspace scope and add the linked project scope, so both configured ceilings are enforced and settled together. The additive session migration leaves existing sessions unlinked and unchanged. Project IDs are validated against the managed identifier format.
