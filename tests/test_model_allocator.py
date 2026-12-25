@@ -303,3 +303,43 @@ def test_allocator_rejects_invalid_benchmark_category(monkeypatch):
         assert "Benchmark category" in str(error)
     else:
         raise AssertionError("Blank benchmark categories must be rejected.")
+
+
+def test_allocator_uses_benchmark_latency_after_equal_score_and_price(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="edge:slow-private-r5", name="Slow private R5",
+            provider="edge-runtime", provider_type="edge-lab", status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(trajectory_forecasting=True),
+            capability_evidence={"trajectory_forecasting": "verified"},
+            cost_per_million_input_tokens=2, cost_per_million_output_tokens=3,
+        ),
+        ModelRecord(
+            model_id="edge:fast-private-r9", name="Fast private R9",
+            provider="edge-runtime", provider_type="edge-lab", status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(trajectory_forecasting=True),
+            capability_evidence={"trajectory_forecasting": "verified"},
+            cost_per_million_input_tokens=2, cost_per_million_output_tokens=3,
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class Benchmarks:
+        def compare(self, model_ids, category, owner_id=None):
+            return [
+                {"model_id": "edge:slow-private-r5", "benchmark_runs": 2,
+                 "average_score_percent": 82, "average_duration_ms": 140},
+                {"model_id": "edge:fast-private-r9", "benchmark_runs": 2,
+                 "average_score_percent": 82, "average_duration_ms": 35},
+            ]
+
+    result = allocator_module.ModelAllocator(
+        benchmarks=Benchmarks(), availability=lambda _provider: True,
+    ).allocate(
+        required_capabilities=["trajectory_forecasting"],
+        benchmark_category="trajectory-forecasting-v2",
+    )
+
+    assert result["selected_model"]["model_id"] == "edge:fast-private-r9"
+    assert result["selected_model"]["ranking_evidence"]["benchmark"]["average_duration_ms"] == 35
