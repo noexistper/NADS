@@ -473,9 +473,10 @@
           <div class="divider"></div>
           <p class="eyebrow">REVIEW GATE</p>
           <h3>Generate a file change proposal</h3>
-          <form id="proposalForm" class="stack-form">
+          <div class="stack-form">
             <label for="proposalWorkspace">Workspace</label>
             <select id="proposalWorkspace" required></select>
+          </div>
           <button id="workspacePlansButton" class="button secondary" type="button">View saved plans</button>
           <div id="workspacePlans" class="item-list"></div>
           <button id="workspaceProposalsButton" class="button secondary" type="button">View saved proposals</button>
@@ -520,6 +521,7 @@
             </div>
           </form>
           <div id="developmentSessions" class="item-list"></div>
+          <form id="proposalForm" class="stack-form">
             <label for="proposalModel">Provider and model</label>
             <select id="proposalModel" required></select>
             <label for="proposalPath">Workspace file path</label>

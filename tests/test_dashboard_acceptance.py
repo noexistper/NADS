@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from html.parser import HTMLParser
 
 from fastapi.testclient import TestClient
 
@@ -7,6 +8,22 @@ from app.main import app
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class _FormNestingGuard(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.open_form = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "form":
+            assert not self.open_form, "Dashboard forms must not be nested; browsers discard nested form elements."
+            self.open_form = True
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            assert self.open_form, "Dashboard closes a form that was not opened."
+            self.open_form = False
 
 
 def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
@@ -19,6 +36,14 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
     assert page.headers["x-content-type-options"] == "nosniff"
     html = page.text
     javascript = script.text
+    form_guard = _FormNestingGuard()
+    form_guard.feed(html)
+    assert not form_guard.open_form
+    assert javascript.index("let runtimeProviders = [];") < javascript.index("async function loadProviders()")
+    proposal_selector = html.index('id="proposalWorkspace"')
+    workspace_controls_end = html.index('</div>', proposal_selector)
+    assert workspace_controls_end < html.index('id="workspacePlansButton"')
+    assert html.index('<form id="developmentSessionForm"') < html.index('<form id="proposalForm"')
     used = set(re.findall(r"byId\([\"']([^\"']+)[\"']\)", javascript))
     declared = set(re.findall(r"\bid=[\"']([^\"']+)[\"']", html))
     assert used <= declared, sorted(used - declared)

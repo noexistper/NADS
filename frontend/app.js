@@ -12,12 +12,15 @@ let executionOffset = 0;
 let canOperate = false;
 let pendingRecommendedTeam = null;
 let dashboardSession = 0;
+let runtimeProviders = [];
+let runtimePolicies = {};
 const mediaObjectUrls = new Map();
 let localResourceReportTargets = [];
 let lastLocalResourceReportAt = 0;
 let refreshingLocalResourceReports = false;
 
 const byId = (id) => document.getElementById(id);
+const stageContainer = byId("pipelineStages");
 const connectionForm = byId("connectionForm");
 const apiKeyInput = byId("apiKey");
 const connectionStatus = byId("connectionStatus");
@@ -2702,8 +2705,6 @@ byId("agentJobWorkspaceFilter").addEventListener("change", () => {
   loadAgentJobs().catch((error) => { byId("agentJobStatus").textContent = error.message; });
 });
 
-let runtimeProviders = [];
-let runtimePolicies = {};
 function renderRuntimePolicy() {
   const name = byId("runtimeProvider").value;
   const provider = runtimeProviders.find(item => item.provider === name);
@@ -2923,7 +2924,6 @@ byId("workspaceForm").addEventListener("submit", async (event) => {
   }
 });
 
-const stageContainer = byId("pipelineStages");
 function configureStage(group, index) {
   const role = document.createElement("input");
   role.className = "stage-role";
