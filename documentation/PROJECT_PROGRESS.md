@@ -4,9 +4,9 @@ Updated: 2026-12-25
 
 ## Overall completion
 
-Weighted release completion remains **80.750%**, leaving **19.250%**. Implementation checkpoint `2db4eea` extends owner-linked project policy and budget enforcement through persistent development sessions. Full isolated-checkout regression passed **475 tests with 10 expected skips**. Live restricted Docker/runtime checks passed (**53 tests**) and the local Ollama queue/generation/isolated-repair integration passed (**1 test**). The JavaScript natural-language delivery run remains unvalidated after bounded repairs and requirement validation correctly blocked completion.
+Weighted release completion remains **80.750%**, leaving **19.250%**. Implementation checkpoint `2db4eea` extends owner-linked project policy and budget enforcement through persistent development sessions; acceptance checkpoint `ea10efb` verifies explicitly authorized synthetic external calls reserve and settle workspace and project budgets together. Full isolated-checkout regression passed **476 tests with 10 expected skips**. Live restricted Docker/runtime checks passed (**53 tests**) and the local Ollama queue/generation/isolated-repair integration passed (**1 test**). The JavaScript natural-language delivery run remains unvalidated after bounded repairs and requirement validation correctly blocked completion.
 
-Previous **80.750%**, verified **80.750%**, remaining **19.250%**. Implementation `2db4eea`. Regression **475 passed, 10 expected skips**.
+Previous **80.750%**, verified **80.750%**, remaining **19.250%**. Implementation `2db4eea`; acceptance test `ea10efb`. Regression **476 passed, 10 expected skips**.
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% from implementation and evidence. Regression test counts do not directly increase completion. A criterion remains partial where live or browser evidence is unavailable.
 
@@ -30,11 +30,11 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 
 `2db4eea` persists an optional owned project ID on development sessions, carries it through scheduler jobs and all model-backed implementation/debugger/repair calls, and enforces both workspace and linked-project financial scopes in each external reservation. Project IDs use the managed identifier format; provider dispatch rechecks active ownership and project policy. The database change is additive and preserves older sessions. Workspace scope remains present alongside project scope, so neither budget is silently replaced.
 
-Verification: project/accounting/provider/scheduler/executor/repair suite **115 passed, 4 opt-in skips**; full isolated-checkout regression **475 passed, 10 expected skips**; live Docker/runtime/restricted-egress suite **53 passed**; local Ollama queue/project-generation/isolated-repair integration **1 passed**. No paid calls, package/image downloads or deployment occurred. The tests used temporary data roots and left `backend/nads.db` and project workspaces untouched.
+Verification: project/accounting/provider/scheduler/executor/repair suite **117 passed, 4 opt-in skips**; full isolated-checkout regression **476 passed, 10 expected skips**; live Docker/runtime/restricted-egress suite **53 passed**; local Ollama queue/project-generation/isolated-repair integration **1 passed**. A deterministic external synthetic provider test confirms explicit authorization and atomic dual-scope reservation/settlement without network access. No paid calls, package/image downloads or deployment occurred. The tests used temporary data roots and left `backend/nads.db` and project workspaces untouched.
 
 JavaScript live delivery was attempted with qwen3.5:9b at contexts 2048 and 4096, local Docker, and one inference worker. At 2048, the repair context was bounded above the configured limit. At 4096, the platform completed planning, implementation, isolated tests, two repair cycles, and documentation, but generated assertions still failed and mandatory requirement validation blocked delivery. No files were manually changed. The latest failed session and workspace evidence remain under `%TEMP%\pytest-of-noexi\pytest-736\test_natural_language_to_proje0`.
 
-Previous **80.750%**, current **80.750%**, remaining **19.250%**. Latest implementation checkpoint `2db4eea`.
+Previous **80.750%**, current **80.750%**, remaining **19.250%**. Latest implementation checkpoint `2db4eea`; latest acceptance checkpoint `ea10efb`.
 
 Remaining weighted work covers provider-wide usage/pricing coverage, complete dashboard interaction acceptance, broader recovery/security acceptance, general multimodal conversion and a successful model-generated delivery workflow. The live Docker/Ollama matrix is partially verified, not complete.
 
