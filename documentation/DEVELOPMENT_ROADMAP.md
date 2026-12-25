@@ -943,3 +943,20 @@ Integration hardening after ownership coverage: typed audio dispatch now checks 
 - Post-reboot live environment check: Docker Engine 29.10.2, Ollama 0.40.25 with qwen3.5:9b installed, and GPU memory at 0/8188 MiB. The live registered JavaScript, TypeScript and Rust Docker runtime smoke suite passed (**3 passed, 6 deselected**) using only the locally pinned images. The complete regression remains **295 passed, 10 skipped**; targeted repair suite **38 passed**. There are no successful JavaScript, TypeScript or Rust natural-language delivery acceptances yet. Do not keep repeating the full acceptance runs until a focused repair improvement is verified.
 - Added structured Node test-failure details to repair diagnosis: failing case name, allowlisted test path and line, and scalar actual/expected values when TAP output provides them. The debugger prompt receives these fields and is instructed to use them instead of guessing from assertion wording. A mocked regression covers two simultaneous assertion failures. Targeted repair suite: **39 passed**; full regression: **296 passed, 10 expected skips**. This diagnostic change is not yet live-accepted. The 3-language restricted Docker runtime smoke remains green. Next: verify the structured diagnosis path with one bounded mock/persisted repair regression, then plan fresh language acceptance only after targeted behavior is confirmed; approval-gated npm/Cargo acquisition, cloud pricing/spend authorization, multi-model collaboration and other roadmap items remain open.
  - Final temporary-database sweep found two older expired leases (`pytest-389`, `pytest-395`) in addition to the Rust crash lease already recovered in `pytest-426`. Both were passed through `AgentJobWorker.run_next()`; their job rows and session tasks are now explicitly interrupted with the original retry counts and completed-task history preserved. No queued job was launched and no remaining temp acceptance DB has a running job.
+
+
+## Verified dashboard financial reconciliation and lease recovery
+
+A disposable API-backed browser acceptance using headless Edge reconciled a synthetic unknown-cost reservation: it was visible before reconciliation, the UI showed the settled transition and removed the form, and the owner-scoped aggregate reported $0.25 provider-reported actual cost, $0 reserved, and $0.25 spent. The acceptance made zero provider calls. The financial dashboard criterion is complete; weighted completion is **84.875%**.
+
+The agent-job restart test now persists a running job with an expired lease, disposes the SQLite engine without marking it interrupted, opens a new engine/repository, invokes recovery, and proves completion checkpoints survive while the stale lease cannot write. Agent-job tests passed **44**. Implementation checkpoint `efa8b0e`.
+
+
+## Multi-workflow restart recovery at 6050893
+
+Recovery acceptance now covers three persisted workflow paths across file-backed database reopen: artifact jobs preserve completed stage output and reject stale leases on resume; linked development-session jobs become interrupted with the active job pointer cleared and are not reclaimed automatically; and collaboration runs are marked interrupted by startup recovery. Focused agent-job/orchestration tests passed **65** and full regression passed **487, 10 expected skips**. This completes the weighted restart/recovery acceptance criterion without asserting that an in-flight provider request itself resumes. Weighted completion is **85.250%**, remaining **14.750%**.
+
+
+## Live service recheck at 2026-12-25
+
+Docker Desktop Linux Engine **29.10.2** is available. Existing Python 3.12, Node 24 and Rust 1 images were selected by local SHA-256 digest and used without pulling; opt-in Docker isolation, Python/JavaScript/TypeScript/Rust runtime, and restricted dependency-egress tests passed **5/5**. Ollama `/api/tags` is reachable and reports `qwen3.5:9b`; no inference request was issued. No paid call, download, deployment or persistent model change occurred.

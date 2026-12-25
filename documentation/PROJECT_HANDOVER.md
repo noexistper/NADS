@@ -293,3 +293,20 @@ Common text, stream, embedding, vision, audio transcription, speech, video, benc
 - Keep services loopback-bound and local inference concurrency at one.
 - Live cloud usage, extra package/image acquisition, deployment and destructive data operations require authorization.
 - No blocker prevents deterministic implementation and tests at this checkpoint.
+
+
+## Verified dashboard financial reconciliation and lease recovery
+
+A disposable API-backed browser acceptance using headless Edge reconciled a synthetic unknown-cost reservation: it was visible before reconciliation, the UI showed the settled transition and removed the form, and the owner-scoped aggregate reported $0.25 provider-reported actual cost, $0 reserved, and $0.25 spent. The acceptance made zero provider calls. The financial dashboard criterion is complete; weighted completion is **84.875%**.
+
+The agent-job restart test now persists a running job with an expired lease, disposes the SQLite engine without marking it interrupted, opens a new engine/repository, invokes recovery, and proves completion checkpoints survive while the stale lease cannot write. Agent-job tests passed **44**. Implementation checkpoint `efa8b0e`.
+
+
+## Multi-workflow restart recovery at 6050893
+
+Recovery acceptance now covers three persisted workflow paths across file-backed database reopen: artifact jobs preserve completed stage output and reject stale leases on resume; linked development-session jobs become interrupted with the active job pointer cleared and are not reclaimed automatically; and collaboration runs are marked interrupted by startup recovery. Focused agent-job/orchestration tests passed **65** and full regression passed **487, 10 expected skips**. This completes the weighted restart/recovery acceptance criterion without asserting that an in-flight provider request itself resumes. Weighted completion is **85.250%**, remaining **14.750%**.
+
+
+## Live service recheck at 2026-12-25
+
+Docker Desktop Linux Engine **29.10.2** is available. Existing Python 3.12, Node 24 and Rust 1 images were selected by local SHA-256 digest and used without pulling; opt-in Docker isolation, Python/JavaScript/TypeScript/Rust runtime, and restricted dependency-egress tests passed **5/5**. Ollama `/api/tags` is reachable and reports `qwen3.5:9b`; no inference request was issued. No paid call, download, deployment or persistent model change occurred.
