@@ -4,7 +4,7 @@ Updated: 2026-12-25
 
 ## Overall completion
 
-Weighted release completion remains **86.250%**, leaving **13.750%**; no criterion was reweighted from one language acceptance. Full regression: **500 passed, 10 expected skips**. The genuine TypeScript natural-language delivery acceptance passed in a fresh temporary workspace with local `qwen3.5:9b`, 4096-token context and single-job inference. The persisted lifecycle reached `completed`, including generated plan/task graph, files, isolated test/repair, requirement validation and delivery. Four proposal approval interventions were recorded (initial files and three repair proposals); no manual project implementation was supplied. Existing Node image digest was reused; no image/package download, paid call or deployment occurred. Docker 29.10.2 and Ollama were reachable. The earlier TypeScript attempt remains preserved in `%TEMP%\pytest-of-noexi\pytest-808`; the successful attempt evidence is under `%TEMP%\pytest-of-noexi\pytest-820`.
+Weighted release completion remains **86.250%**, leaving **13.750%**; no criterion was reweighted from one language acceptance. Full regression: **501 passed, 10 expected skips**. The genuine TypeScript natural-language delivery acceptance passed in a fresh temporary workspace with local `qwen3.5:9b`, 4096-token context and single-job inference. The persisted lifecycle reached `completed`, including generated plan/task graph, files, isolated test/repair, requirement validation and delivery. Four proposal approval interventions were recorded (initial files and three repair proposals); no manual project implementation was supplied. Existing Node image digest was reused; no image/package download, paid call or deployment occurred. Docker 29.10.2 and Ollama were reachable. The earlier TypeScript attempt remains preserved in `%TEMP%\pytest-of-noexi\pytest-808`; the successful attempt evidence is under `%TEMP%\pytest-of-noexi\pytest-820`.
 
 The acceptance exposed and fixed stale-failure aggregation and three bounded TypeScript repair cases: native type-stripping `.js` to `.ts` imports, the URL module's named `fileURLToPath` import, and parent creation before a source-located synchronous file write. Corrections are generated as ordinary digest-checked workspace proposals and remain operator-review gated. Targeted repair/executor/scheduler tests passed **47**. The broad local live acceptance is still partial: this evidence covers TypeScript only, so no universal-language acceptance score changed.
 
@@ -55,7 +55,7 @@ Current milestone includes provider usage in resource monitoring at `d685eb9`, f
 
 Implementation in this checkpoint makes repair diagnosis consume the newest failed isolated run so an old compiler error cannot redirect repairs after the workspace changes. Native TypeScript evidence rules create scoped proposals for mismatched source extensions, incorrect `fileURLToPath` imports, and synchronous writes whose parent folder is missing. All edits still pass through the existing digest-checked proposal and operator review flow.
 
-The full local TypeScript lifecycle acceptance passed using Ollama and isolated Docker with network disabled. Evidence is in the isolated pytest temp database/workspace, with four proposal approval interventions recorded. No generated project file was manually edited. Trusted-agent tests verify revocation and post-activation source tampering deny discovery before adapter code runs. Full regression: **500 passed, 10 expected skips**; focused repair, executor, scheduler and trusted-extension suite: **54 passed**. Weighted completion stays **86.250%** because full language coverage and the broader platform acceptance matrix remain incomplete.
+The full local TypeScript lifecycle acceptance passed using Ollama and isolated Docker with network disabled. Evidence is in the isolated pytest temp database/workspace, with four proposal approval interventions recorded. No generated project file was manually edited. Trusted-agent tests verify revocation and post-activation source tampering deny discovery before adapter code runs. Reported provider quotas now serialize dispatch per provider and are checked again after resource waits, preventing concurrent calls from consuming the same stale remaining-request count. This is a dispatch guard; bounded quota reset waiting and wider residency acceptance remain open. Full regression: **501 passed, 10 expected skips**; provider-manager and trusted-extension tests: **33 passed**; repair/executor/scheduler/trust batch: **54 passed**. Weighted completion stays **86.250%** because broader provider, resource, language and platform acceptance remains incomplete.
 
 Earlier content-free accounting and restart work below is historical checkpoint evidence; its scores and test counts are not the current values above.
 
@@ -200,9 +200,10 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 
 ## Latest Git checkpoint
 
-- Latest implementation checkpoint: `5d00010 Revalidate trusted adapter source before dispatch`.
+- Latest implementation checkpoint: `38c6222 Serialize provider calls against reported request limits`.
+- Trusted adapter integrity checkpoint: `5d00010 Revalidate trusted adapter source before dispatch`.
 - Latest repair/acceptance checkpoint: `561a5a2 Improve evidence based repair and TypeScript acceptance`.
-- Latest full regression: **500 passed, 10 expected skips**; focused provider/extension tests: **32 passed**; focused repair/orchestration/trust batch: **54 passed**.
+- Latest full regression: **501 passed, 10 expected skips**; focused provider-manager/extension tests: **33 passed**; focused repair/orchestration/trust batch: **54 passed**.
 
 - Previous dashboard implementation checkpoint: `857c5e9 Add dashboard recovery for retired custom models`.
 - Latest implementation checkpoint: `018aa22 Make model team recommendations editable`.
