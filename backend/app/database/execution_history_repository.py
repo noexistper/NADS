@@ -182,11 +182,33 @@ class ExecutionHistoryRepository:
         records = query.order_by(desc(ExecutionHistory.created_at)).limit(limit).all()
         totals = {"provider_reported": 0.0, "pricing_estimate": 0.0, "known_local_api_fee": 0.0}
         counts = {"provider_reported": 0, "pricing_estimate": 0, "known_local_api_fee": 0, "unknown": 0}
+        token_usage = {
+            "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+            "recorded_executions": 0, "unknown_executions": 0,
+            "input_token_records": 0, "output_token_records": 0, "total_token_records": 0,
+            "input_token_unknown": 0, "output_token_unknown": 0, "total_token_unknown": 0,
+        }
         for record in records:
             metadata = record.execution_metadata or {}
             authorization = metadata.get("authorization") or {}
             if record.prompt.startswith("[authorization denied]") and authorization.get("approved") is False:
                 continue
+            usage_values = (record.prompt_tokens, record.completion_tokens, record.total_tokens)
+            usage_keys = ("input_tokens", "output_tokens", "total_tokens")
+            record_keys = ("input_token_records", "output_token_records", "total_token_records")
+            unknown_keys = ("input_token_unknown", "output_token_unknown", "total_token_unknown")
+            if any(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage_values):
+                token_usage["recorded_executions"] += 1
+                for key, record_key, unknown_key, value in zip(usage_keys, record_keys, unknown_keys, usage_values):
+                    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                        token_usage[key] += value
+                        token_usage[record_key] += 1
+                    else:
+                        token_usage[unknown_key] += 1
+            else:
+                token_usage["unknown_executions"] += 1
+                for unknown_key in unknown_keys:
+                    token_usage[unknown_key] += 1
             cost = metadata.get("cost") or {}
             basis = cost.get("basis", "unknown")
             amount = cost.get("amount")
@@ -203,6 +225,7 @@ class ExecutionHistoryRepository:
             "limit": limit,
             "totals": totals,
             "counts": counts,
+            "token_usage": token_usage,
             "note": "Totals combine only recorded evidence; provider-reported and rate-based estimated amounts remain separate.",
         }
 

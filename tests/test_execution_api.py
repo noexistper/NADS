@@ -648,6 +648,12 @@ def test_read_only_execution_history_is_scoped_to_authenticated_credential(
     assert [item["prompt"] for item in reader_list["executions"]] == ["private prompt A"]
     assert reader_stats["total_executions"] == 1
     assert reader_costs["counts"]["pricing_estimate"] == 1
+    assert reader_costs["token_usage"] == {
+        "input_tokens": 0, "output_tokens": 0, "total_tokens": 7,
+        "recorded_executions": 1, "unknown_executions": 0,
+        "input_token_records": 0, "output_token_records": 0, "total_token_records": 1,
+        "input_token_unknown": 1, "output_token_unknown": 1, "total_token_unknown": 0,
+    }
     assert [item["model_id"] for item in reader_performance["performance"]] == ["model-a"]
     assert [item["model_id"] for item in reader_comparison["comparison"]] == ["model-a"]
     assert own_detail.status_code == 200

@@ -1592,11 +1592,16 @@ async function loadExecutionCostSummary() {
   }).format(value || 0);
   const totals = data.totals || {};
   const counts = data.counts || {};
+  const usage = data.token_usage || {};
+  const tokenTotal = (key, unknownKey) => `${usage[key] || 0} (${usage[unknownKey] || 0} execution(s) unreported)`;
   byId("executionCostSummary").textContent = [
     `Provider reported: ${money(totals.provider_reported)} (${counts.provider_reported || 0})`,
     `Rate estimate: ${money(totals.pricing_estimate)} (${counts.pricing_estimate || 0})`,
     `Local provider API fees: ${money(totals.known_local_api_fee)} (${counts.known_local_api_fee || 0})`,
     `Unknown cost: ${counts.unknown || 0} execution(s)`,
+    `Input tokens: ${tokenTotal("input_tokens", "input_token_unknown")}`,
+    `Output tokens: ${tokenTotal("output_tokens", "output_token_unknown")}`,
+    `Total tokens: ${tokenTotal("total_tokens", "total_token_unknown")}`,
     data.truncated ? `Showing ${data.recorded_rows} of ${data.total_matching_rows} matching records.` : "All matching history rows included.",
   ].join("\n");
 }

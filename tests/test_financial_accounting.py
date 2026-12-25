@@ -107,23 +107,37 @@ def test_execution_cost_summary_keeps_cost_bases_separate_and_skips_denials():
     try:
         with sessions() as db:
             repo = ExecutionHistoryRepository(db)
-            repo.create("local", "local:m", True, "prompt", execution_metadata={
+            repo.create("local", "local:m", True, "prompt", prompt_tokens=10,
+                        completion_tokens=5, total_tokens=15, principal_id="credential_owner_a",
+                        execution_metadata={
                 "cost": {"basis": "known_local_api_fee", "amount": 0.0},
             })
-            repo.create("cloud", "cloud:m", True, "prompt", execution_metadata={
+            repo.create("cloud", "cloud:m", True, "prompt", prompt_tokens=20,
+                        completion_tokens=8, total_tokens=28, principal_id="credential_owner_a",
+                        execution_metadata={
                 "cost": {"basis": "provider_reported", "amount": 0.004},
             })
-            repo.create("cloud", "cloud:m", True, "prompt", execution_metadata={
+            repo.create("cloud", "cloud:m", True, "prompt", principal_id="credential_owner_a",
+                        execution_metadata={
                 "cost": {"basis": "pricing_estimate", "amount": 0.006},
             })
             repo.create("cloud", "cloud:m", False, "[authorization denied] generation was not started.",
+                        principal_id="credential_owner_a",
                         execution_metadata={"authorization": {"approved": False}})
-            summary = repo.get_cost_summary(limit=10)
+            repo.create("cloud", "other:m", True, "prompt", prompt_tokens=900,
+                        completion_tokens=900, total_tokens=1800, principal_id="credential_owner_b")
+            summary = repo.get_cost_summary(limit=10, principal_id="credential_owner_a")
         assert summary["totals"]["provider_reported"] == 0.004
         assert summary["totals"]["pricing_estimate"] == 0.006
         assert summary["counts"]["known_local_api_fee"] == 1
         assert summary["counts"]["unknown"] == 0
         assert summary["recorded_rows"] == 4
+        assert summary["token_usage"] == {
+            "input_tokens": 30, "output_tokens": 13, "total_tokens": 43,
+            "recorded_executions": 2, "unknown_executions": 1,
+            "input_token_records": 2, "output_token_records": 2, "total_token_records": 2,
+            "input_token_unknown": 1, "output_token_unknown": 1, "total_token_unknown": 1,
+        }
     finally:
         engine.dispose()
 

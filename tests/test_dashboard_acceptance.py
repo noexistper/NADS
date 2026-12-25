@@ -62,6 +62,10 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
     assert "pendingRecommendedTeam[index].model" in javascript
     assert "pendingRecommendedTeam.map(({ role, provider, model })" in javascript
     assert "distinct non-empty role and model" in javascript
+    assert "data.token_usage || {}" in javascript
+    assert 'tokenTotal("input_tokens", "input_token_unknown")' in javascript
+    assert 'tokenTotal("output_tokens", "output_token_unknown")' in javascript
+    assert 'tokenTotal("total_tokens", "total_token_unknown")' in javascript
 
 
 def test_management_controls_have_live_backend_routes():
