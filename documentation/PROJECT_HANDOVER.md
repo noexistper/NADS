@@ -1,5 +1,13 @@
 # NADS Project Handover
 
+## Verified release work at 4e662fe
+
+Local resource admission no longer charges context already resident in Ollama a second time; it still enforces the configured free-VRAM reserve and charges only a requested context increase. The isolated runtime accepts `NADS_WORKSPACE_DOCKER_HOST` only for a local Windows named pipe or Linux Unix socket. The acceptance harness respects the configured Ollama context limit.
+
+Verification: full regression **473 passed, 10 expected skips**; isolated Docker/runtime checks **5 passed**; restricted egress **1 passed**; local Ollama lifecycle integration **1 passed**. A JavaScript natural-language delivery run completed planning, implementation, isolated testing, two repair cycles and documentation, but failed mandatory requirement validation because generated tests and implementation remained inconsistent. No generated files were manually repaired. The temporary evidence remains under `%TEMP%\pytest-of-noexi\pytest-736\test_natural_language_to_proje0`.
+
+Previous **80.500%**, verified **80.750%**, remaining **19.250%**. Implementation `4e662fe`. No paid calls, downloads or deployments occurred.
+
 ## Verified release work at a6d5936
 
 Model lifecycle now reports provider operations separately from model capability evidence, including unsupported and unknown states. It evaluates user selection and optional project policy, includes local resource admission when the runtime controller is active, and returns the latest authenticated caller-visible execution outcome and bounded usage metadata without prompt or response content.

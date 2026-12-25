@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Verified release work at 4e662fe
+
+Resource admission reuses Ollama-reported resident context without double-counting and continues to enforce the configured GPU reserve. `NADS_WORKSPACE_DOCKER_HOST` now supports only local Windows named pipes and Linux Unix sockets, allowing Docker Desktop's active Linux engine pipe to be selected while failing closed for TCP/remote endpoints. The live acceptance harness respects the configured context limit.
+
+Full regression: **473 passed, 10 expected skips**. Live Docker/runtime checks: **5 passed**; restricted egress: **1 passed**; local Ollama lifecycle integration: **1 passed**. The JavaScript natural-language delivery attempt completed planning, implementation, isolated tests, bounded repair and documentation but remained unvalidated after generated test assertions continued to fail. Requirement validation blocked delivery; the persisted temporary acceptance evidence is documented in `PROJECT_PROGRESS.md`.
+
+Previous **80.500%**, verified **80.750%**, remaining **19.250%**. Implementation `4e662fe`.
+
 ## Verified release work at a6d5936
 
 Model lifecycle now reports provider operations separately from model capability evidence, including unsupported and unknown states. It evaluates user selection and optional project policy, includes local resource admission when the runtime controller is active, and returns the latest authenticated caller-visible execution outcome and bounded usage metadata without prompt or response content.

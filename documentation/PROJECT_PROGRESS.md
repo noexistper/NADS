@@ -4,9 +4,9 @@ Updated: 2026-12-25
 
 ## Overall completion
 
-Weighted release completion advanced from **80.000% to 80.500%**, leaving **19.500%**. Implementation checkpoint `a6d5936`; this document records that verified checkpoint. Full temporary-checkout regression passed **470 tests with 10 expected skips**. Model lifecycle now exposes operation-level capability evidence, current resource admission, selection/project policy results and owner-filtered last-execution metadata without exposing prompts or responses. Live Ollama and Docker services remain unavailable.
+Weighted release completion advanced from **80.500% to 80.750%**, leaving **19.250%**. Implementation checkpoint `4e662fe`; this document records that verified checkpoint. Full temporary-checkout regression passed **473 tests with 10 expected skips**. Live Docker isolation/runtime, restricted dependency egress, and local Ollama workflow checks are now verified. The JavaScript natural-language delivery run remains unvalidated after bounded repairs and requirement validation correctly blocked completion.
 
-Previous **80.000%**, verified **80.500%**, remaining **19.500%**. Implementation `a6d5936`. Regression **470 passed, 10 expected skips**.
+Previous **80.500%**, verified **80.750%**, remaining **19.250%**. Implementation `4e662fe`. Regression **473 passed, 10 expected skips**.
 
 The estimate uses fixed weights that sum to 100. Each component has four acceptance criteria scored 0%, 25%, 50%, 75%, or 100% from implementation and evidence. Regression test counts do not directly increase completion. A criterion remains partial where live or browser evidence is unavailable.
 
@@ -23,18 +23,20 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | Financial controls | 10 | token/rate metadata 50%; cost ledger and aggregate summary 100%; central explicit authorization 100%; persistent ceilings and attributed reservations 100% (global, provider, model, workspace, user and general projects, additive migration and rotation tests) | 87.5% | 8.750 |
 | Unified dashboard | 6 | dynamic model/provider manager 75% (rate and digest-review controls; browser-driven interaction remains); lifecycle and recommendation 75% (compatible role recommendations, reasons and editable confirmation); live project task graph and controls 75% (project filters, priorities and state-limited controls); financial visibility and reconciliation 75% | 75% | 4.500 |
 | Persistence, security and recovery | 6 | durable inventory/jobs/history 75%; API/operator/approval/isolation controls 75%; artifact scope, integrity and authorization controls 75%; broad failure/migration/recovery acceptance 50% (identity rotation, additive migration, artifact rejection, conflicting branches and resume fencing covered; complete restart matrix and live isolation remain) | 68.75% | 4.125 |
-| Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 50% (local runtime services unavailable in this environment); accurate roadmap/setup/handover 75%; general-purpose deterministic acceptance 75% (unseen providers, open capability labels, team recommendations, vectors, independent agreement, reference mismatch, policy enforcement and durable delivery covered; live cross-runtime acceptance remains) | 68.75% | 2.750 |
-| **Total** | **100** |  |  | **80.500%** |
+| Acceptance, documentation and delivery | 4 | deterministic regression coverage 75%; local/live integration evidence 75% (five isolated Docker checks, restricted egress, and Ollama workflow smoke passed; full language delivery remains incomplete); accurate roadmap/setup/handover 75%; general-purpose deterministic acceptance 75% (unseen providers, open capability labels, team recommendations, vectors, independent agreement, reference mismatch, policy enforcement and durable delivery covered; live cross-runtime acceptance remains) | 75% | 3.000 |
+| **Total** | **100** |  |  | **80.750%** |
 
 ## Current milestone
 
-`a6d5936` adds model-specific lifecycle evidence. The API reports which registered operations the provider exposes and whether the model has matching declared or verified capability evidence. Unsupported and unknown operations stay distinct. It applies saved user selection rules and, when supplied, project policy. Local models receive current resource admission evidence when the runtime controller is active. Last execution evidence is filtered to the authenticated caller, includes only outcome, time and bounded token/latency metadata, and never returns prompts or responses.
+`4e662fe` fixes local resource accounting for an already resident Ollama context and adds a validated `NADS_WORKSPACE_DOCKER_HOST` override for local Windows named pipes/Linux Unix sockets; TCP and remote Docker endpoints fail closed. The live acceptance harness now respects the configured Ollama context cap instead of forcing 4096.
 
-Focused lifecycle suite: **4 passed**. Full temporary-checkout regression: **470 passed, 10 expected skips**. The dashboard displays lifecycle payloads through its existing inspection control. Live Ollama and Docker verification remains unavailable on this host.
+Verification: resource, runtime-control and runner suite **20 passed, 4 opt-in skips**; live isolated Docker/runtime checks **5 passed**; restricted egress smoke **1 passed**; local Ollama queue/project-generation/isolated-repair integration **1 passed**; full isolated regression **473 passed, 10 expected skips**.
 
-Previous **80.000%**, current **80.500%**, remaining **19.500%**. Latest implementation checkpoint `a6d5936`.
+JavaScript live delivery was attempted with qwen3.5:9b at contexts 2048 and 4096, local Docker, and one inference worker. At 2048, the repair context was bounded above the configured limit. At 4096, the platform completed planning, implementation, isolated tests, two repair cycles, and documentation, but generated assertions still failed and mandatory requirement validation blocked delivery. No files were manually changed. The latest failed session and workspace evidence remain under `%TEMP%\pytest-of-noexi\pytest-736\test_natural_language_to_proje0`.
 
-Remaining weighted work covers complete browser-driven control acceptance, built-in provider usage/pricing coverage, broader resource/restart security acceptance, remaining typed modality adapters, and the final live Docker/Ollama release matrix.
+Previous **80.500%**, current **80.750%**, remaining **19.250%**. Latest implementation checkpoint `4e662fe`.
+
+Remaining weighted work covers provider-wide usage/pricing coverage, complete dashboard interaction acceptance, broader recovery/security acceptance, general multimodal conversion and a successful model-generated delivery workflow. The live Docker/Ollama matrix is partially verified, not complete.
 
 ## Earlier milestone details
 
@@ -147,8 +149,8 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - New workspace, agent-job and collaboration records have credential-scoped ownership and API checks. Legacy ownerless workspaces remain visible for recovery. Selection policies can be credential-scoped with global fallback. Persisted privacy/data-sharing policy timelines and user provisioning remain absent; data sharing is currently an explicit per-request approval.
 - Provider dispatch, usage, resource, pricing and cancellation interfaces are extensible, but aggregate provider reports and rate limits are implemented only where an adapter truthfully supports them. Provider-specific report behavior and live feature execution have not been verified for every registered provider.
 - Dashboard routes, served assets, declared controls, and JavaScript syntax are regression-tested. Browser-driven interaction of every control has not been demonstrated in this environment.
-- The latest full regression was **470 passed, 10 expected skips**. Live Docker isolation and Ollama inference checks are currently blocked because Docker Desktop's Linux engine and the Ollama endpoint are unavailable. The skips are opt-in live integration checks; no paid calls, downloads, deployments or model inference were performed in this session.
+- Latest full regression: **473 passed, 10 expected skips**. Five live Docker isolation/runtime checks, one restricted egress test and one local Ollama workflow integration passed. A JavaScript delivery attempt failed after bounded repair because generated tests and implementation contracts remained inconsistent; requirement validation blocked delivery. That model-generated workspace is retained under `%TEMP%\pytest-of-noexi\pytest-736\test_natural_language_to_proje0`. No paid calls, downloads or deployments occurred.
 
 ## Production readiness
 
-**Not production-ready.** Release criteria remain open for browser-level dashboard acceptance, complete provider-wide reporting, full typed multimodal conversion, broader restart/security acceptance, and live Docker/Ollama verification. NADS also lacks human account provisioning and project ownership transfer. These limitations are reflected in the weighted score above.
+**Not production-ready.** Release criteria remain open for browser-level dashboard acceptance, complete provider-wide reporting, full typed multimodal conversion, broader restart/security acceptance, and successful general-purpose model-generated delivery. Live Docker/Ollama testing is partially verified, but multi-language delivery acceptance is incomplete. NADS also lacks human account provisioning and project ownership transfer. These limitations are reflected in the weighted score above.
