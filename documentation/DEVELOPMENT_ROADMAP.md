@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Current lifecycle ownership checkpoint
+
+At `c196f5b`, lifecycle event history became credential-scoped. Observations are deduplicated per principal and model, the history API filters ordinary principals before applying paging, and an additive migration adds a nullable owner field without changing old rows. Admin retains access to legacy unowned events. The lifecycle route now exposes an independent extension-trust dimension, performs no provider probe, and reports revoked/source-invalid adapters blocked even when connectivity cache is stale. The scoped-history acceptance and additive-migration tests passed within a **22-test** lifecycle/database/trust batch; full regression passed **508**, with **10 expected skips**. The lifecycle history criterion advanced 75% to 100%; weighted completion is **87.250%** (previous 86.750%, remaining 12.750%). Other lifecycle readiness and provider-wide extension criteria remain open.
+
 ## Current trust-boundary repair
 
 At `2b5dbb6`, ProviderManager now revalidates a trusted extension's persisted approval and source digest before calling its rate-limit reporter and before availability callbacks for embeddings, audio transcription, speech generation and video generation. This closes a revocation window left by direct availability calls; execution still rechecks trust before the operation itself. A synthetic adapter revoked inside its quota callback is blocked before later availability or embedding callbacks. Provider/adapter/trust tests: **61 passed**; full regression: **504 passed, 10 expected skips**. This defect fix does not close the weighted provider/plugin acceptance (still 75%). No live or paid provider call occurred.

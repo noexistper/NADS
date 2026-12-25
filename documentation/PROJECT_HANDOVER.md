@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Latest lifecycle ownership and readiness checkpoint
+
+Implementation checkpoint `c196f5b`; previous completion **86.750%**, current **87.250%**, remaining **12.750%**. Full regression: **508 passed, 10 expected skips**; lifecycle/database/trust target: **22 passed**. Lifecycle observations now carry credential owner IDs, deduplicate within the owner scope, and support owner-filtered pagination. An additive migration preserves legacy rows as unowned, so ordinary principals cannot see them; admin retains legacy audit visibility. Provider lifecycle snapshots separately report trusted-extension status without probing adapter code, and revoked extensions override stale cached connectivity in execution readiness. The complete resource criterion remains verified. Next continue lifecycle readiness, provider/runtime/plugin onboarding and registry provenance; do not infer readiness from stale connectivity alone.
+
 ## Latest adapter trust dispatch checkpoint
 
 Implementation checkpoint `2b5dbb6`; full regression **504 passed, 10 expected skips**; provider, adapter and trusted-extension tests **61 passed**. A revoked trusted adapter could pass the first authorization check, then have a quota or modality availability callback entered before the next fence. ProviderManager now validates the trusted manifest and source digest immediately before rate-limit reporting and routes embedding, audio transcription, speech generation and video availability checks through the same live trust-verified probe as text generation. A synthetic extension revoked during its quota callback is denied before availability or embedding dispatch. Weighted provider/plugin score remains 75% because broader protocol/operation and isolation acceptance is still outstanding; total remains **86.750%**. No inference, paid call, download or production-data change occurred.
