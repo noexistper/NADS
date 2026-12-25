@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Verified release work at a6d5936
+
+Model lifecycle now reports provider operations separately from model capability evidence, including unsupported and unknown states. It evaluates user selection and optional project policy, includes local resource admission when the runtime controller is active, and returns the latest authenticated caller-visible execution outcome and bounded usage metadata without prompt or response content.
+
+Focused lifecycle tests: **4 passed**. Full regression: **470 passed, 10 expected skips**. Live Ollama and Docker checks were unavailable because the local service endpoint and Docker Desktop Linux engine were down. No paid calls, downloads or deployments occurred.
+
+Previous **80.000%**, verified **80.500%**, remaining **19.500%**. Implementation `a6d5936`.
+
 ## Verified release work at 96bb1eb
 
 Dynamic discovery uses registered adapters and an explicit complete-inventory declaration. Unknown types stay unknown, provider/model deployment collisions are rejected, and configured model prices survive inventory refreshes. Project-scoped policy checks reach recommendation and queue dispatch. Typed team recommendation accounts for compatible formats, roles, saved preferences, current availability, optional benchmark evidence, resident resources, rates and latency. Deterministic heterogeneous acceptance covered vector creation, independent branches, source artifacts, agreement, incorrect reference digest denial and durable pipeline behavior. The dashboard exposes rate configuration, extension digest review, operator trust/revocation, project selection, supported provider reports and existing job controls.
