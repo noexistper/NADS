@@ -56,6 +56,7 @@ class AgentSelector:
         min_context_length: int | None = None,
         roles: list[str] | None = None,
         required_capabilities: list[str] | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         selected_roles = roles if roles is not None else list(AGENT_ROLES[:count])
         if not 2 <= count <= len(AGENT_ROLES) or len(selected_roles) != count:
@@ -92,6 +93,7 @@ class AgentSelector:
             provider_type=provider_type,
             min_context_length=min_context_length,
             include_candidates=True,
+            project_id=project_id,
         )
         candidates = allocation.get("candidates", [])
         rejected_models = list(allocation.get("rejected_models", []))

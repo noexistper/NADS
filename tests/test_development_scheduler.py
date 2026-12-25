@@ -202,7 +202,7 @@ def test_scheduler_queues_dependency_ready_tasks_once_and_reuses_local_allocatio
 
         class selection_policy_repository:
             @staticmethod
-            def get_policy(owner_id):
+            def get_policy(owner_id, project_id=None):
                 return {"selection_mode": "authorized_auto"}
 
         def allocate(self, **kwargs):

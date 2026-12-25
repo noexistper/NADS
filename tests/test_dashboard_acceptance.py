@@ -51,6 +51,7 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
         "modelSearch", "modelProviderFilter", "workflowProject", "suggestPipeline",
         "artifactPipelineForm", "agentJobs", "runtimePolicyForm", "projectJobFilter",
         "financialPolicyForm", "disconnectButton",
+        "selectionPolicyProjectScope",
     ):
         assert control in declared
     assert {"customModelInputRate", "customModelOutputRate", "refreshRetiredModels", "retiredCustomModels"} <= declared
@@ -66,6 +67,8 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
     assert 'tokenTotal("input_tokens", "input_token_unknown")' in javascript
     assert 'tokenTotal("output_tokens", "output_token_unknown")' in javascript
     assert 'tokenTotal("total_tokens", "total_token_unknown")' in javascript
+    assert 'project_id: byId("selectionPolicyProjectScope").checked' in javascript
+    assert 'query = projectId ? `?project_id=${encodeURIComponent(projectId)}`' in javascript
 
 
 def test_management_controls_have_live_backend_routes():

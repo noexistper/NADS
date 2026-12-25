@@ -48,6 +48,7 @@ class ModelSelectionPolicyUpdateRequest(BaseModel):
     pinned_model_ids: list[str] = Field(default_factory=list, max_length=200)
     excluded_model_ids: list[str] = Field(default_factory=list, max_length=200)
     local_only: bool = False
+    project_id: str | None = Field(default=None, min_length=8, max_length=80)
 
     @classmethod
     def _normalize_names(cls, values):
@@ -79,12 +80,20 @@ class ModelSelectionPolicyUpdateRequest(BaseModel):
 
 
 @router.get("/selection-policy")
-async def get_model_selection_policy(role: str = Depends(require_api_key)):
+async def get_model_selection_policy(
+    project_id: str | None = Query(default=None, min_length=8, max_length=80),
+    role: str = Depends(require_api_key),
+):
     owner_id = get_current_principal_id() if role != "admin" else None
-    return {
-        "policy": model_selection_policy_repository.get_policy(owner_id),
-        "history": model_selection_policy_repository.list_history(20, owner_id=owner_id),
-    }
+    try:
+        return {
+            "policy": model_selection_policy_repository.get_policy(owner_id, project_id=project_id),
+            "history": model_selection_policy_repository.list_history(
+                20, owner_id=owner_id, project_id=project_id,
+            ),
+        }
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @router.put("/selection-policy", dependencies=[Depends(require_operator)])
@@ -93,10 +102,14 @@ async def update_model_selection_policy(
     actor_role: str = Depends(require_operator),
 ):
     try:
+        values = request.model_dump(exclude={"project_id"})
         return model_selection_policy_repository.update_policy(
-            values=request.model_dump(), actor_role=actor_role,
+            values=values, actor_role=actor_role,
             owner_id=get_current_principal_id() if actor_role != "admin" else None,
+            project_id=request.project_id,
         )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -337,10 +350,13 @@ async def get_model_lifecycle(
     evaluation = model_evaluator.evaluate(model)
     selection_denial = None
     try:
-        selection_denial = model_selection_policy_repository.permission_reason(
+        selection_args = dict(
             provider_name=model.provider, model_id=model.model_id,
             execution_scope=getattr(provider, "execution_scope", "external") if provider else "external",
         )
+        if project_id is not None:
+            selection_args["project_id"] = project_id
+        selection_denial = model_selection_policy_repository.permission_reason(**selection_args)
     except Exception:
         selection_denial = "Saved model selection policy could not be verified."
 

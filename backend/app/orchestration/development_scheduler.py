@@ -315,7 +315,9 @@ class DevelopmentTaskScheduler:
             if (task_type == "debug_repair" and last_repair.get("model_id")
                     and last_repair.get("repair_outcome") in {"unchanged", "failed"}):
                 excluded_models = [last_repair["model_id"]]
-                allocated = await self._allocate_coding_model(estimated_context, excluded_models)
+                allocated = await self._allocate_coding_model(
+                    estimated_context, excluded_models, session.get("project_id"),
+                )
                 if allocated.get("status") == "allocated":
                     repair_escalation = {"status": "alternate_local_model_selected",
                                          "from_model": last_repair["model_id"],
@@ -324,9 +326,9 @@ class DevelopmentTaskScheduler:
                     repair_escalation = {"status": "no_alternative_local_model",
                                          "from_model": last_repair["model_id"],
                                          "reason": "No other available local coding model met capability, context, and resource policy; retry uses a changed strategy."}
-                    allocated = await self._allocate_coding_model(estimated_context)
+                    allocated = await self._allocate_coding_model(estimated_context, project_id=session.get("project_id"))
             else:
-                allocated = await self._allocate_coding_model(estimated_context)
+                allocated = await self._allocate_coding_model(estimated_context, project_id=session.get("project_id"))
             selected = allocated.get("selected_model")
             if allocated.get("status") != "allocated" or selected is None:
                 if allocated.get("status") in {"manual_selection_required", "selection_confirmation_required"}:
@@ -559,9 +561,16 @@ class DevelopmentTaskScheduler:
             return False
         return True
 
-    async def _allocate_coding_model(self, estimated_context: int, excluded_model_ids: list[str] | None = None) -> dict:
+    async def _allocate_coding_model(
+        self, estimated_context: int, excluded_model_ids: list[str] | None = None,
+        project_id: str | None = None,
+    ) -> dict:
         try:
-            selection_policy = self.allocator.selection_policy_repository.get_policy(get_current_principal_id())
+            owner_id = get_current_principal_id()
+            selection_policy = (
+                self.allocator.selection_policy_repository.get_policy(owner_id, project_id=project_id)
+                if project_id is not None else self.allocator.selection_policy_repository.get_policy(owner_id)
+            )
         except Exception:
             return {"status": "selection_policy_unknown", "selected_model": None}
         selection_mode = selection_policy.get("selection_mode", "authorized_auto")
@@ -572,6 +581,7 @@ class DevelopmentTaskScheduler:
             required_capabilities=["coding"], min_context_length=estimated_context,
             excluded_model_ids=excluded_model_ids, resource_policy=self.resource_policy,
             require_execution_adapter=True, execution_scope="local", required_operation="generation",
+            project_id=project_id,
         )
         if allocated.get("status") == "allocated":
             return allocated
@@ -582,6 +592,12 @@ class DevelopmentTaskScheduler:
              and getattr(adapter, "execution_scope", "external") == "local"
              and (item.metadata.context_length or 0) >= estimated_context
              and item.model_id not in set(excluded_model_ids or [])
+             and item.model_id not in set(selection_policy.get("excluded_model_ids", []))
+             and (not selection_policy.get("pinned_model_ids")
+                  or item.model_id in set(selection_policy["pinned_model_ids"]))
+             and (not selection_policy.get("allowed_provider_names")
+                  or item.provider.casefold() in {name.casefold() for name in selection_policy["allowed_provider_names"]})
+             and (not selection_policy.get("local_only") or getattr(adapter, "execution_scope", "external") == "local")
              and item.model_id not in self._coding_probe_verified),
             key=lambda item: (item.metadata.context_length or 0, item.model_id),
             reverse=True,
@@ -625,6 +641,7 @@ class DevelopmentTaskScheduler:
                 required_capabilities=["coding"], min_context_length=estimated_context,
                 preferred_model_id=candidate.model_id, resource_policy=self.resource_policy,
                 require_execution_adapter=True, execution_scope="local", required_operation="generation",
+                project_id=project_id,
             )
             if allocated.get("status") == "allocated":
                 return allocated

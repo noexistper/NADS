@@ -36,7 +36,10 @@ async def recommend_team(goal, service, benchmarks):
     graph = service.validate_stage_dependencies(len(goal.stages), [s.depends_on for s in goal.stages])
     manager = service.providers
     owner = get_current_principal_id()
-    policy = model_allocator.selection_policy_repository.get_policy(owner)
+    policy = (
+        model_allocator.selection_policy_repository.get_policy(owner, project_id=goal.project_id)
+        if goal.project_id is not None else model_allocator.selection_policy_repository.get_policy(owner)
+    )
     preferred = policy["preferred_model_ids"]
     teams = []
     different = {}
@@ -61,6 +64,7 @@ async def recommend_team(goal, service, benchmarks):
             stage.capabilities, preferred_model_id=stage.pinned,
             min_context_length=goal.min_context_length, required_operation=operation,
             require_execution_adapter=True, include_candidates=True,
+            project_id=goal.project_id,
         )["candidates"]
         scored = []
         measured = {r["model_id"]: r for r in benchmarks.compare(

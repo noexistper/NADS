@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
+from app.database.models.financial_policy import WorkflowProject
 from app.security.api_key import get_current_principal_id
 
 
@@ -37,9 +38,24 @@ class ModelSelectionPolicyRepository:
     def _policy_id(owner_id: str | None) -> str:
         return f"user:{owner_id}" if owner_id else "global"
 
-    def get_policy(self, owner_id: str | None = None):
+    @staticmethod
+    def _project_policy_id(project_id: str) -> str:
+        return f"project:{project_id}"
+
+    @staticmethod
+    def _authorize_project(db, project_id: str, owner_id: str | None) -> None:
+        project = db.get(WorkflowProject, project_id)
+        if project is None or (owner_id is not None and project.owner_id != owner_id):
+            raise PermissionError("Project model-selection policy access denied.")
+
+    def get_policy(self, owner_id: str | None = None, project_id: str | None = None):
         self._ensure()
         with self.sessions() as db:
+            if project_id is not None:
+                self._authorize_project(db, project_id, owner_id)
+                row = db.get(ModelSelectionPolicy, self._project_policy_id(project_id))
+                if row is not None:
+                    return self._snapshot(row)
             row = db.get(ModelSelectionPolicy, self._policy_id(owner_id))
             if row is None and owner_id is not None:
                 row = db.get(ModelSelectionPolicy, "global")
@@ -52,7 +68,10 @@ class ModelSelectionPolicyRepository:
                 }
             return self._snapshot(row)
 
-    def update_policy(self, *, values: dict, actor_role: str, owner_id: str | None = None):
+    def update_policy(
+        self, *, values: dict, actor_role: str, owner_id: str | None = None,
+        project_id: str | None = None,
+    ):
         self._ensure()
         allowed = {
             "selection_mode", "allowed_provider_names", "preferred_model_ids",
@@ -62,8 +81,12 @@ class ModelSelectionPolicyRepository:
             "manual", "recommend_then_confirm", "authorized_auto",
         }:
             raise ValueError("Model selection policy is invalid.")
-        policy_id = self._policy_id(owner_id)
         with self._lock, self.sessions.begin() as db:
+            if project_id is not None:
+                self._authorize_project(db, project_id, owner_id)
+                policy_id = self._project_policy_id(project_id)
+            else:
+                policy_id = self._policy_id(owner_id)
             row = db.get(ModelSelectionPolicy, policy_id)
             if row is None:
                 row = ModelSelectionPolicy(policy_id=policy_id)
@@ -80,8 +103,11 @@ class ModelSelectionPolicyRepository:
             db.flush()
             return snapshot
 
-    def permission_reason(self, *, provider_name: str, model_id: str, execution_scope: str) -> str | None:
-        policy = self.get_policy(get_current_principal_id())
+    def permission_reason(
+        self, *, provider_name: str, model_id: str, execution_scope: str,
+        project_id: str | None = None,
+    ) -> str | None:
+        policy = self.get_policy(get_current_principal_id(), project_id=project_id)
         provider = provider_name.strip().casefold()
         allowed = {item.casefold() for item in policy["allowed_provider_names"]}
         if allowed and provider not in allowed:
@@ -97,14 +123,18 @@ class ModelSelectionPolicyRepository:
                 return "Model is outside the pinned model selection."
         return None
 
-    def list_history(self, limit=100, owner_id: str | None = None):
+    def list_history(self, limit=100, owner_id: str | None = None, project_id: str | None = None):
         self._ensure()
         with self.sessions() as db:
             statement = select(ModelSelectionPolicyEvent)
+            policy_ids = ["global"]
             if owner_id is not None:
-                statement = statement.where(
-                    ModelSelectionPolicyEvent.policy_id.in_(["global", self._policy_id(owner_id)])
-                )
+                policy_ids.append(self._policy_id(owner_id))
+            if project_id is not None:
+                self._authorize_project(db, project_id, owner_id)
+                policy_ids.append(self._project_policy_id(project_id))
+            if owner_id is not None or project_id is not None:
+                statement = statement.where(ModelSelectionPolicyEvent.policy_id.in_(policy_ids))
             rows = db.scalars(
                 statement
                 .order_by(ModelSelectionPolicyEvent.event_id.desc()).limit(limit)

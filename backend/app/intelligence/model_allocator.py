@@ -35,6 +35,7 @@ class ModelAllocator:
         provider_name: str | None = None,
         required_operation: str | None = None,
         benchmark_category: str | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
 
         if execution_scope is not None and (
@@ -50,7 +51,11 @@ class ModelAllocator:
 
         models = model_registry.list_all()
         excluded_ids = set(excluded_model_ids or [])
-        selection_policy = self.selection_policy_repository.get_policy(get_current_principal_id())
+        owner_id = get_current_principal_id()
+        selection_policy = (
+            self.selection_policy_repository.get_policy(owner_id, project_id=project_id)
+            if project_id is not None else self.selection_policy_repository.get_policy(owner_id)
+        )
         excluded_ids.update(selection_policy.get("excluded_model_ids", []))
         pinned_ids = set(selection_policy.get("pinned_model_ids", []))
         allowed_providers = {

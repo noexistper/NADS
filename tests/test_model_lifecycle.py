@@ -5,6 +5,7 @@ import time
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 import app.api.models as models_api
 from app.providers.provider_manager import ProviderExecutionNotAuthorized, ProviderManager
@@ -157,6 +158,79 @@ def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
     assert response.status_code == 200
     assert response.json()["execution_readiness"]["state"] == "adapter_missing"
     assert response.json()["authentication"]["state"] == "adapter_missing"
+
+
+@pytest.mark.parametrize(
+    "adapter_present,authentication,scope,connectivity,operation,expected",
+    [
+        (False, "unknown", "unknown", None, None, "adapter_missing"),
+        (True, "required", "provider_endpoint_probe", True, None, "authentication_required"),
+        (True, "configured", "provider_endpoint_probe", None, None, "connectivity_unknown"),
+        (True, "configured", "provider_endpoint_probe", False, None, "provider_unavailable"),
+        (True, "unknown", "provider_endpoint_probe", True, None, "authentication_unknown"),
+        (True, "configured", "configuration_only", True, None, "connectivity_unverified"),
+        (True, "configured", "provider_endpoint_probe", True, None, "ready_to_attempt"),
+        (True, "configured", "provider_endpoint_probe", True, "not_registered_v23", "provider_operation_unsupported"),
+    ],
+)
+def test_lifecycle_readiness_matrix_is_independent_and_non_invasive(
+    monkeypatch, adapter_present, authentication, scope, connectivity, operation, expected,
+):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-matrix-key")
+    model = ModelRecord(
+        model_id="unseen-runtime:private-model-v23", name="Private Model",
+        provider="unseen-runtime", provider_type="wire-v23", status=ModelStatus.AVAILABLE,
+    )
+
+    class FakeRepository:
+        def get(self, _model_id):
+            return model.model_dump(mode="json")
+
+    class FakeLifecycleRepository:
+        def record_observation(self, model_id, snapshot, principal_id=None):
+            return {"event_id": 9, "changed": True}
+
+    probes = []
+
+    class FakeProvider:
+        provider_name = "unseen-runtime"
+        execution_scope = "local"
+
+        def authentication_status(self):
+            return authentication
+
+        def availability_scope(self):
+            return scope
+
+        def adapter_contract(self):
+            return {
+                "contract_version": "1", "protocol": "private-wire-v23",
+                "operations": ["generation"],
+                "operation_capability_requirements": {"generation": None},
+            }
+
+        async def is_available(self):
+            probes.append(True)
+            return True
+
+    manager = ProviderManager()
+    if adapter_present:
+        manager.register(FakeProvider())
+    if connectivity is not None:
+        manager._availability["unseen-runtime"] = (time.monotonic(), connectivity)
+    monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", FakeLifecycleRepository())
+    monkeypatch.setattr(models_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(models_api.router)
+    params = {"operation": operation} if operation else None
+    response = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle", params=params,
+        headers={"Authorization": "Bearer lifecycle-matrix-key"},
+    )
+    assert response.status_code == 200
+    assert response.json()["execution_readiness"]["state"] == expected
+    assert probes == []
 
 
 def test_model_io_compatibility_route_reports_unknown_and_incompatible(monkeypatch):

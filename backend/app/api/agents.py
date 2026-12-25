@@ -42,6 +42,7 @@ class CollaborationRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
     task: str = Field(min_length=1, max_length=20000)
+    project_id: str | None = Field(default=None, min_length=8, max_length=80)
     budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
     agents: list[CollaborationAgentRequest] | None = Field(
         default=None,
@@ -67,6 +68,8 @@ class CollaborationRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_task_dependencies(self):
+        if self.project_id and self.budget_scope_id and self.project_id != self.budget_scope_id:
+            raise ValueError("project_id and budget_scope_id must match when both are supplied.")
         for role, dependencies in self.task_dependencies.items():
             if not role.strip() or len(dependencies) > 3:
                 raise ValueError("Task dependencies require bounded role names and at most three prerequisites per role.")
@@ -133,7 +136,10 @@ async def recommend_collaboration_team(request: CollaborationRequest):
             min_context_length=request.min_context_length,
             roles=request.agent_roles,
             required_capabilities=request.required_capabilities,
+            project_id=request.project_id,
         )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     if selection["status"] != "selected":
@@ -154,7 +160,12 @@ async def recommend_collaboration_team(request: CollaborationRequest):
 
 
 def prepare_collaboration(request: CollaborationRequest) -> dict:
-    saved_policy = model_selection_policy_repository.get_policy(get_current_principal_id())
+    try:
+        saved_policy = model_selection_policy_repository.get_policy(
+            get_current_principal_id(), project_id=request.project_id,
+        ) if request.project_id is not None else model_selection_policy_repository.get_policy(get_current_principal_id())
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     if request.agents is None and saved_policy["selection_mode"] != "authorized_auto":
         raise HTTPException(
             status_code=409,
@@ -205,6 +216,7 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
             min_context_length=request.min_context_length,
             roles=request.agent_roles,
             required_capabilities=request.required_capabilities,
+            project_id=request.project_id,
         )
         if selection["status"] != "selected":
             raise HTTPException(
@@ -258,16 +270,17 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
             },
         )
 
-    if request.budget_scope_id:
+    effective_scope = request.project_id or request.budget_scope_id
+    if effective_scope:
         for item in configured_models:
             try:
                 provider_manager.authorize_scope(provider_manager.get_provider(item["provider"]),
-                                                 item.get("model"), request.budget_scope_id)
+                                                 item.get("model"), effective_scope)
             except ProviderExecutionNotAuthorized as error:
                 raise HTTPException(error.http_status_code, str(error)) from error
     return {
         "task": request.task,
-        "budget_scope_id": request.budget_scope_id,
+        "budget_scope_id": effective_scope,
         "agents": agent_specs,
         "synthesizer_provider": synthesizer_provider,
         "synthesizer_model": synthesizer_model,

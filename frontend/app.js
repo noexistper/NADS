@@ -680,7 +680,9 @@ async function loadRetiredCustomModels() {
 }
 
 async function loadModelSelectionPolicy() {
-  const response = await api("/api/v1/models/selection-policy");
+  const projectId = byId("selectionPolicyProjectScope").checked ? byId("workflowProject").value : "";
+  const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+  const response = await api("/api/v1/models/selection-policy" + query);
   const policy = response.policy || {};
   byId("modelSelectionMode").value = policy.selection_mode || "authorized_auto";
   byId("allowedProviderNames").value = (policy.allowed_provider_names || []).join("\n");
@@ -691,6 +693,7 @@ async function loadModelSelectionPolicy() {
   const automaticOption = byId("taskModel").querySelector('option[value=""]');
   if (automaticOption) automaticOption.disabled = policy.selection_mode !== "authorized_auto";
   byId("modelSelectionPolicyStatus").textContent = [
+    projectId ? `Scope: project ${projectId}` : "Scope: personal / global defaults",
     `Selection mode: ${policy.selection_mode || "authorized_auto"}`,
     `Allowed providers: ${(policy.allowed_provider_names || []).join(", ") || "any"}`,
     `Pinned model count: ${(policy.pinned_model_ids || []).length}`,
@@ -1649,7 +1652,17 @@ function renderProject() {
 
 byId("workflowProject").addEventListener("change", () => {
   renderProject();
+  if (!byId("workflowProject").value) byId("selectionPolicyProjectScope").checked = false;
+  loadModelSelectionPolicy().catch(error => showResult("projectStatus", error.message));
   loadAgentJobs().catch(error => showResult("projectStatus", error.message));
+});
+byId("selectionPolicyProjectScope").addEventListener("change", () => {
+  if (byId("selectionPolicyProjectScope").checked && !byId("workflowProject").value) {
+    byId("selectionPolicyProjectScope").checked = false;
+    showResult("modelSelectionPolicyStatus", "Select an owned project before editing a project policy.");
+    return;
+  }
+  loadModelSelectionPolicy().catch(error => showResult("modelSelectionPolicyStatus", error.message));
 });
 byId("projectJobFilter").addEventListener("change", () => loadAgentJobs().catch(error => showResult("projectStatus", error.message)));
 byId("projectForm").addEventListener("submit", async event => {
@@ -2206,6 +2219,7 @@ byId("modelSelectionPolicyForm").addEventListener("submit", async (event) => {
     await api("/api/v1/models/selection-policy", {
       method: "PUT",
       body: JSON.stringify({
+        project_id: byId("selectionPolicyProjectScope").checked ? byId("workflowProject").value : null,
         selection_mode: byId("modelSelectionMode").value,
         allowed_provider_names: entries("allowedProviderNames"),
         preferred_model_ids: entries("preferredModelIds"),
@@ -2340,6 +2354,7 @@ byId("taskForm").addEventListener("submit", async (event) => {
   };
   const taskBudgetScope = byId("taskBudgetScope").value.trim();
   if (taskBudgetScope) payload.budget_scope_id = taskBudgetScope;
+  if (byId("workflowProject").value) payload.project_id = byId("workflowProject").value;
   if (providerType) payload.provider_type = providerType;
   const modelId = byId("taskModel").value;
   if (modelId) payload.model_id = modelId;
@@ -2971,6 +2986,7 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
       method: "POST",
       body: JSON.stringify({
         task: byId("collaborationTask").value,
+        ...(byId("workflowProject").value ? { project_id: byId("workflowProject").value } : {}),
         ...(byId("collaborationBudgetScope").value.trim()
           ? { budget_scope_id: byId("collaborationBudgetScope").value.trim() }
           : {}),

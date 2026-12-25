@@ -2021,6 +2021,8 @@ async def dispatch_workspace_artifact(
         raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
     except ArtifactDispatchError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @router.post("/{workspace_id}/artifacts/recommend", dependencies=[Depends(require_operator)])
@@ -2032,6 +2034,8 @@ async def recommend_pipeline(workspace_id: str, request: TeamGoal):
         raise HTTPException(status_code=404, detail="Workspace not found.") from error
     except ArtifactDispatchError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @router.post(

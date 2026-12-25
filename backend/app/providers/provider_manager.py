@@ -152,9 +152,13 @@ class ProviderManager:
             if self.get_provider(provider_name) is not provider:
                 raise RuntimeError("Provider registration changed while waiting for resources.")
             self._verify_extension(provider)
-            if model_selection_policy_repository.permission_reason(
-                provider_name=provider_name, model_id=model, execution_scope=getattr(provider, "execution_scope", "external"),
-            ):
+            selection_args = {
+                "provider_name": provider_name, "model_id": model,
+                "execution_scope": getattr(provider, "execution_scope", "external"),
+            }
+            if managed_project(scope):
+                selection_args["project_id"] = scope
+            if model_selection_policy_repository.permission_reason(**selection_args):
                 raise ProviderExecutionNotAuthorized("Execution policy changed while waiting for resources.")
             self.authorize_scope(provider, model, scope)
             contract_method = getattr(provider, "adapter_contract", None)
@@ -365,15 +369,19 @@ class ProviderManager:
                 raise ProviderExecutionNotAuthorized(str(error)) from error
 
     def _require_execution_authorization(
-        self, provider, paid_execution_authorized: bool, *, model: str = "unknown", operation: str = "generation",
+        self, provider, paid_execution_authorized: bool, *, model: str = "unknown",
+        operation: str = "generation", budget_scope_id: str | None = None,
     ) -> None:
         self._verify_extension(provider)
         try:
-            selection_denial = model_selection_policy_repository.permission_reason(
+            selection_args = dict(
                 provider_name=getattr(provider, "provider_name", "unknown"),
                 model_id=model,
                 execution_scope=getattr(provider, "execution_scope", "external"),
             )
+            if managed_project(budget_scope_id):
+                selection_args["project_id"] = budget_scope_id
+            selection_denial = model_selection_policy_repository.permission_reason(**selection_args)
         except Exception:
             selection_denial = "Saved model-selection policy could not be read."
         if selection_denial:
@@ -566,6 +574,7 @@ class ProviderManager:
         self.authorize_scope(provider, model, budget_scope_id)
         self._require_execution_authorization(
             provider, paid_execution_authorized, model=model, operation="streaming generation",
+            budget_scope_id=budget_scope_id,
         )
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "streaming generation")
@@ -1347,7 +1356,10 @@ class ProviderManager:
         self.authorize_scope(provider, model, budget_scope_id)
         for scope_id in additional_budget_scope_ids:
             self.authorize_scope(provider, model, scope_id)
-        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="generation",
+            budget_scope_id=budget_scope_id,
+        )
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "generation")
         await self._admit_provider_rate_limit(provider, "generation")
@@ -1464,7 +1476,10 @@ class ProviderManager:
             )
 
         self.authorize_scope(provider, model, budget_scope_id)
-        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="embedding")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="embedding",
+            budget_scope_id=budget_scope_id,
+        )
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "embedding")
         await self._admit_provider_rate_limit(provider, "embedding")
@@ -1583,7 +1598,10 @@ class ProviderManager:
             )
 
         self.authorize_scope(provider, model, budget_scope_id)
-        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="audio transcription")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="audio transcription",
+            budget_scope_id=budget_scope_id,
+        )
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "audio transcription")
         await self._admit_provider_rate_limit(provider, "audio transcription")
@@ -1687,7 +1705,10 @@ class ProviderManager:
             )
 
         self.authorize_scope(provider, model, budget_scope_id)
-        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="speech generation")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="speech generation",
+            budget_scope_id=budget_scope_id,
+        )
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "speech generation")
         await self._admit_provider_rate_limit(provider, "speech generation")
@@ -1833,7 +1854,10 @@ class ProviderManager:
         if provider is None:
             raise ValueError(f"Provider not registered: {provider_name}")
         self.authorize_scope(provider, model, budget_scope_id)
-        self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="video generation")
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation="video generation",
+            budget_scope_id=budget_scope_id,
+        )
         if type(provider).generate_video is BaseProvider.generate_video:
             raise ValueError(f"Provider does not support video generation: {provider_name}")
         if getattr(provider, "execution_scope", "external") != "local":

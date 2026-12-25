@@ -2,7 +2,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.intelligence.task_analyzer import task_analyzer
 from app.intelligence.model_allocator import model_allocator
@@ -27,6 +27,7 @@ class TaskRequest(BaseModel):
 
     provider_type: str | None = None
     model_id: str | None = Field(default=None, min_length=1, max_length=450)
+    project_id: str | None = Field(default=None, min_length=8, max_length=80)
     required_capabilities: list[str] = Field(default_factory=list, max_length=40)
 
     min_context_length: int | None = Field(
@@ -42,6 +43,12 @@ class TaskExecutionRequest(TaskRequest):
     record_history: bool = True
     paid_execution_authorized: bool = False
     budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def validate_project_scope(self):
+        if self.project_id and self.budget_scope_id and self.project_id != self.budget_scope_id:
+            raise ValueError("project_id and budget_scope_id must match when both are supplied.")
+        return self
 
 
 def _required_capabilities(analysis: dict[str, Any], requested: list[str]) -> list[str]:
@@ -74,6 +81,7 @@ async def understand_task(request: TaskRequest):
             min_context_length=request.min_context_length,
             preferred_model_id=request.model_id,
             require_execution_adapter=True,
+            project_id=request.project_id,
         )
 
         # Stage 4: Return the combined intelligence result.
@@ -99,11 +107,20 @@ async def understand_task(request: TaskRequest):
             status_code=400,
             detail=str(error)
         )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
 
 
 @router.post("/execute", dependencies=[Depends(require_operator)])
 async def execute_understood_task(request: TaskExecutionRequest):
-    saved_policy = model_selection_policy_repository.get_policy(get_current_principal_id())
+    try:
+        owner_id = get_current_principal_id()
+        saved_policy = (
+            model_selection_policy_repository.get_policy(owner_id, project_id=request.project_id)
+            if request.project_id is not None else model_selection_policy_repository.get_policy(owner_id)
+        )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     if saved_policy["selection_mode"] != "authorized_auto" and request.model_id is None:
         raise HTTPException(
             status_code=409,
@@ -147,6 +164,7 @@ async def execute_understood_task(request: TaskExecutionRequest):
         min_context_length=request.min_context_length,
         preferred_model_id=request.model_id,
         require_execution_adapter=True,
+        project_id=request.project_id,
     )
     selected_model = allocation.get("selected_model")
     if allocation.get("status") != "allocated" or not selected_model:
@@ -174,7 +192,8 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 inputs=[request.task],
                 record_history=request.record_history,
-                **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
+                **({"budget_scope_id": request.project_id or request.budget_scope_id}
+                   if request.project_id or request.budget_scope_id else {}),
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
         except ProviderExecutionNotAuthorized as error:
@@ -194,7 +213,8 @@ async def execute_understood_task(request: TaskExecutionRequest):
                 model=model_id,
                 prompt=request.task,
                 record_history=request.record_history,
-                **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
+                **({"budget_scope_id": request.project_id or request.budget_scope_id}
+                   if request.project_id or request.budget_scope_id else {}),
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
             )
         except ProviderExecutionNotAuthorized as error:
@@ -216,7 +236,8 @@ async def execute_understood_task(request: TaskExecutionRequest):
             max_output_tokens=request.max_output_tokens,
             options=request.options,
             record_history=request.record_history,
-            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
+            **({"budget_scope_id": request.project_id or request.budget_scope_id}
+               if request.project_id or request.budget_scope_id else {}),
             **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
         )
     except ProviderExecutionNotAuthorized as error:
