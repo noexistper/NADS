@@ -38,6 +38,47 @@ def sessions(tmp_path):
     engine.dispose()
 
 
+def test_job_priority_is_operator_gated_bounded_and_only_changes_queued_jobs(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "priority-admin")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "priority-reader")
+    state = {"status": "queued", "priority": 1}
+    calls = []
+
+    class Repository:
+        def owner_id(self, job_id):
+            return None
+
+        def set_priority(self, job_id, priority, owner_id):
+            calls.append((job_id, priority, owner_id))
+            if state["status"] != "queued":
+                return False
+            state["priority"] = priority
+            return True
+
+        def get(self, job_id):
+            return {"job_id": job_id, **state}
+
+    monkeypatch.setattr(agents_api, "agent_job_repository", Repository())
+    app = FastAPI()
+    app.include_router(agents_api.router)
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer priority-admin"}
+    reader = {"Authorization": "Bearer priority-reader"}
+
+    changed = client.put("/api/v1/agents/jobs/job-private-17/priority?priority=7", headers=admin)
+    assert changed.status_code == 200
+    assert changed.json()["priority"] == 7
+    assert calls[0][:2] == ("job-private-17", 7)
+    assert calls[0][2].startswith("credential_")
+    assert client.put("/api/v1/agents/jobs/job-private-17/priority?priority=10", headers=admin).status_code == 422
+    assert client.put("/api/v1/agents/jobs/job-private-17/priority?priority=3", headers=reader).status_code == 403
+
+    state["status"] = "running"
+    blocked = client.put("/api/v1/agents/jobs/job-private-17/priority?priority=4", headers=admin)
+    assert blocked.status_code == 409
+    assert state["priority"] == 7
+
+
 def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     repo = AgentJobRepository(sessions)
     first = repo.enqueue({"task": "First"})

@@ -70,5 +70,6 @@ def test_management_controls_have_live_backend_routes():
     assert "/api/v1/workspaces/{workspace_id}/artifacts/recommend" in paths
     assert "/api/v1/workspaces/{workspace_id}/artifacts/dispatch-pipeline/jobs" in paths
     assert "/api/v1/agents/jobs/{job_id}/{action}" in paths
+    assert "/api/v1/agents/jobs/{job_id}/priority" in paths
     assert "/api/v1/resources/runtime/{provider_name}" in paths
     assert "/api/v1/financial/projects/{project_id}" in paths
