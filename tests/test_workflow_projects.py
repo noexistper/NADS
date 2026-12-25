@@ -36,6 +36,11 @@ class Private(BaseProvider):
         return {"response": "ok", "cost_usd": 0.02}
 
 
+class ExternalMeter(Private):
+    provider_name = "external-meter"
+    execution_scope = "external"
+
+
 def credentials(char):
     return {"Authorization": "Bearer " + char * 40}
 
@@ -169,6 +174,41 @@ def test_reservation_enforces_workspace_and_owned_project_budgets_together(proje
     assert budgets[("project", project_id)]["spent_usd"] == .2
     with pytest.raises(FinancialPolicyError, match="not found"):
         repo.reserve(**dict(base, user_id="user_south"))
+
+
+def test_external_model_call_reserves_and_settles_both_linked_scopes(project_app):
+    client, repo, manager, _ = project_app
+    project_id = client.post("/api/v1/financial/projects", json={
+        "name": "External review", "objective": "Exercise synthetic accounting.",
+        "policy": {"local_only": False},
+    }).json()["project_id"]
+    repo.update_policy(enabled=True, max_spend_usd=.5, actor_role="admin")
+    for scope_id in ("workspace-b", project_id):
+        configured = client.put("/api/v1/financial/budgets", json={
+            "scope_type": "project", "scope_id": scope_id, "max_spend_usd": .5,
+        })
+        assert configured.status_code == 200, configured.text
+    provider = ExternalMeter()
+    manager.register(provider)
+
+    with principal_scope("user_north"):
+        with pytest.raises(ProviderExecutionNotAuthorized):
+            asyncio.run(manager.generate(
+                "external-meter", "private-version", "measure", record_history=False,
+                budget_scope_id="workspace-b", additional_budget_scope_ids=[project_id],
+            ))
+        result = asyncio.run(manager.generate(
+            "external-meter", "private-version", "measure", record_history=False,
+            paid_execution_authorized=True, budget_scope_id="workspace-b",
+            additional_budget_scope_ids=[project_id],
+        ))
+    assert result.success
+    budgets = {(item["scope_type"], item["scope_id"]): item for item in repo.list_budgets()}
+    assert budgets[("project", "workspace-b")]["reserved_usd"] == 0
+    assert budgets[("project", project_id)]["reserved_usd"] == 0
+    assert budgets[("project", "workspace-b")]["spent_usd"] == .02
+    assert budgets[("project", project_id)]["spent_usd"] == .02
+    assert provider.calls == 1
 
 
 def test_priority_owner_filter_and_cancellation(project_app):
