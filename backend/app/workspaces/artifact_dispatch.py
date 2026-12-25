@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from app.intelligence.io_compatibility import io_compatibility_evaluator
-from app.schemas.content import ArtifactReference, UniversalInputEnvelope, UniversalOutputEnvelope
+from app.schemas.content import ArtifactReference, IOFormatContract, UniversalInputEnvelope, UniversalOutputEnvelope
 from app.schemas.model import ModelRecord
 
 
@@ -29,6 +29,20 @@ class ArtifactFormatAdapter(Protocol):
     def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized) -> str: ...
     def validate_contract(self, service, contract, label: str) -> None: ...
     def serialize_output(self, service, response: str, contract) -> bytes: ...
+
+
+class ArtifactConversionAdapter(Protocol):
+    """Preinstalled, explicitly selected byte conversion between typed formats."""
+
+    converter_id: str
+    source_content_kind: str
+    source_format: str
+    target_content_kind: str
+    target_format: str
+    max_input_bytes: int
+    max_output_bytes: int
+
+    def convert(self, content: bytes) -> bytes: ...
 
 
 class TextArtifactAdapter:
@@ -129,8 +143,9 @@ class JsonArtifactAdapter:
         return service._resolve_json_part(workspace_id, part, contract, data_sharing_authorized)
 
     def validate_contract(self, service, contract, label: str) -> None:
-        if contract and contract.schema_definition is not None:
-            raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
+        service._validate_json_schema_definition(
+            contract.schema_definition if contract else None, label,
+        )
 
     def serialize_output(self, service, response: str, contract) -> bytes:
         try:
@@ -140,6 +155,7 @@ class JsonArtifactAdapter:
             raise ArtifactDispatchError("Provider output is not valid JSON.") from error
         if contract and contract.max_bytes is not None and len(raw) > contract.max_bytes:
             raise ArtifactDispatchError("Provider output exceeds the model contract byte limit.")
+        service._validate_json_schema(parsed, contract.schema_definition if contract else None, "Model output")
         return raw
 
 
@@ -199,11 +215,16 @@ class _BinaryMediaArtifactAdapter:
 class ArtifactDispatchService:
     """Dispatch only formats explicitly declared by a model and adapter path."""
 
-    def __init__(self, artifacts: Any, providers: Any, adapters: list[ArtifactFormatAdapter] | None = None):
+    def __init__(
+        self, artifacts: Any, providers: Any,
+        adapters: list[ArtifactFormatAdapter] | None = None,
+        converters: list[ArtifactConversionAdapter] | None = None,
+    ):
         self.artifacts = artifacts
         self.providers = providers
         self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
         self._trusted_bindings: dict[tuple[str, str], tuple[str, str, str]] = {}
+        self._converters: dict[str, ArtifactConversionAdapter] = {}
         built_ins = [TextArtifactAdapter(), JsonArtifactAdapter(), VectorAdapter(),
                      DocumentAdapter("document", "text/markdown"), DocumentAdapter("code", "text/x-source")]
         if adapters is None:
@@ -218,6 +239,92 @@ class ArtifactDispatchService:
             built_ins.extend(_BinaryMediaArtifactAdapter("video", media, media) for media in VIDEO_FORMATS)
         for adapter in adapters if adapters is not None else built_ins:
             self.register_adapter(adapter)
+        for converter in converters or []:
+            self.register_conversion_adapter(converter)
+
+    def register_conversion_adapter(self, converter: ArtifactConversionAdapter) -> None:
+        """Register already-installed conversion code; this never loads packages."""
+        fields = (
+            "converter_id", "source_content_kind", "source_format",
+            "target_content_kind", "target_format",
+        )
+        if any(
+            not isinstance(getattr(converter, field, None), str)
+            or not getattr(converter, field).strip()
+            or len(getattr(converter, field)) > (128 if field == "converter_id" else 120)
+            for field in fields
+        ):
+            raise ValueError("Artifact converters require non-empty identity and typed source/target labels.")
+        if converter.converter_id in self._converters:
+            raise ValueError("An artifact converter with this identity is already registered.")
+        if not callable(getattr(converter, "convert", None)):
+            raise ValueError("Artifact converters must implement convert(bytes).")
+        from app.database.artifact_repository import MAX_ARTIFACT_BYTES
+        for field in ("max_input_bytes", "max_output_bytes"):
+            value = getattr(converter, field, None)
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_ARTIFACT_BYTES:
+                raise ValueError("Artifact converter byte limits must be within the artifact storage limit.")
+        if (converter.source_content_kind, converter.source_format) == (
+            converter.target_content_kind, converter.target_format,
+        ):
+            raise ValueError("Artifact converters must change the typed format.")
+        if self._adapters.get((converter.source_content_kind, converter.source_format)) is None:
+            raise ValueError("Artifact converter source requires a registered format adapter.")
+        if self._adapters.get((converter.target_content_kind, converter.target_format)) is None:
+            raise ValueError("Artifact converter target requires a registered format adapter.")
+        self._converters[converter.converter_id] = converter
+
+    def _convert_handover_artifact(
+        self, *, workspace_id: str, reference: ArtifactReference,
+        source_kind: str, converter_id: str, target_contract,
+        data_sharing_authorized: bool,
+    ) -> dict[str, Any]:
+        if not data_sharing_authorized:
+            raise ArtifactDataSharingDenied("Artifact conversion requires explicit data-sharing authorization.")
+        converter = self._converters.get(converter_id)
+        if converter is None:
+            raise ArtifactDispatchError("Requested artifact conversion is not registered.")
+        if (converter.source_content_kind, converter.source_format) != (source_kind, reference.format):
+            raise ArtifactDispatchError("Registered artifact conversion source does not match the dependency output.")
+        source_contract = IOFormatContract(
+            format=reference.format, media_type=reference.media_type,
+            max_bytes=converter.max_input_bytes, supports_artifact_reference=True,
+        )
+        source_part = type("ArtifactPart", (), {
+            "artifact": reference, "media_type": reference.media_type, "format": reference.format,
+        })()
+        raw = self._load_referenced_artifact(
+            workspace_id, source_part, source_contract, data_sharing_authorized,
+        )
+        try:
+            converted = converter.convert(raw)
+        except Exception as error:
+            raise ArtifactDispatchError("Registered artifact conversion failed.") from error
+        if not isinstance(converted, bytes) or not converted:
+            raise ArtifactDispatchError("Artifact conversion must return non-empty bytes.")
+        if len(converted) > converter.max_output_bytes:
+            raise ArtifactDispatchError("Converted artifact exceeds the registered output byte limit.")
+        target = self._adapter_for(converter.target_content_kind, converter.target_format)
+        if target_contract is None or not target_contract.supports_artifact_reference:
+            raise ArtifactDispatchError("Target model does not declare artifact-reference input for the converted format.")
+        if target_contract.media_type not in {None, target.media_type}:
+            raise ArtifactDispatchError("Converted artifact media type does not satisfy the target model contract.")
+        if target_contract.max_bytes is not None and len(converted) > target_contract.max_bytes:
+            raise ArtifactDispatchError("Converted artifact exceeds the target model byte limit.")
+        target.validate_contract(self, target_contract, "Converted model input")
+        converted_ref = self.artifacts.create(
+            workspace_id, converted, target.media_type, target.format,
+            {
+                "conversion_id": converter.converter_id,
+                "source_artifact_sha256": reference.sha256,
+                "source_format": reference.format,
+                "target_format": target.format,
+            },
+        )
+        return {
+            "content_kind": target.content_kind, "format": target.format,
+            "media_type": target.media_type, "artifact": converted_ref.model_dump(mode="json"),
+        }
 
     def register_adapter(self, adapter: ArtifactFormatAdapter) -> None:
         key = (adapter.content_kind, adapter.format)
@@ -344,6 +451,120 @@ class ArtifactDispatchService:
             if not isinstance(values, list) or any(not isinstance(item, str) for item in values):
                 raise ArtifactDispatchError(f"{label} string enum must contain only strings.")
 
+    @staticmethod
+    def _validate_json_schema_definition(schema: dict[str, Any] | None, label: str) -> None:
+        """Validate a deliberately bounded JSON Schema subset before dispatch."""
+        if schema is None:
+            return
+        allowed = {
+            "type", "const", "enum", "minimum", "maximum", "minLength", "maxLength",
+            "minItems", "maxItems", "items", "properties", "required", "additionalProperties",
+        }
+        try:
+            encoded = json.dumps(schema, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError) as error:
+            raise ArtifactDispatchError(f"{label} schema must contain finite JSON values.") from error
+        if len(encoded.encode("utf-8")) > 16_384:
+            raise ArtifactDispatchError(f"{label} schema exceeds the 16 KB limit.")
+
+        def check(node: Any, depth: int) -> None:
+            if depth > 8 or not isinstance(node, dict):
+                raise ArtifactDispatchError(f"{label} schema must be an object with nesting no deeper than eight.")
+            if any(not isinstance(key, str) for key in node):
+                raise ArtifactDispatchError(f"{label} schema keyword names must be strings.")
+            unsupported = set(node) - allowed
+            if unsupported:
+                raise ArtifactDispatchError(
+                    f"{label} schema contains unsupported keywords: {', '.join(sorted(unsupported))}."
+                )
+            kind = node.get("type")
+            if kind is not None and (not isinstance(kind, str) or kind not in {"null", "boolean", "number", "integer", "string", "array", "object"}):
+                raise ArtifactDispatchError(f"{label} schema uses an unsupported JSON type.")
+            for key in ("minimum", "maximum"):
+                value = node.get(key)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)):
+                    raise ArtifactDispatchError(f"{label} schema {key} must be a finite number.")
+            for low_key, high_key in (("minimum", "maximum"), ("minLength", "maxLength"), ("minItems", "maxItems")):
+                low, high = node.get(low_key), node.get(high_key)
+                if low_key != "minimum":
+                    for value in (low, high):
+                        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                            raise ArtifactDispatchError(f"{label} schema {low_key}/{high_key} bounds are invalid.")
+                if low is not None and high is not None and low > high:
+                    raise ArtifactDispatchError(f"{label} schema {low_key} cannot exceed {high_key}.")
+            if "enum" in node and (not isinstance(node["enum"], list) or not 1 <= len(node["enum"]) <= 100):
+                raise ArtifactDispatchError(f"{label} schema enum must contain between one and 100 values.")
+            if "required" in node:
+                required = node["required"]
+                if not isinstance(required, list) or len(required) > 64 or any(not isinstance(item, str) for item in required):
+                    raise ArtifactDispatchError(f"{label} schema required must contain at most 64 property names.")
+            if "properties" in node:
+                properties = node["properties"]
+                if not isinstance(properties, dict) or len(properties) > 64 or any(not isinstance(key, str) for key in properties):
+                    raise ArtifactDispatchError(f"{label} schema properties must be an object with at most 64 names.")
+                for child in properties.values():
+                    check(child, depth + 1)
+                if any(key not in properties for key in node.get("required", [])):
+                    raise ArtifactDispatchError(f"{label} schema required names must be declared in properties.")
+            elif node.get("required"):
+                raise ArtifactDispatchError(f"{label} schema required needs a properties declaration.")
+            if "items" in node:
+                check(node["items"], depth + 1)
+            if "additionalProperties" in node and type(node["additionalProperties"]) is not bool:
+                raise ArtifactDispatchError(f"{label} schema additionalProperties must be boolean.")
+
+        check(schema, 0)
+
+    @classmethod
+    def _validate_json_schema(cls, value: Any, schema: dict[str, Any] | None, label: str) -> None:
+        cls._validate_json_schema_definition(schema, label)
+        if schema is None:
+            return
+        kind = schema.get("type")
+        checks = {
+            "null": value is None,
+            "boolean": type(value) is bool,
+            "number": type(value) in (int, float) and math.isfinite(value),
+            "integer": type(value) is int,
+            "string": isinstance(value, str),
+            "array": isinstance(value, list),
+            "object": isinstance(value, dict),
+        }
+        if kind and not checks[kind]:
+            raise ArtifactDispatchError(f"{label} does not satisfy JSON Schema type {kind}.")
+        if "const" in schema and value != schema["const"]:
+            raise ArtifactDispatchError(f"{label} does not match its JSON Schema constant.")
+        if "enum" in schema and value not in schema["enum"]:
+            raise ArtifactDispatchError(f"{label} is not an allowed JSON Schema enum value.")
+        if type(value) in (int, float):
+            if "minimum" in schema and value < schema["minimum"]:
+                raise ArtifactDispatchError(f"{label} is below its JSON Schema minimum.")
+            if "maximum" in schema and value > schema["maximum"]:
+                raise ArtifactDispatchError(f"{label} exceeds its JSON Schema maximum.")
+        if isinstance(value, str):
+            if "minLength" in schema and len(value) < schema["minLength"]:
+                raise ArtifactDispatchError(f"{label} is shorter than its JSON Schema minLength.")
+            if "maxLength" in schema and len(value) > schema["maxLength"]:
+                raise ArtifactDispatchError(f"{label} exceeds its JSON Schema maxLength.")
+        if isinstance(value, list):
+            if "minItems" in schema and len(value) < schema["minItems"]:
+                raise ArtifactDispatchError(f"{label} has fewer items than its JSON Schema minItems.")
+            if "maxItems" in schema and len(value) > schema["maxItems"]:
+                raise ArtifactDispatchError(f"{label} exceeds its JSON Schema maxItems.")
+            if "items" in schema:
+                for item in value:
+                    cls._validate_json_schema(item, schema["items"], label)
+        if isinstance(value, dict):
+            properties = schema.get("properties", {})
+            missing = set(schema.get("required", [])) - value.keys()
+            if missing:
+                raise ArtifactDispatchError(f"{label} is missing required JSON Schema properties.")
+            if schema.get("additionalProperties") is False and set(value) - set(properties):
+                raise ArtifactDispatchError(f"{label} contains undeclared JSON Schema properties.")
+            for key, child_schema in properties.items():
+                if key in value:
+                    cls._validate_json_schema(value[key], child_schema, f"{label}.{key}")
+
     @classmethod
     def _validate_text_schema(cls, value: str, schema: dict[str, Any] | None, label: str) -> None:
         cls._validate_text_schema_definition(schema, label)
@@ -433,10 +654,10 @@ class ArtifactDispatchService:
             raise ArtifactDispatchError("The JSON adapter requires structured_data:application/json.")
         if input_contract and input_contract.media_type not in {None, "application/json"}:
             raise ArtifactDispatchError("JSON input media type does not match the model contract.")
-        if input_contract and input_contract.schema_definition is not None:
-            raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
-        if part.schema_definition is not None:
-            raise ArtifactDispatchError("JSON Schema validation is not supported by the JSON adapter.")
+        self._validate_json_schema_definition(
+            input_contract.schema_definition if input_contract else None, "Model input",
+        )
+        self._validate_json_schema_definition(part.schema_definition, "Input part")
         if part.media_type not in {None, "application/json"}:
             raise ArtifactDispatchError("JSON input part must use the application/json media type.")
 
@@ -468,6 +689,9 @@ class ArtifactDispatchService:
                 raise ArtifactDispatchError("JSON artifact is not valid UTF-8 JSON.") from error
         else:
             value = part.inline_data
+
+        self._validate_json_schema(value, input_contract.schema_definition if input_contract else None, "Model input")
+        self._validate_json_schema(value, part.schema_definition, "Input part")
 
         try:
             encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -664,6 +888,7 @@ class ArtifactDispatchService:
         output_formats: list[str] | None = None,
         output_content_kinds: list[str] | None = None,
         stage_dependencies: list[list[int]] | None = None,
+        handover_conversions: list[dict[int, str]] | None = None,
         expected_hashes: list[str | None] | None = None,
         agreement_required: list[bool] | None = None,
         max_output_tokens: int = 2048,
@@ -688,6 +913,21 @@ class ArtifactDispatchService:
         if not all(len(values) == count for values in (instructions, voices, output_formats, output_content_kinds)):
             raise ArtifactDispatchError("Every pipeline stage requires matching output and instruction settings.")
         normalized_dependencies = self.validate_stage_dependencies(count, stage_dependencies)
+        if handover_conversions is None:
+            handover_conversions = [{} for _ in range(count)]
+        if len(handover_conversions) != count:
+            raise ArtifactDispatchError("Handover conversion settings must match the pipeline stage count.")
+        normalized_conversions: list[dict[int, str]] = []
+        for index, mapping in enumerate(handover_conversions):
+            if not isinstance(mapping, dict) or any(
+                isinstance(parent, bool) or not isinstance(parent, int) or not isinstance(converter_id, str)
+                or not converter_id.strip() or len(converter_id) > 128
+                for parent, converter_id in mapping.items()
+            ):
+                raise ArtifactDispatchError("Handover conversions must map dependency indexes to registered converter IDs.")
+            if set(mapping) - set(normalized_dependencies[index]):
+                raise ArtifactDispatchError("A handover conversion may target only a declared dependency.")
+            normalized_conversions.append(dict(mapping))
         expected_hashes = expected_hashes if expected_hashes is not None else [None] * count
         agreement_required = agreement_required if agreement_required is not None else [False] * count
         if len(expected_hashes) != count or len(agreement_required) != count:
@@ -707,10 +947,22 @@ class ArtifactDispatchService:
                     f"Pipeline stage {index + 1} requires an unambiguous registered output adapter for {content_kind}:{format_name}."
                 )
         for index, dependencies in enumerate(normalized_dependencies):
-            input_formats = (
-                [output_formats[dependency] for dependency in dependencies]
-                if dependencies else [part.format for part in envelope.parts]
-            )
+            input_formats = []
+            for dependency in dependencies:
+                converter_id = normalized_conversions[index].get(dependency)
+                if converter_id is None:
+                    input_formats.append(output_formats[dependency])
+                    continue
+                converter = self._converters.get(converter_id)
+                if converter is None:
+                    raise ArtifactDispatchError("Requested artifact conversion is not registered.")
+                if (converter.source_content_kind, converter.source_format) != (
+                    output_content_kinds[dependency], output_formats[dependency],
+                ):
+                    raise ArtifactDispatchError("Registered artifact conversion source does not match the dependency output.")
+                input_formats.append(converter.target_format)
+            if not dependencies:
+                input_formats = [part.format for part in envelope.parts]
             compatibility = io_compatibility_evaluator.evaluate(
                 models[index], input_formats, [output_formats[index]],
             )
@@ -722,6 +974,19 @@ class ArtifactDispatchService:
             for dependency in dependencies:
                 previous_format = output_formats[dependency]
                 previous_kind = output_content_kinds[dependency]
+                converter_id = normalized_conversions[index].get(dependency)
+                if converter_id is not None:
+                    converter = self._converters[converter_id]
+                    target = self._adapter_for(converter.target_content_kind, converter.target_format)
+                    input_contract = self._contract(models[index], "input", converter.target_format)
+                    if input_contract is None or not input_contract.supports_artifact_reference:
+                        raise ArtifactDispatchError(
+                            f"Pipeline stage {index + 1} does not declare artifact-reference input for converted format {converter.target_format}."
+                        )
+                    if input_contract.media_type not in {None, target.media_type}:
+                        raise ArtifactDispatchError("Converted format media type does not match the target model contract.")
+                    target.validate_contract(self, input_contract, "Converted model input")
+                    continue
                 adapter = self._adapters.get((previous_kind, previous_format))
                 if adapter is None:
                     raise ArtifactDispatchError(
@@ -827,16 +1092,36 @@ class ArtifactDispatchService:
             verify(index)
             if normalized_dependencies[index]:
                 input_parts = []
+                stage_conversions = []
                 for dependency in normalized_dependencies[index]:
                     previous = completed_by_index[dependency]["output"]["parts"]
                     if len(previous) != 1 or not previous[0].get("artifact"):
                         raise ArtifactDispatchError("Pipeline handover requires one persisted artifact output per dependency.")
-                    input_parts.append({
-                        "content_kind": previous[0]["content_kind"],
-                        "format": previous[0]["format"],
-                        "media_type": previous[0]["media_type"],
-                        "artifact": previous[0]["artifact"],
-                    })
+                    previous_part = previous[0]
+                    converter_id = normalized_conversions[index].get(dependency)
+                    if converter_id:
+                        reference = ArtifactReference.model_validate(previous_part["artifact"])
+                        converter = self._converters[converter_id]
+                        target_contract = self._contract(model, "input", converter.target_format)
+                        converted_part = self._convert_handover_artifact(
+                            workspace_id=workspace_id, reference=reference,
+                            source_kind=previous_part["content_kind"], converter_id=converter_id,
+                            target_contract=target_contract,
+                            data_sharing_authorized=data_sharing_authorized,
+                        )
+                        input_parts.append(converted_part)
+                        stage_conversions.append({
+                            "dependency": dependency, "converter_id": converter_id,
+                            "source_sha256": reference.sha256,
+                            "target_sha256": converted_part["artifact"]["sha256"],
+                        })
+                    else:
+                        input_parts.append({
+                            "content_kind": previous_part["content_kind"],
+                            "format": previous_part["format"],
+                            "media_type": previous_part["media_type"],
+                            "artifact": previous_part["artifact"],
+                        })
                 stage_input = UniversalInputEnvelope(parts=input_parts)
             else:
                 stage_input = envelope
@@ -854,6 +1139,8 @@ class ArtifactDispatchService:
                 output_content_kind=output_content_kinds[index],
             )
             stage = {"index": index, **result}
+            if normalized_dependencies[index] and normalized_conversions[index]:
+                stage["handover_conversions"] = stage_conversions
             verify(index, stage)
             completed_by_index[index] = stage
             pending.remove(index)

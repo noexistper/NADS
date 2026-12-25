@@ -172,6 +172,9 @@ class WorkspaceArtifactPipelineStage(BaseModel):
     output_format: str = Field(default="text/plain", min_length=1, max_length=120)
     output_content_kind: str | None = Field(default=None, min_length=1, max_length=80)
     depends_on: list[int] | None = Field(default=None, max_length=3)
+    input_conversions: dict[int, Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=dict, max_length=3,
+    )
 
 
 class WorkspaceArtifactPipelineRequest(BaseModel):
@@ -2077,6 +2080,7 @@ async def dispatch_workspace_artifact_pipeline(
             output_formats=[stage.output_format for stage in request.stages],
             output_content_kinds=[stage.output_content_kind or "" for stage in request.stages],
             stage_dependencies=stage_dependencies,
+            handover_conversions=[stage.input_conversions for stage in request.stages],
             max_output_tokens=request.max_output_tokens,
             data_sharing_authorized=request.data_sharing_authorized,
             paid_execution_authorized=request.paid_execution_authorized,
@@ -2207,6 +2211,10 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
         output_formats=[stage.get("output_format", "text/plain") for stage in payload["stages"]],
         output_content_kinds=[stage.get("output_content_kind") or "" for stage in payload["stages"]],
         stage_dependencies=payload.get("stage_dependencies"),
+        handover_conversions=[
+            {int(parent): converter for parent, converter in (stage.get("input_conversions") or {}).items()}
+            for stage in payload["stages"]
+        ],
         max_output_tokens=payload.get("max_output_tokens", 2048),
         data_sharing_authorized=bool(payload.get("data_sharing_authorized")),
         paid_execution_authorized=bool(payload.get("paid_execution_authorized")),

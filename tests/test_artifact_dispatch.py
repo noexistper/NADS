@@ -12,6 +12,7 @@ from app.workspaces.artifact_dispatch import (
     ArtifactDataSharingDenied,
     ArtifactDispatchError,
     ArtifactDispatchService,
+    TextArtifactAdapter,
 )
 
 
@@ -33,7 +34,7 @@ def make_model(formats=("text/plain",), *, input_schema=None, output_schema=None
     )
 
 
-def make_json_model(*, artifact_reference=False, output_schema=None):
+def make_json_model(*, artifact_reference=False, input_schema=None, output_schema=None):
     return ModelRecord(
         model_id="private-provider:synthetic-json-r23",
         name="Synthetic JSON R23",
@@ -44,7 +45,7 @@ def make_json_model(*, artifact_reference=False, output_schema=None):
         metadata=ModelMetadata(
             input_contracts=[IOFormatContract(
                 format="application/json", media_type="application/json",
-                supports_artifact_reference=artifact_reference,
+                supports_artifact_reference=artifact_reference, schema_definition=input_schema,
             )],
             output_contracts=[IOFormatContract(
                 format="application/json", media_type="application/json",
@@ -116,6 +117,228 @@ class JsonFakeProviders(FakeProviders):
             provider=kwargs["provider_name"], model_id=kwargs["model"],
             response='{"accepted":true,"count":2}',
         )
+
+
+def test_json_schema_subset_validates_nested_input_and_output_contracts():
+    schema = {
+        "type": "object",
+        "properties": {
+            "accepted": {"type": "boolean"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 10},
+        },
+        "required": ["accepted", "count"],
+        "additionalProperties": False,
+    }
+    providers = JsonFakeProviders()
+    artifacts = FakeArtifacts()
+    model = make_json_model(input_schema=schema, output_schema=schema)
+    service = ArtifactDispatchService(artifacts, providers)
+
+    result = asyncio.run(service.dispatch(
+        workspace_id="workspace-a", model=model,
+        envelope=UniversalInputEnvelope(parts=[{
+            "content_kind": "structured_data", "format": "application/json",
+            "inline_data": {"accepted": True, "count": 2},
+        }]),
+        output_format="application/json",
+    ))
+
+    assert result["success"] is True
+    assert artifacts.saved[0][1] == b'{"accepted":true,"count":2}'
+    assert len(providers.calls) == 1
+
+
+@pytest.mark.parametrize("value", [
+    {"accepted": True},
+    {"accepted": True, "count": 0},
+    {"accepted": True, "count": 2, "extra": "denied"},
+])
+def test_invalid_json_input_schema_fails_before_provider_call(value):
+    schema = {
+        "type": "object", "properties": {
+            "accepted": {"type": "boolean"}, "count": {"type": "integer", "minimum": 1},
+        }, "required": ["accepted", "count"], "additionalProperties": False,
+    }
+    providers = JsonFakeProviders()
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "structured_data", "format": "application/json", "inline_data": value,
+    }])
+    with pytest.raises(ArtifactDispatchError, match="JSON Schema"):
+        asyncio.run(ArtifactDispatchService(FakeArtifacts(), providers).dispatch(
+            workspace_id="workspace-a", model=make_json_model(input_schema=schema),
+            envelope=envelope, output_format="application/json",
+        ))
+    assert providers.calls == []
+
+
+def test_unsupported_json_schema_fails_preflight_before_provider_call():
+    providers = JsonFakeProviders()
+    with pytest.raises(ArtifactDispatchError, match="unsupported keywords"):
+        asyncio.run(ArtifactDispatchService(FakeArtifacts(), providers).dispatch(
+            workspace_id="workspace-a", model=make_json_model(input_schema={"$ref": "remote-schema"}),
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+            }]),
+            output_format="application/json", preflight=True,
+        ))
+    assert providers.calls == []
+
+
+def test_unsupported_json_output_schema_fails_preflight_before_provider_call():
+    providers = JsonFakeProviders()
+    with pytest.raises(ArtifactDispatchError, match="unsupported keywords"):
+        asyncio.run(ArtifactDispatchService(FakeArtifacts(), providers).dispatch(
+            workspace_id="workspace-a", model=make_json_model(output_schema={"$ref": "remote-schema"}),
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "structured_data", "format": "application/json", "inline_data": {"x": 1},
+            }]),
+            output_format="application/json", preflight=True,
+        ))
+    assert providers.calls == []
+
+
+class PrivateFormatAdapter:
+    supports_output = True
+
+    def __init__(self, kind, format_name):
+        self.content_kind = kind
+        self.format = format_name
+        self.media_type = format_name
+
+    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized):
+        raw = service._load_referenced_artifact(workspace_id, part, contract, data_sharing_authorized)
+        return raw.decode("utf-8")
+
+    def validate_contract(self, service, contract, label):
+        if contract and contract.schema_definition:
+            raise ArtifactDispatchError("Private format does not define a schema.")
+
+    def serialize_output(self, service, response, contract):
+        raw = response.encode("utf-8")
+        if contract and contract.max_bytes and len(raw) > contract.max_bytes:
+            raise ArtifactDispatchError("Private format exceeds its output limit.")
+        return raw
+
+
+class PrivateFormatConversion:
+    converter_id = "private-record-to-envelope-r3"
+    source_content_kind = "private_record"
+    source_format = "application/x-record-r3"
+    target_content_kind = "private_envelope"
+    target_format = "application/x-envelope-r3"
+    max_input_bytes = 4096
+    max_output_bytes = 4096
+
+    def convert(self, content):
+        return b"enveloped:" + content
+
+
+def test_pipeline_uses_only_explicit_registered_conversion_and_preserves_integrity():
+    source_format = "application/x-record-r3"
+    target_format = "application/x-envelope-r3"
+    artifacts = FakeArtifacts()
+    providers = FakeProviders()
+    first = ModelRecord(
+        model_id="private-provider:producer-r3", name="Producer", provider="private-provider",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(format="text/plain")],
+            output_contracts=[IOFormatContract(format=source_format, media_type=source_format)],
+        ),
+    )
+    second = ModelRecord(
+        model_id="private-provider:consumer-r3", name="Consumer", provider="private-provider",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(
+                format=target_format, media_type=target_format, supports_artifact_reference=True,
+            )],
+            output_contracts=[IOFormatContract(format="text/plain")],
+        ),
+    )
+    service = ArtifactDispatchService(
+        artifacts, providers,
+        adapters=[
+            TextArtifactAdapter(), PrivateFormatAdapter("private_record", source_format),
+            PrivateFormatAdapter("private_envelope", target_format),
+        ],
+        converters=[PrivateFormatConversion()],
+    )
+    envelope = UniversalInputEnvelope(parts=[{
+        "content_kind": "text", "format": "text/plain", "inline_data": "make a private record",
+    }])
+
+    with pytest.raises(ArtifactDispatchError, match="incompatible"):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[first, second], envelope=envelope,
+            output_formats=[source_format, "text/plain"],
+            output_content_kinds=["private_record", "text"],
+            stage_dependencies=[[], [0]], data_sharing_authorized=True,
+        ))
+    assert providers.calls == []
+
+    result = asyncio.run(service.dispatch_pipeline(
+        workspace_id="workspace-a", models=[first, second], envelope=envelope,
+        output_formats=[source_format, "text/plain"],
+        output_content_kinds=["private_record", "text"],
+        stage_dependencies=[[], [0]],
+        handover_conversions=[{}, {0: "private-record-to-envelope-r3"}],
+        data_sharing_authorized=True,
+    ))
+    converted = artifacts.saved[1]
+    assert converted[1] == b"enveloped:safe generated output"
+    assert converted[4]["source_artifact_sha256"] == result["stages"][0]["output"]["parts"][0]["artifact"]["sha256"]
+    assert result["stages"][1]["handover_conversions"][0]["converter_id"] == "private-record-to-envelope-r3"
+    assert "enveloped:safe generated output" in providers.calls[1]["prompt"]
+
+
+def test_conversion_output_limit_blocks_downstream_provider_dispatch():
+    source_format = "application/x-record-r4"
+    target_format = "application/x-envelope-r4"
+    converter = PrivateFormatConversion()
+    converter.converter_id = "bounded-private-converter-r4"
+    converter.source_format = source_format
+    converter.target_format = target_format
+    converter.max_output_bytes = 8
+    providers = FakeProviders()
+    service = ArtifactDispatchService(
+        FakeArtifacts(), providers,
+        adapters=[
+            TextArtifactAdapter(), PrivateFormatAdapter("private_record", source_format),
+            PrivateFormatAdapter("private_envelope", target_format),
+        ],
+        converters=[converter],
+    )
+    first = ModelRecord(
+        model_id="private-provider:producer-r4", name="Producer", provider="private-provider",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(format="text/plain")],
+            output_contracts=[IOFormatContract(format=source_format, media_type=source_format)],
+        ),
+    )
+    second = ModelRecord(
+        model_id="private-provider:consumer-r4", name="Consumer", provider="private-provider",
+        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(),
+        metadata=ModelMetadata(
+            input_contracts=[IOFormatContract(
+                format=target_format, media_type=target_format, supports_artifact_reference=True,
+            )], output_contracts=[IOFormatContract(format="text/plain")],
+        ),
+    )
+    with pytest.raises(ArtifactDispatchError, match="output byte limit"):
+        asyncio.run(service.dispatch_pipeline(
+            workspace_id="workspace-a", models=[first, second],
+            envelope=UniversalInputEnvelope(parts=[{
+                "content_kind": "text", "format": "text/plain", "inline_data": "make record",
+            }]),
+            output_formats=[source_format, "text/plain"],
+            output_content_kinds=["private_record", "text"],
+            stage_dependencies=[[], [0]],
+            handover_conversions=[{}, {0: converter.converter_id}],
+            data_sharing_authorized=True,
+        ))
+    assert len(providers.calls) == 1
 
 
 class ImageFakeProviders(FakeProviders):
