@@ -235,6 +235,7 @@ def test_discovery_to_alert_pipeline(monkeypatch):
 
     assert stored_model is not None
     assert stored_model.capabilities.vision is True
+    assert stored_model.status == ModelStatus.AVAILABLE
 
     # Verify both discovery runs produced permanent change events.
     assert len(change_repository.events) == 2
@@ -284,6 +285,7 @@ def test_unknown_adapter_inventory_is_open_and_only_complete_sources_can_remove(
     model_id = "future-sensor-net:private-axis-v3"
     registered = registry.get(model_id)
     assert registered and registered.provider_type == "private-runtime-kind"
+    assert registered.status == ModelStatus.DISCOVERED
     assert registered.capabilities.spatial_projection_v9 is True
     assert registered.capability_evidence["spatial_projection_v9"] == "declared"
     assert registered.provider_metadata["inventory_source"] == "future-sensor-net"

@@ -198,6 +198,7 @@ function setOperatorAccess(allowed) {
     }
   }
   byId("discoveryButton").disabled = !allowed;
+  if (!allowed) byId("confirmRecommendedTeamButton").disabled = true;
   byId("requestDependencyEnvironmentButton").disabled = !allowed;
   byId("approveDependencyEnvironmentButton").disabled = !allowed;
   byId("workspaceArtifactRefreshButton").disabled = !allowed;
@@ -226,6 +227,87 @@ function populateModelSelector(elementId, models) {
     option.textContent = `${model.provider} · ${model.name || model.model_id} (${model.status})`;
     select.append(option);
   }
+}
+
+function clearRecommendedTeam() {
+  pendingRecommendedTeam = null;
+  byId("recommendedTeamEditor").replaceChildren();
+  byId("recommendedTeamEditor").hidden = true;
+  byId("confirmRecommendedTeamButton").disabled = true;
+}
+
+function renderRecommendedTeamEditor() {
+  const container = byId("recommendedTeamEditor");
+  container.replaceChildren();
+  if (!Array.isArray(pendingRecommendedTeam) || !pendingRecommendedTeam.length) {
+    container.hidden = true;
+    byId("confirmRecommendedTeamButton").disabled = true;
+    return;
+  }
+  container.hidden = false;
+  appendText(container, "strong", "Review and edit the recommended team");
+  appendText(container, "p", "Each role and model can be changed before confirmation. Confirmation starts provider calls and still applies the usual authorization and budget checks.", "muted compact-note");
+  const validation = appendText(container, "p", "", "status-line");
+  const validate = () => {
+    const roles = pendingRecommendedTeam.map(item => item.role.trim().toLocaleLowerCase());
+    const models = pendingRecommendedTeam.map(item => item.model);
+    const valid = roles.every(Boolean)
+      && new Set(roles).size === roles.length
+      && models.every(Boolean)
+      && new Set(models).size === models.length;
+    validation.textContent = valid ? "Team assignments are distinct and ready for your review." : "Assign a distinct non-empty role and model to every team member.";
+    validation.dataset.kind = valid ? "success" : "error";
+    byId("confirmRecommendedTeamButton").disabled = !canOperate || !valid;
+  };
+
+  pendingRecommendedTeam.forEach((agent, index) => {
+    const row = document.createElement("div");
+    row.className = "inline-controls recommended-agent-row";
+    const roleLabel = document.createElement("label");
+    roleLabel.textContent = `Role ${index + 1}`;
+    const roleInput = document.createElement("input");
+    roleInput.type = "text";
+    roleInput.maxLength = 100;
+    roleInput.value = agent.role || "";
+    roleInput.setAttribute("aria-label", `Recommended role ${index + 1}`);
+    roleInput.addEventListener("input", () => {
+      pendingRecommendedTeam[index].role = roleInput.value;
+      validate();
+    });
+    roleLabel.append(roleInput);
+
+    const modelLabel = document.createElement("label");
+    modelLabel.textContent = `Model ${index + 1}`;
+    const modelSelect = document.createElement("select");
+    modelSelect.setAttribute("aria-label", `Recommended model ${index + 1}`);
+    const models = [...modelInventory];
+    if (agent.model && !models.some(model => model.model_id === agent.model)) {
+      models.push({ model_id: agent.model, provider: agent.provider, name: agent.model, status: "recommended" });
+    }
+    for (const model of models) {
+      const option = document.createElement("option");
+      option.value = model.model_id;
+      option.dataset.provider = model.provider;
+      option.textContent = `${model.provider} · ${model.name || model.model_id} (${model.status || "unknown"})`;
+      option.selected = model.model_id === agent.model;
+      modelSelect.append(option);
+    }
+    modelSelect.addEventListener("change", () => {
+      const selected = modelSelect.selectedOptions[0];
+      pendingRecommendedTeam[index].model = selected?.value || "";
+      pendingRecommendedTeam[index].provider = selected?.dataset.provider || "";
+      validate();
+    });
+    modelLabel.append(modelSelect);
+    row.append(roleLabel, modelLabel);
+    container.append(row);
+
+    const reasons = agent.allocation_evidence?.reasons;
+    if (Array.isArray(reasons) && reasons.length) {
+      appendText(container, "small", `${agent.role}: ${reasons.join("; ")}`, "muted");
+    }
+  });
+  validate();
 }
 
 function populateRegisteredModels() {
@@ -2906,10 +2988,9 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
     if (session !== dashboardSession) return;
     if (recommendOnly && result.status === "selected") {
       pendingRecommendedTeam = result.agents;
-      byId("confirmRecommendedTeamButton").disabled = !canOperate;
+      renderRecommendedTeamEditor();
     } else if (confirmRecommended || !recommendOnly) {
-      pendingRecommendedTeam = null;
-      byId("confirmRecommendedTeamButton").disabled = true;
+      clearRecommendedTeam();
     }
     showResult("collaborationResult", result);
     if (!recommendOnly) await loadFinancialPolicy();
@@ -2918,7 +2999,11 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
     return;
   } finally {
     if (session === dashboardSession) {
-      for (const button of buttons) button.disabled = !canOperate;
+      for (const button of buttons) {
+        if (button.id !== "confirmRecommendedTeamButton") button.disabled = !canOperate;
+      }
+      if (pendingRecommendedTeam) renderRecommendedTeamEditor();
+      else byId("confirmRecommendedTeamButton").disabled = true;
     }
   }
   try {
@@ -2930,9 +3015,8 @@ byId("collaborationForm").addEventListener("submit", async (event) => {
 });
 
 byId("collaborationForm").addEventListener("input", (event) => {
-  if (event.target.matches("button")) return;
-  pendingRecommendedTeam = null;
-  byId("confirmRecommendedTeamButton").disabled = true;
+  if (event.target.matches("button") || event.target.closest("#recommendedTeamEditor")) return;
+  clearRecommendedTeam();
 });
 
 byId("workspaceForm").addEventListener("submit", async (event) => {

@@ -57,6 +57,11 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
     assert "extensionMetadata" in declared
     assert "metadata," in javascript
     assert "Invalid manifest metadata" in javascript
+    assert "recommendedTeamEditor" in declared
+    assert "renderRecommendedTeamEditor" in javascript
+    assert "pendingRecommendedTeam[index].model" in javascript
+    assert "pendingRecommendedTeam.map(({ role, provider, model })" in javascript
+    assert "distinct non-empty role and model" in javascript
 
 
 def test_management_controls_have_live_backend_routes():

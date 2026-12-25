@@ -26,6 +26,7 @@ class OllamaProvider(BaseProvider):
 
     provider_name = "ollama"
     complete_inventory = True
+    model_provider_type = "local"
     provider_protocol = "ollama-rest"
     execution_scope = "local"
     supports_streaming = True
