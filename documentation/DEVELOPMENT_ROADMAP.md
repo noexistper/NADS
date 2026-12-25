@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Verified release work at 96bb1eb
+
+Dynamic discovery uses registered adapters and an explicit complete-inventory declaration. Unknown types stay unknown, provider/model deployment collisions are rejected, and configured model prices survive inventory refreshes. Project-scoped policy checks reach recommendation and queue dispatch. Typed team recommendation accounts for compatible formats, roles, saved preferences, current availability, optional benchmark evidence, resident resources, rates and latency. Deterministic heterogeneous acceptance covered vector creation, independent branches, source artifacts, agreement, incorrect reference digest denial and durable pipeline behavior. The dashboard exposes rate configuration, extension digest review, operator trust/revocation, project selection, supported provider reports and existing job controls.
+
+Full regression: **469 passed, 10 expected skips**. `node --check frontend/app.js` passed. Live Ollama and Docker tests were not runnable because `127.0.0.1:11434` and the Docker Desktop Linux engine were unavailable. No paid call, dependency download or deployment occurred.
+
+Previous **76.875%**, verified **80.000%**, remaining **20.000%**. Implementation `96bb1eb`. Remaining criteria are listed in `PROJECT_PROGRESS.md` and the weighted table above.
+
 ## Verified release work at 59509a4
 
 Typed team recommendations respect pinned stages, observed connectivity, user policy, resource eligibility, benchmark category, price and latency. Deterministic acceptance exercised text to vectors to two independent source artifacts to Markdown. Reference mismatch and conflicting branches blocked forwarding. No live media provider was used.
