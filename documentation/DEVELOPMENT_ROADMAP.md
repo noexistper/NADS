@@ -4,6 +4,10 @@
 
 At implementation checkpoint `df31925`, the existing execution cost summary and dashboard expose credential-scoped input, output and total token aggregates with a per-field unreported count. This was verified with financial repository, authenticated API ownership, and dashboard acceptance tests (35 passed), followed by the full regression (483 passed, 10 expected skips). Weighted completion is 83.125%. All-path accounting for executions configured without history recording and lifetime aggregates beyond the bounded history window remain open; continue with the incomplete weighted criteria in `PROJECT_PROGRESS.md`.
 
+## Dashboard task-control acceptance
+
+Headless Edge against a temporary API-backed NADS instance verified project filter isolation, unfiltered visibility, queued-job priority editing, and pause/resume/cancel state controls. The resume dialog was declined for paid execution; the job resumed without authorization. No provider invocation occurred, and a second project's queued job was unchanged. Together with prior browser task dependency/session evidence and API authorization tests, the weighted project task/control criterion is now complete. Overall weighted score is 83.500%. Full regression remains 483 passed, 10 expected skips; no source changed after the run.
+
 ## Editable recommendation and local discovery readiness at 018aa22
 
 The dashboard now presents model/role assignment editors for each recommended heterogeneous team member, keeps evidence reasons visible, rejects blank/duplicate role or model assignments, and forwards the exact edits through the separate confirmation action. Paid authorization remains false unless independently checked. Headless Edge tested this with a synthetic response and intercepted confirmation payload; no provider call occurred. Fresh local discovery also exposed a readiness bug: Ollama provider records reported installed models as available, but the adapter lacked a local inventory kind, so normalization downgraded them to discovered. Ollama now declares its inventory kind `local`; unknown remote inventory remains non-runnable until separate evidence.

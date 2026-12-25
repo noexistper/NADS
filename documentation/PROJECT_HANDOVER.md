@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Live dashboard project controls
+
+Headless Edge connected to a temporary API-backed instance and verified the project task view end to end: project filter hid an unrelated project's queued job, clearing it showed both jobs, priority changed to 9, and job actions transitioned queued → paused → resumed → cancelled. The resume confirmation explicitly declined paid execution authorization. The other project's job remained queued. This uses a temporary database and synthetic job records; no inference or package acquisition occurred. Together with prior dependency display/session controls and API state/role tests, this completes the dashboard project/task-control criterion. Weighted completion advances **83.125% → 83.500%**, with **16.500%** remaining. The current full regression is **483 passed, 10 expected skips**.
+
 ## Scoped token accounting at df31925
 
 The execution cost summary includes credential-scoped input, output and total token aggregates, plus a separate unreported count for each field. Dashboard labels preserve the distinction between a measured zero and missing provider usage. Authorization-denial history is excluded from usage totals, and prompts/responses are not returned by the summary. This is a bounded history summary and still omits calls configured with `record_history=False`; it does not close all-path token attribution.
