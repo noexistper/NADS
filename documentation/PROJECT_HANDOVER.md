@@ -1,12 +1,18 @@
 # NADS Project Handover
 
-## Latest recovery checkpoint: local TypeScript project delivery
+## Latest verified continuation checkpoint: adaptive resource acceptance
+
+Implementation checkpoint `05162ce`; weighted completion **86.750%** (previous **86.250%**, remaining **13.250%**). Full regression: **503 passed, 10 expected skips**; resource/provider/runtime target: **48 passed**; live Docker isolation, registered JavaScript/TypeScript/Rust runtimes and denied dependency egress: **5 passed**. Local Docker Engine 29.10.2 and Ollama are reachable; Ollama lists `qwen3.5:9b` and no inference was required for this milestone.
+
+Adaptive resource scheduling is now accepted at 100% under the existing checklist. Evidence spans persistent rolling quota admission and pressure waits, one local inference lease, remote per-provider request serialization/recheck, eligible resident reuse, active-call unload denial, idle unload after durable restart-aware idle tracking, and a new persisted resource sample test reconciling job queue and provider call state. No production workspace or database was changed; no paid call or download occurred. Next resume provider/runtime/plugin connectivity, then lifecycle readiness, model registry provenance, heterogeneous orchestration, ownership/policy, multimodal conversion, and final platform/security acceptance. Keep the universal adapters and fail-closed approval model.
+
+## Prior milestone: local TypeScript project delivery
 
 The live local TypeScript acceptance passed end to end in a temporary workspace. The persisted NADS session completed requirements, architecture, task planning, file generation, isolated test/repair, requirement validation and delivery. The harness recorded four proposal approval interventions; no project files were manually implemented. Ollama `qwen3.5:9b` ran with 4096 context and single-job concurrency. The preloaded Node image digest was reused in network-disabled Docker. No paid calls or downloads.
 
 Repair changes address stale failure aggregation and three evidence-backed TypeScript fixes. They generate ordinary workspace proposals, preserve the review gate, and fail closed without exact diagnostic plus matching source/test context. Trusted external-agent regressions confirm revocation and source tampering after activation block discovery before the adapter callback. Provider quota reports now serialize per-provider request admission and are refreshed after resource waits. Latest verification: repair diagnostics, executor, scheduler and trusted-extension tests **54 passed**; provider-manager/extension tests **33 passed**; full regression **501 passed, 10 expected skips**. Implementation checkpoint `38c6222`; trusted adapter checkpoint `5d00010`; repair/acceptance checkpoint `561a5a2`. One previously failed TypeScript attempt is preserved separately under `%TEMP%\pytest-of-noexi\pytest-808`; the successful acceptance is under `%TEMP%\pytest-of-noexi\pytest-820`.
 
-Weighted completion remains **86.250%**: TypeScript delivery is evidence for one runtime, not completion of the universal acceptance matrix. Next resume the outstanding provider/plugin trust and operation dispatch criterion from the table in `PROJECT_PROGRESS.md`; then continue resource residency, heterogeneous handover, user policy, multimodal validation and final security/recovery acceptance. Do not repeat the Qwen TypeScript attempt unless a distinct failure occurs.
+At that checkpoint weighted completion was **86.250%**: TypeScript delivery was evidence for one runtime, not completion of the universal acceptance matrix. Resource management has since reached 100%; remaining criteria are listed in the latest `PROJECT_PROGRESS.md` table.
 
 ## Content-free usage accounting at 785fa95 / 3e6beca
 
