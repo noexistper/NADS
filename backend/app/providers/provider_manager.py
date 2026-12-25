@@ -483,6 +483,9 @@ class ProviderManager:
 
     async def _admit_provider_rate_limit(self, provider, operation: str) -> None:
         """Fail closed when a provider advertises limits but cannot prove capacity."""
+        # A rate-report method is extension code too. Recheck the active
+        # manifest and bound source digest immediately before entering it.
+        self._verify_extension(provider)
         contract_method = getattr(provider, "adapter_contract", None)
         if not callable(contract_method) or not contract_method().get("rate_limit_reporting"):
             return
@@ -1459,7 +1462,7 @@ class ProviderManager:
         start_time = time.perf_counter()
         raw_result = {}
         try:
-            if not await provider.is_available():
+            if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
             model_call_admission = await self._begin_provider_call(
@@ -1578,7 +1581,7 @@ class ProviderManager:
         start_time = time.perf_counter()
         raw_result = {}
         try:
-            if not await provider.is_available():
+            if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
             model_call_admission = await self._begin_provider_call(
@@ -1682,7 +1685,7 @@ class ProviderManager:
         start_time = time.perf_counter()
         raw_result = {}
         try:
-            if not await provider.is_available():
+            if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
             model_call_admission = await self._begin_provider_call(
@@ -1830,7 +1833,7 @@ class ProviderManager:
         start_time = time.perf_counter()
         raw_result = {}
         try:
-            if not await provider.is_available():
+            if not await self._probe_availability(provider):
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
             model_call_admission = await self._begin_provider_call(

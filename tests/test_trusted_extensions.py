@@ -192,6 +192,52 @@ def test_changed_extension_source_is_blocked_before_provider_dispatch(tmp_path, 
     assert provider.availability_calls == 0
 
 
+def test_revocation_during_quota_report_blocks_modality_callbacks(monkeypatch):
+    source_path = Path(__file__).resolve()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
+             "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
+             "operations": ["embeddings", "get_rate_limit_report"]}
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(state)
+
+    class RevokingAgent(SyntheticPrivateAgent):
+        supports_rate_limit_reporting = True
+
+        def __init__(self):
+            self.availability_calls = 0
+            self.embedding_calls = 0
+
+        async def is_available(self):
+            self.availability_calls += 1
+            return True
+
+        async def get_rate_limit_report(self):
+            state["state"] = "revoked"
+            return {"remaining_requests": 1}
+
+        async def embed(self, model, inputs, **kwargs):
+            self.embedding_calls += 1
+            return {"embeddings": [[0.1, 0.2]]}
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    manager = ProviderManager()
+    manager._record_minimal_usage = lambda *args: None
+    provider = RevokingAgent()
+    state["operations"] = provider.adapter_contract()["operations"]
+    manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
+
+    result = asyncio.run(manager.embed(
+        provider.provider_name, "unknown-model-r55", ["input"], record_history=False,
+    ))
+    assert result.success is False
+    assert "revoked" in result.error
+    assert provider.availability_calls == 0
+    assert provider.embedding_calls == 0
+
+
 def test_provider_activation_rejects_untrusted_or_mismatched_adapter(monkeypatch):
     digest = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
 
