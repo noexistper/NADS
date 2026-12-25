@@ -8,6 +8,7 @@ import hashlib
 from pathlib import Path
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -71,6 +72,7 @@ class ProviderManager:
         # Keep all local inference single-flight until a higher limit is
         # explicitly authorized and verified for the active hardware profile.
         self._local_inference_gate = asyncio.Semaphore(1)
+        self._provider_rate_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self.runtime_control = None
         self._extension_bindings: dict[str, tuple[str, str, str]] = {}
 
@@ -119,11 +121,13 @@ class ProviderManager:
             return states
 
     async def _begin_provider_call(self, provider, provider_name: str, model: str, cancel_event=None,
-                                   context_tokens=2048, scope=None):
+                                   context_tokens=2048, scope=None, operation="generation"):
         local = getattr(provider, "execution_scope", "external") == "local"
         key = self._model_call_key(provider_name, model)
         acquired = False
         host_lease = None
+        rate_lock = None
+        rate_lock_acquired = False
         with self._model_call_lock:
             self._queued_model_calls[key] = self._queued_model_calls.get(key, 0) + 1
         try:
@@ -153,13 +157,28 @@ class ProviderManager:
             ):
                 raise ProviderExecutionNotAuthorized("Execution policy changed while waiting for resources.")
             self.authorize_scope(provider, model, scope)
+            contract_method = getattr(provider, "adapter_contract", None)
+            if callable(contract_method) and contract_method().get("rate_limit_reporting"):
+                loop = asyncio.get_running_loop()
+                locks = self._provider_rate_locks.setdefault(loop, {})
+                rate_lock = locks.setdefault(provider_name.casefold(), asyncio.Lock())
+                await rate_lock.acquire()
+                rate_lock_acquired = True
+                self._verify_extension(provider)
+                if self.get_provider(provider_name) is not provider:
+                    raise RuntimeError("Provider registration changed while waiting for its request limit.")
+                await self._admit_provider_rate_limit(provider, operation)
+                if cancel_event and cancel_event.is_set():
+                    raise asyncio.CancelledError
             self._begin_model_call(provider_name, model)
-            return key, acquired, host_lease
+            return key, acquired, host_lease, rate_lock
         except BaseException:
             if host_lease is not None:
                 host_lease.release()
             if acquired:
                 self._local_inference_gate.release()
+            if rate_lock_acquired:
+                rate_lock.release()
             raise
         finally:
             with self._model_call_lock:
@@ -194,7 +213,7 @@ class ProviderManager:
             raise asyncio.CancelledError
 
     def _end_provider_call(self, admission) -> None:
-        key, acquired, host_lease = admission
+        key, acquired, host_lease, rate_lock = admission
         self._end_model_call(key)
         if acquired and self.runtime_control:
             try:
@@ -206,8 +225,12 @@ class ProviderManager:
             if host_lease is not None:
                 host_lease.release()
         finally:
-            if acquired:
-                self._local_inference_gate.release()
+            try:
+                if acquired:
+                    self._local_inference_gate.release()
+            finally:
+                if rate_lock is not None and rate_lock.locked():
+                    rate_lock.release()
 
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
@@ -560,6 +583,7 @@ class ProviderManager:
             model_call_admission = await self._begin_provider_call(
                 provider, provider_name, model, cancel_event,
                 context_tokens=max(1, len(prompt) // 4 + max_output_tokens), scope=budget_scope_id,
+                operation="streaming generation",
             )
             stream = provider.stream_generate(model=model, prompt=prompt, **kwargs)
             while True:
@@ -1335,6 +1359,7 @@ class ProviderManager:
 
             model_call_admission = await self._begin_provider_call(
                 provider, provider_name, model, context_tokens=max(1, len(prompt) // 4 + max_output_tokens), scope=budget_scope_id,
+                operation="generation",
             )
             try:
                 raw_result = await provider.generate(model=model, prompt=prompt, **kwargs)
@@ -1437,7 +1462,9 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, scope=budget_scope_id, operation="embedding",
+            )
             try:
                 raw_result = await provider.embed(model=model, inputs=inputs)
             finally:
@@ -1554,7 +1581,9 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, scope=budget_scope_id, operation="audio transcription",
+            )
             try:
                 raw_result = await provider.transcribe_audio(
                     model=model,
@@ -1656,7 +1685,9 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, scope=budget_scope_id, operation="speech generation",
+            )
             try:
                 raw_result = await provider.synthesize_speech(
                     model=model,
@@ -1802,7 +1833,9 @@ class ProviderManager:
             if not await provider.is_available():
                 raise ConnectionError(f"Provider unavailable: {provider_name}")
 
-            model_call_admission = await self._begin_provider_call(provider, provider_name, model, scope=budget_scope_id)
+            model_call_admission = await self._begin_provider_call(
+                provider, provider_name, model, scope=budget_scope_id, operation="video generation",
+            )
             try:
                 raw_result = await provider.generate_video(
                     model=model,

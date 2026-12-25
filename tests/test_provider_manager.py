@@ -594,6 +594,67 @@ def test_reported_provider_rate_limit_blocks_execution_before_dispatch(report, m
     assert provider.generation_calls == 0
 
 
+def test_provider_rate_limit_reservation_serializes_requests_and_rechecks_before_dispatch(monkeypatch):
+    class QuotaProvider(BaseProvider):
+        provider_name = "unknown-quota-protocol-r23"
+        execution_scope = "external"
+        supports_rate_limit_reporting = True
+
+        def __init__(self):
+            self.remaining = 1
+            self.report_calls = 0
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": prompt}
+
+        async def get_rate_limit_report(self):
+            self.report_calls += 1
+            return {"remaining_requests": self.remaining}
+
+    monkeypatch.setattr(
+        provider_manager_module.model_selection_policy_repository,
+        "permission_reason", lambda **kwargs: None,
+    )
+    manager = ProviderManager()
+    provider = QuotaProvider()
+    manager.register(provider)
+    active = 0
+    peak = 0
+
+    async def invoke():
+        nonlocal active, peak
+        try:
+            admission = await manager._begin_provider_call(
+                provider, provider.provider_name, "unknown-model-73", operation="generation",
+            )
+        except ProviderRateLimitExceeded as error:
+            return error
+        try:
+            active += 1
+            peak = max(peak, active)
+            provider.remaining = 0
+            await asyncio.sleep(0.01)
+            return "admitted"
+        finally:
+            active -= 1
+            manager._end_provider_call(admission)
+
+    async def run():
+        return await asyncio.gather(invoke(), invoke())
+
+    outcomes = asyncio.run(run())
+    assert outcomes.count("admitted") == 1
+    assert sum(isinstance(item, ProviderRateLimitExceeded) for item in outcomes) == 1
+    assert peak == 1
+    assert provider.report_calls == 2
+
+
 def test_stream_metadata_and_errors_do_not_echo_provider_secrets(monkeypatch):
     class FailingStream(BaseProvider):
         provider_name = "private-failing-stream"
