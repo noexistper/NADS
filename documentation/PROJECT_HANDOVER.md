@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Persistent artifact-job restart acceptance at 2b128f8
+
+A temporary SQLite test now closes and disposes the initial engine after an artifact pipeline has persisted one completed stage and entered `interrupted`, then reopens the same file through new engine/session/repository instances. It verifies ownership and queued priority, reuses the completed stage, resumes with a fresh fenced lease and `paid_execution_authorized=false`, and rejects stale-lease checkpoint/finish writes. Focused agent-job tests **44 passed**; full regression **484 passed, 10 expected skips**. Broad restart coverage for every workflow/job kind remains outstanding. Persistence/security/recovery acceptance advances 50% → 75%; overall weighted completion **83.500% → 83.875%**, remaining **16.125%**. No live inference or paid execution occurred.
+
 ## Live dashboard project controls
 
 Headless Edge connected to a temporary API-backed instance and verified the project task view end to end: project filter hid an unrelated project's queued job, clearing it showed both jobs, priority changed to 9, and job actions transitioned queued → paused → resumed → cancelled. The resume confirmation explicitly declined paid execution authorization. The other project's job remained queued. This uses a temporary database and synthetic job records; no inference or package acquisition occurred. Together with prior dependency display/session controls and API state/role tests, this completes the dashboard project/task-control criterion. Weighted completion advances **83.125% → 83.500%**, with **16.500%** remaining. The current full regression is **483 passed, 10 expected skips**.

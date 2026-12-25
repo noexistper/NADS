@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Persistent job restart acceptance at 2b128f8
+
+The persistent artifact-job path now has a file-backed restart acceptance: close/dispose the original SQLite engine after a completed-stage checkpoint and interruption, create new engine/session/repository instances, then resume. Ownership, priority and finished output persist; resume clears historical paid authorization and issues a new lease; stale workers cannot append or complete. Agent-job suite: **44 passed**; full regression: **484 passed, 10 expected skips**. Broad workflow restart coverage remains open. Weighted Version 1.0 completion is **83.875%**.
+
 ## Current release work: scoped token accounting
 
 At implementation checkpoint `df31925`, the existing execution cost summary and dashboard expose credential-scoped input, output and total token aggregates with a per-field unreported count. This was verified with financial repository, authenticated API ownership, and dashboard acceptance tests (35 passed), followed by the full regression (483 passed, 10 expected skips). Weighted completion is 83.125%. All-path accounting for executions configured without history recording and lifetime aggregates beyond the bounded history window remain open; continue with the incomplete weighted criteria in `PROJECT_PROGRESS.md`.
