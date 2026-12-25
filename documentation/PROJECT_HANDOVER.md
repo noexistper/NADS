@@ -1,5 +1,13 @@
 # NADS Project Handover
 
+## Verified release work at 2db4eea
+
+Persistent development sessions can now link to an owned workflow project. The link survives session persistence/restart, travels with queued task payloads, and is supplied to planner, implementation, debugger, and repair model calls. ProviderManager rechecks the active credential’s project access and policy at dispatch. Financial reservations keep the workspace scope and add the linked project scope, so both configured ceilings are enforced and settled together. The additive session migration leaves existing sessions unlinked and unchanged. Project IDs are validated against the managed identifier format.
+
+Verification: full isolated-checkout regression **475 passed, 10 expected skips**; focused ownership, budget, provider, scheduler and repair suite **115 passed, 4 expected Docker opt-ins skipped**; current live Docker/runtime/restricted-egress suite **53 passed**; local Ollama queue/project-generation/isolated-repair check **1 passed**. Docker and Ollama were reachable. No model-generated JS/TS/Rust delivery retry, paid call, dependency/image download or deployment was performed.
+
+Previous **80.750%**, verified **80.750%**, remaining **19.250%**. Implementation checkpoint `2db4eea`. Browser-driven dashboard acceptance and the other criteria in `PROJECT_PROGRESS.md` remain open.
+
 ## Verified release work at 4e662fe
 
 Local resource admission no longer charges context already resident in Ollama a second time; it still enforces the configured free-VRAM reserve and charges only a requested context increase. The isolated runtime accepts `NADS_WORKSPACE_DOCKER_HOST` only for a local Windows named pipe or Linux Unix socket. The acceptance harness respects the configured Ollama context limit.

@@ -1,5 +1,13 @@
 # NADS Development Roadmap and Progress
 
+## Verified release work at 2db4eea
+
+Persistent lifecycle sessions now carry an optional owner-linked project identity from planning/creation through queued work and each model-backed executor stage. ProviderManager rechecks ownership and project policy, while financial reservations include both workspace and project scopes and settle/reconcile them together. The migration is additive and old sessions remain valid without a project link.
+
+Verification: **475 passed, 10 expected skips** in an isolated checkout; focused ownership/budget/provider/scheduler/repair tests **115 passed, 4 expected Docker opt-ins skipped**; Docker/runtime/restricted-egress integration suite **53 passed**; local Ollama lifecycle integration **1 passed**. No paid calls, downloads or deployment.
+
+Weighted completion remains **80.750%** (previous **80.750%**); this closes part of cross-workflow project attribution but does not complete all generic ownership, dashboard, provider reporting, multimodal or recovery criteria. Implementation `2db4eea`.
+
 ## Verified release work at 4e662fe
 
 Resource admission reuses Ollama-reported resident context without double-counting and continues to enforce the configured GPU reserve. `NADS_WORKSPACE_DOCKER_HOST` now supports only local Windows named pipes and Linux Unix sockets, allowing Docker Desktop's active Linux engine pipe to be selected while failing closed for TCP/remote endpoints. The live acceptance harness respects the configured context limit.
