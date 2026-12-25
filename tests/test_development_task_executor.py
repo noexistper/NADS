@@ -467,3 +467,118 @@ def test_missing_file_prompt_bounds_large_related_generated_files(tmp_path):
     assert result["status"] == "proposed"
     assert "[excerpt truncated]" in provider.calls[1]["prompt"]
     assert len(provider.calls[1]["prompt"]) < 5000
+
+
+def test_repeated_native_typescript_import_failure_returns_reviewable_deterministic_proposal(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Evidence based TypeScript extension repair")
+    workspace_id = workspace["workspace_id"]
+    test_path = "tests/tasks.test.ts"
+    service.write_file(
+        workspace_id, "src/tasks.ts", "export function createTask() { return true; }\n",
+    )
+    service.write_file(
+        workspace_id, test_path,
+        "import { test } from 'node:test';\n"
+        "import { createTask } from '../src/tasks.js';\n"
+        "test('creates a task', () => { if (!createTask()) throw new Error('failed'); });\n",
+    )
+    provider = Providers('{"root_cause":"Native TypeScript execution cannot resolve the missing JavaScript module."}')
+    executor = DevelopmentTaskExecutor(service, provider, WorkspaceTestRunner(), sessions=None)
+    spec = payload(workspace_id, task_type="debug_repair")
+    spec["execution"] = {
+        "language": "typescript", "test_paths": [test_path], "source_paths": ["src/tasks.ts"],
+    }
+    spec["session_task"]["target_paths"] = ["src/tasks.ts"]
+    spec["diagnostic_analysis"] = {
+        "category": "import_or_export", "fingerprint": "evidence-fingerprint",
+        "output_excerpt": (
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/scratch/project/src/tasks.js' "
+            "imported from /scratch/project/tests/tasks.test.ts"
+        ),
+    }
+    result = asyncio.run(executor._diagnose_and_repair(
+        spec, workspace, spec["session_task"], "ollama", "synthetic-local-model", [],
+    ))
+    assert result["status"] == "proposed"
+    assert result["repair_strategy"] == "typescript_runtime_evidence_patch"
+    assert result["repair_target_paths"] == [test_path]
+    assert len(provider.calls) == 1  # diagnosis only; exact evidence selects deterministic repair
+    proposal = service.get_file_change_proposal(workspace_id, result["proposals"][0]["proposal_id"])
+    assert proposal["status"] == "proposed"  # normal operator review gate remains in force
+    assert "../src/tasks.ts" in proposal["content"]
+    assert "creates a task" in proposal["content"]
+    assert service.read_file(workspace_id, test_path)["content"].endswith("../src/tasks.js';\n" +
+        "test('creates a task', () => { if (!createTask()) throw new Error('failed'); });\n")
+
+
+def test_typescript_builtin_runtime_failure_proposes_scoped_source_import_repair(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Evidence based TypeScript builtin import repair")
+    workspace_id = workspace["workspace_id"]
+    service.write_file(
+        workspace_id, "src/tasks.ts",
+        "import fileURLToPath from 'url';\n"
+        "export const projectPath = fileURLToPath(import.meta.url);\n",
+    )
+    service.write_file(
+        workspace_id, "tests/tasks.test.ts",
+        "import { test } from 'node:test';\ntest('loads task module', () => {});\n",
+    )
+    provider = Providers('{"root_cause":"Node url exports fileURLToPath as a named function."}')
+    executor = DevelopmentTaskExecutor(service, provider, WorkspaceTestRunner(), sessions=None)
+    spec = payload(workspace_id, task_type="debug_repair")
+    spec["execution"] = {
+        "language": "typescript", "test_paths": ["tests/tasks.test.ts"],
+        "source_paths": ["src/tasks.ts"],
+    }
+    spec["session_task"]["target_paths"] = ["src/tasks.ts"]
+    spec["diagnostic_analysis"] = {
+        "category": "runtime", "fingerprint": "named-import-fingerprint",
+        "output_excerpt": "TypeError: fileURLToPath is not a function\n    at src/tasks.ts:2:25",
+    }
+    result = asyncio.run(executor._diagnose_and_repair(
+        spec, workspace, spec["session_task"], "ollama", "synthetic-local-model", [],
+    ))
+    assert result["status"] == "proposed"
+    assert result["repair_target_paths"] == ["src/tasks.ts"]
+    proposal = service.get_file_change_proposal(workspace_id, result["proposals"][0]["proposal_id"])
+    assert proposal["status"] == "proposed"
+    assert "import { fileURLToPath } from 'node:url';" in proposal["content"]
+    assert "fileURLToPath(import.meta.url)" in proposal["content"]
+
+
+def test_typescript_missing_parent_runtime_failure_proposes_source_fix_with_review_gate(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Evidence based missing parent repair")
+    workspace_id = workspace["workspace_id"]
+    service.write_file(
+        workspace_id, "src/tasks.ts",
+        "import fs from 'fs';\nimport path from 'path';\n"
+        "export function save(file: string) {\n"
+        "  fs.writeFileSync(file, '{}');\n}\n",
+    )
+    service.write_file(workspace_id, "tests/tasks.test.ts", "import { test } from 'node:test';\n")
+    provider = Providers('{"root_cause":"The parent directory must exist before writing the persistent file."}')
+    executor = DevelopmentTaskExecutor(service, provider, WorkspaceTestRunner(), sessions=None)
+    spec = payload(workspace_id, task_type="debug_repair")
+    spec["execution"] = {
+        "language": "typescript", "test_paths": ["tests/tasks.test.ts"],
+        "source_paths": ["src/tasks.ts"],
+    }
+    spec["session_task"]["target_paths"] = ["src/tasks.ts"]
+    spec["diagnostic_analysis"] = {
+        "category": "runtime", "fingerprint": "enoent-fingerprint",
+        "output_excerpt": (
+            "Error: ENOENT: no such file or directory, open '/scratch/project/data/tasks.json'\n"
+            "    at TinyTasks.save (file:///scratch/project/src/tasks.ts:4:6)"
+        ),
+    }
+    result = asyncio.run(executor._diagnose_and_repair(
+        spec, workspace, spec["session_task"], "ollama", "synthetic-local-model", [],
+    ))
+    assert result["status"] == "proposed"
+    assert result["repair_target_paths"] == ["src/tasks.ts"]
+    proposal = service.get_file_change_proposal(workspace_id, result["proposals"][0]["proposal_id"])
+    assert proposal["status"] == "proposed"
+    assert "fs.mkdirSync(path.dirname(file), { recursive: true });" in proposal["content"]

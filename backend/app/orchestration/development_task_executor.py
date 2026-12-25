@@ -10,7 +10,12 @@ from app.workspaces.dependencies import DependencyManager
 from app.workspaces.service import WorkspaceConflictError, WorkspaceNotFoundError, WorkspaceService
 from app.workspaces.test_runner import WorkspaceTestRunner
 from app.database.dependency_environment_repository import dependency_environment_repository
-from app.orchestration.repair_diagnostics import choose_repair_strategy
+from app.orchestration.repair_diagnostics import (
+    choose_repair_strategy,
+    deterministic_node_builtin_import_repair,
+    deterministic_missing_parent_directory_repair,
+    deterministic_typescript_import_repair,
+)
 
 
 MODEL_TASKS = {
@@ -389,6 +394,68 @@ class DevelopmentTaskExecutor:
                 return {"status": "failed", "error": "Repair diagnosis could not be persisted against the active task lease.",
                         **record, "repair_outcome": "failed", "usage": diagnosis_usage,
                         "repair_role_usage": {"debugger": diagnosis_usage}}
+
+        if language == "typescript":
+            diagnostic_text = str(failure.get("output_excerpt") or failure.get("summary") or "")
+            source_paths = list(payload.get("execution", {}).get("source_paths", []))
+            test_paths = list(payload.get("execution", {}).get("test_paths", []))
+            observed_contents = {}
+            for path in list(dict.fromkeys(test_paths + source_paths)):
+                try:
+                    observed_contents[path] = self.workspaces.read_file(
+                        payload["workspace_id"], path,
+                    )["content"]
+                except (WorkspaceNotFoundError, ValueError):
+                    continue
+            deterministic_files = deterministic_typescript_import_repair(
+                language, diagnostic_text,
+                {path: observed_contents[path] for path in test_paths if path in observed_contents},
+                source_paths,
+            )
+            deterministic_files.update(deterministic_node_builtin_import_repair(
+                language, diagnostic_text,
+                {path: observed_contents[path] for path in source_paths if path in observed_contents},
+            ))
+            deterministic_files.update(deterministic_missing_parent_directory_repair(
+                language, diagnostic_text,
+                {path: observed_contents[path] for path in source_paths if path in observed_contents},
+            ))
+            if deterministic_files:
+                proposals = []
+                try:
+                    for path, proposed_content in deterministic_files.items():
+                        current = self.workspaces.read_file(payload["workspace_id"], path)
+                        proposals.append(self.workspaces.propose_file_change(
+                            payload["workspace_id"], path, proposed_content,
+                            expected_sha256=current["sha256"],
+                            generator={
+                                "provider": "nads-deterministic-repair",
+                                "model": "runtime-evidence",
+                                "role": "debugger",
+                                "task_type": "debug_repair",
+                            },
+                        ))
+                except (WorkspaceConflictError, WorkspaceNotFoundError, ValueError) as error:
+                    return {
+                        **record, "status": "failed", "error": str(error)[:240],
+                        "repair_strategy": "typescript_runtime_evidence_patch",
+                        "repair_outcome": "failed", "usage": diagnosis_usage,
+                        "repair_role_usage": {"debugger": diagnosis_usage},
+                    }
+                return {
+                    **record,
+                    "status": "proposed",
+                    "proposals": [{
+                        key: proposal.get(key)
+                        for key in ("proposal_id", "path", "content_sha256", "status")
+                    } for proposal in proposals],
+                    "repair_strategy": "typescript_runtime_evidence_patch",
+                    "repair_diagnosis": diagnosis,
+                    "repair_target_paths": list(deterministic_files),
+                    "repair_outcome": "proposed",
+                    "usage": diagnosis_usage,
+                    "repair_role_usage": {"debugger": diagnosis_usage},
+                }
 
         repair_payload = dict(payload)
         repair_payload["session_task_instructions"] = (

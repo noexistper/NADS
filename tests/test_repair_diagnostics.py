@@ -1,4 +1,11 @@
-from app.orchestration.repair_diagnostics import analyze_failure, choose_repair_strategy, select_repair_paths
+from app.orchestration.repair_diagnostics import (
+    analyze_failure,
+    choose_repair_strategy,
+    deterministic_missing_parent_directory_repair,
+    deterministic_node_builtin_import_repair,
+    deterministic_typescript_import_repair,
+    select_repair_paths,
+)
 
 
 def test_rust_diagnostics_extract_compiler_location_and_stable_fingerprint():
@@ -20,6 +27,98 @@ def test_typescript_module_failure_is_scoped_to_test_scaffold():
     assert diagnostic["category"] == "import_or_export"
     assert diagnostic["locations"][0]["path"] == "tests/tasks.test.ts"
     assert select_repair_paths(["src/tasks.ts"], ["tests/tasks.test.ts"], diagnostic) == ["tests/tasks.test.ts"]
+
+
+def test_typescript_native_strip_import_repair_only_changes_evidenced_source_extension():
+    diagnostic = (
+        "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/scratch/project/src/tasks.js' "
+        "imported from /scratch/project/tests/tasks.test.ts"
+    )
+    test_path = "tests/tasks.test.ts"
+    source = (
+        "import { test } from 'node:test';\n"
+        "import { createTask } from '../src/tasks.js';\n"
+        "test('rejects blank title', () => { /* assertion */ });\n"
+    )
+    repaired = deterministic_typescript_import_repair(
+        "typescript", diagnostic, {test_path: source}, ["src/tasks.ts"],
+    )
+    assert repaired == {test_path: source.replace("../src/tasks.js", "../src/tasks.ts")}
+    assert "rejects blank title" in repaired[test_path]
+
+
+def test_typescript_native_strip_import_repair_fails_closed_without_exact_evidence():
+    test_path = "tests/tasks.test.ts"
+    source = "import { createTask } from '../src/tasks.js';\n"
+    assert deterministic_typescript_import_repair(
+        "javascript", "ERR_MODULE_NOT_FOUND: missing module", {test_path: source}, ["src/tasks.ts"],
+    ) == {}
+    assert deterministic_typescript_import_repair(
+        "typescript",
+        "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/scratch/project/src/tasks.js' "
+        "imported from /scratch/project/tests/tasks.test.ts",
+        {test_path: source}, ["src/other.ts"],
+    ) == {}
+    assert deterministic_typescript_import_repair(
+        "typescript",
+        "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/scratch/project/src/tasks.js' "
+        "imported from /scratch/project/tests/tasks.test.ts",
+        {"tests/other.test.ts": source}, ["src/tasks.ts"],
+    ) == {}
+
+
+def test_typescript_native_strip_import_repair_accepts_node_error_summary_with_stack_url():
+    diagnostic = (
+        "Error [ERR_MODULE_NOT_FOUND]\n"
+        "  url: 'file://<workspace>/src/tasks.js'\n"
+        "test at tests/tasks.test.ts:1:1\n"
+    )
+    source = "import { createTask } from '../src/tasks.js';\n"
+    assert deterministic_typescript_import_repair(
+        "typescript", diagnostic, {"tests/tasks.test.ts": source}, ["src/tasks.ts"],
+    ) == {"tests/tasks.test.ts": "import { createTask } from '../src/tasks.ts';\n"}
+
+
+def test_typescript_node_named_builtin_import_repair_requires_matching_runtime_error():
+    path = "src/tasks.ts"
+    source = "import fileURLToPath from 'url';\nconst filename = fileURLToPath(import.meta.url);\n"
+    assert deterministic_node_builtin_import_repair(
+        "typescript", "TypeError: fileURLToPath is not a function", {path: source},
+    ) == {path: "import { fileURLToPath } from 'node:url';\nconst filename = fileURLToPath(import.meta.url);\n"}
+    assert deterministic_node_builtin_import_repair(
+        "typescript", "TypeError: other is not a function", {path: source},
+    ) == {}
+    assert deterministic_node_builtin_import_repair(
+        "javascript", "TypeError: fileURLToPath is not a function", {path: source},
+    ) == {}
+    assert deterministic_node_builtin_import_repair(
+        "typescript", "ReferenceError: fileURLToPath is not defined",
+        {path: "const filename = fileURLToPath(import.meta.url);\n"},
+    ) == {path: "import { fileURLToPath } from 'node:url';\nconst filename = fileURLToPath(import.meta.url);\n"}
+
+
+def test_typescript_enoent_repair_adds_parent_creation_at_reported_write_location():
+    path = "src/tasks.ts"
+    source = (
+        "import fs from 'fs';\nimport path from 'path';\n"
+        "export function save(file: string) {\n"
+        "  fs.writeFileSync(file, '{}');\n}\n"
+    )
+    diagnostic = (
+        "Error: ENOENT: no such file or directory, open '/scratch/project/data/tasks.json'\n"
+        "    at TinyTasks.save (file:///scratch/project/src/tasks.ts:4:6)\n"
+    )
+    assert deterministic_missing_parent_directory_repair(
+        "typescript", diagnostic, {path: source},
+    ) == {path: (
+        "import fs from 'fs';\nimport path from 'path';\n"
+        "export function save(file: string) {\n"
+        "  fs.mkdirSync(path.dirname(file), { recursive: true });\n"
+        "  fs.writeFileSync(file, '{}');\n}\n"
+    )}
+    assert deterministic_missing_parent_directory_repair(
+        "typescript", "ENOENT: no such file or directory", {path: source},
+    ) == {}
 
 
 def test_compiler_error_reported_in_generated_test_targets_test_file():

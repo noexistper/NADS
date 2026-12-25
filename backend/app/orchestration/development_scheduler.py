@@ -68,9 +68,8 @@ def _focused_repair_targets(source_paths: list[str], test_paths: list[str], diag
 
 
 def _failed_isolated_test_diagnostics(tasks: list[dict], limit: int = 2600) -> str:
-    """Collect every completed failing test result so a repair sees parallel test failures."""
-    reports = []
-    for task in tasks:
+    """Return the latest failed test run, excluding stale failures from earlier repairs."""
+    for task in reversed(tasks):
         if task.get("task_type") != "isolated_test" or task.get("status") != "completed":
             continue
         result = task.get("result") or {}
@@ -79,8 +78,8 @@ def _failed_isolated_test_diagnostics(tasks: list[dict], limit: int = 2600) -> s
             continue
         output = str(test_result.get("output", "")).strip()
         if output:
-            reports.append(f"[{task.get('task_id', 'isolated_test')}]\n{output[-1150:]}")
-    return "\n\n".join(reports)[-limit:]
+            return f"[{task.get('task_id', 'isolated_test')}]\n{output[-limit:]}"
+    return ""
 
 
 class DevelopmentTaskScheduler:

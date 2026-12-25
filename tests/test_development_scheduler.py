@@ -58,7 +58,7 @@ def test_repair_target_selection_preserves_assertion_oracles_but_scopes_parse_er
     assert _focused_repair_targets(source, ["tests/other.test.ts"], ts_extension) == ["tests/other.test.ts"]
 
 
-def test_debug_repair_context_includes_all_completed_isolated_test_failures():
+def test_debug_repair_context_uses_latest_failure_and_excludes_stale_repair_failures():
     tasks = [
         {"task_id": "validation", "task_type": "isolated_test", "status": "completed",
          "result": {"initial_test": {"status": "failed", "output": "missing data directory"}}},
@@ -68,8 +68,8 @@ def test_debug_repair_context_includes_all_completed_isolated_test_failures():
          "result": {"initial_test": {"status": "failed", "output": "must not include pending task"}}},
     ]
     diagnostic = _failed_isolated_test_diagnostics(tasks)
-    assert "[validation]" in diagnostic and "missing data directory" in diagnostic
     assert "[persistence]" in diagnostic and "persistence assertion failed" in diagnostic
+    assert "missing data directory" not in diagnostic
     assert "must not include pending task" not in diagnostic
 
 

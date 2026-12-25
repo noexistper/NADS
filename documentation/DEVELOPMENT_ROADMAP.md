@@ -1,5 +1,15 @@
 # NADS Development Roadmap and Progress
 
+## Current continuation: TypeScript lifecycle acceptance and repair reliability
+
+The fresh local TypeScript natural-language delivery test completed its persisted lifecycle through isolated Docker testing, reviewed repair proposals, requirement validation and delivery. Four proposal approvals were recorded; no manual code was supplied. The test used local Ollama at a 4096-token context, single-job inference and the preloaded digest-pinned Node image with network disabled. No paid call or download occurred. Full regression is **499 passed, 10 expected skips**; targeted repair/executor/scheduler/trusted-extension verification is **53 passed**. Revocation is also verified to stop a trusted external-agent discovery callback before plugin code runs.
+
+The acceptance exposed stale diagnostics from prior failed runs. Repair routing now uses the most recent failed isolated run. Bounded TypeScript evidence repair proposals cover native source-extension mismatch, URL named-import errors and an absent parent directory at a reported synchronous write. Each proposal still requires the established review gate. This closes the specific TypeScript integration defects but does not close the broader provider/plugin, resource-residency, heterogeneous handover, multimodal, ownership or universal acceptance criteria. Weighted completion remains **86.250%**.
+
+## Next weighted criteria
+
+Continue from the incomplete criteria table in `PROJECT_PROGRESS.md`: trusted adapter/runtime/plugin execution and revocation; operation readiness; provider quota and residency scheduling; registry provenance; heterogeneous handover and recovery; user policy ownership; typed conversion validation; and final acceptance/security. The next implementation should close one full provider/plugin vertical path with deterministic acceptance, then proceed without reopening already complete dashboard or financial criteria.
+
 ## Content-free metering for history-disabled execution at 785fa95 / 3e6beca
 
 `record_history=false` still suppresses prompt/response history, but normalized ProviderManager text, streaming, embedding, transcription, speech and video calls now persist content-free token, time and cost accounting in an additive table. Execution cost summaries merge this table with ordinary history while retaining credential/provider/model scope and bounded pagination. Focused financial/provider tests passed **82**; full regression passed **486, 10 expected skips**. Financial token/rate criterion is now complete, bringing the fixed weighted estimate to **84.500%**. Automatic retention policy and unbounded user-visible summary/export remain open operational work.

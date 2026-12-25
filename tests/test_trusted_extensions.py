@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import asyncio
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -118,6 +119,35 @@ def test_provider_activation_matches_trusted_manifest_and_live_approval(monkeypa
         assert "revoked" in str(error)
     else:
         raise AssertionError("Revocation must fail closed before provider dispatch.")
+
+
+def test_revoked_external_agent_is_blocked_before_discovery_callbacks(monkeypatch):
+    source_path = Path(__file__).resolve()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
+             "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
+             "operations": ["generation"]}
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(state)
+
+    class ObservedAgent(SyntheticPrivateAgent):
+        def __init__(self):
+            self.availability_calls = 0
+
+        async def is_available(self):
+            self.availability_calls += 1
+            return True
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    manager = ProviderManager()
+    provider = ObservedAgent()
+    manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
+    state["state"] = "revoked"
+    result = asyncio.run(manager.discover_from_provider(provider.provider_name))
+    assert result["success"] is False
+    assert provider.availability_calls == 0
 
 
 def test_provider_activation_rejects_untrusted_or_mismatched_adapter(monkeypatch):

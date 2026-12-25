@@ -1,6 +1,7 @@
 """Bounded, language-aware analysis of isolated compiler and test output."""
 
 import hashlib
+import posixpath
 import re
 
 
@@ -9,6 +10,177 @@ _LOCATION = re.compile(
 )
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s*ms\b", re.IGNORECASE)
+_MISSING_TS_MODULE = re.compile(
+    r"Cannot find module ['\"](?P<module>[^'\"]+\.js)['\"] imported from ['\"]?(?P<importer>[^'\"\s]+\.test\.ts)['\"]?",
+    re.IGNORECASE,
+)
+_MISSING_TS_MODULE_URL = re.compile(
+    r"url:\s*['\"]file://(?:<workspace>/|/scratch/project/)?(?P<module>[^'\"\s]+\.js)['\"]",
+    re.IGNORECASE,
+)
+_TS_TEST_MARKER = re.compile(
+    r"(?m)^test at (?P<importer>(?:<workspace>/)?[^\s:]+\.test\.ts):\d+:\d+\s*$",
+    re.IGNORECASE,
+)
+_RELATIVE_JS_IMPORT = re.compile(r"(?P<quote>['\"])(?P<specifier>\.\.?/[^'\"]+\.js)(?P=quote)")
+_FILE_URL_TO_PATH_FAILURE = re.compile(
+    r"\b(?:TypeError:\s*fileURLToPath is not a function|ReferenceError:\s*fileURLToPath is not defined)\b",
+)
+_FILE_URL_TO_PATH_IMPORT = re.compile(
+    r"(?m)^\s*import\s+fileURLToPath\s+from\s+['\"](?:node:)?url['\"]\s*;?\s*$",
+)
+_ENOENT_SOURCE_LOCATION = re.compile(
+    r"\((?:file://)?(?:<workspace>/|/scratch/project/)?(?P<path>[^\s():]+\.ts):(?P<line>\d+):\d+\)",
+)
+
+
+def deterministic_typescript_import_repair(
+    language: str,
+    diagnostic: str,
+    test_contents: dict[str, str],
+    source_paths: list[str],
+) -> dict[str, str]:
+    """Return reviewable TS test edits for an observed missing-JS/source-TS import.
+
+    Node's native TypeScript stripping executes the source tree and requires
+    source imports to resolve to ``.ts`` files. This narrow repair only applies
+    when the runtime reported that exact missing ``.js`` module, the importer is
+    an allowed test file, and its matching ``.ts`` source is in the execution
+    snapshot. Callers must still submit the result as a normal approval-gated
+    workspace proposal.
+    """
+    if str(language or "").casefold() != "typescript" or "ERR_MODULE_NOT_FOUND" not in str(diagnostic):
+        return {}
+    evidence = str(diagnostic)
+    match = _MISSING_TS_MODULE.search(evidence)
+    module_value = match.group("module") if match else None
+    importer_value = match.group("importer") if match else None
+    if not match and "ERR_MODULE_NOT_FOUND" in evidence:
+        module_match = _MISSING_TS_MODULE_URL.search(evidence)
+        importer_match = _TS_TEST_MARKER.search(evidence)
+        if module_match and importer_match:
+            module_value = module_match.group("module")
+            importer_value = importer_match.group("importer")
+    if not module_value or not importer_value:
+        return {}
+
+    def normalize(value: str) -> str:
+        cleaned = value.replace("\\", "/")
+        marker = "/scratch/project/"
+        index = cleaned.casefold().find(marker)
+        if index >= 0:
+            cleaned = cleaned[index + len(marker):]
+        return posixpath.normpath(cleaned).lstrip("./")
+
+    missing_module = normalize(module_value)
+    importer_path = normalize(importer_value)
+    allowed_tests = {normalize(path): path for path in test_contents}
+    allowed_sources = {normalize(path) for path in source_paths}
+    selected_test = next(
+        ((normalized, path) for normalized, path in allowed_tests.items()
+         if importer_path == normalized or importer_path.endswith("/" + normalized)),
+        None,
+    )
+    if selected_test is None:
+        return {}
+    selected_normalized, selected_path = selected_test
+    patched = test_contents[selected_path]
+    changed = False
+    for import_match in list(_RELATIVE_JS_IMPORT.finditer(patched)):
+        resolved_js = posixpath.normpath(posixpath.join(
+            posixpath.dirname(selected_normalized), import_match.group("specifier"),
+        )).lstrip("./")
+        resolved_ts = re.sub(r"\.js$", ".ts", resolved_js, flags=re.IGNORECASE)
+        reported_match = missing_module == resolved_js or missing_module.endswith("/" + resolved_js)
+        source_match = resolved_ts in allowed_sources or any(
+            source.endswith("/" + resolved_ts) for source in allowed_sources
+        )
+        if reported_match and source_match:
+            start, end = import_match.span("specifier")
+            patched = patched[:start] + import_match.group("specifier")[:-3] + ".ts" + patched[end:]
+            changed = True
+    return {selected_path: patched} if changed and patched != test_contents[selected_path] else {}
+
+
+def deterministic_node_builtin_import_repair(
+    language: str,
+    diagnostic: str,
+    file_contents: dict[str, str],
+) -> dict[str, str]:
+    """Repair an evidenced Node URL named import while retaining proposal review."""
+    if (str(language or "").casefold() != "typescript"
+            or not _FILE_URL_TO_PATH_FAILURE.search(str(diagnostic))):
+        return {}
+    for path, content in file_contents.items():
+        corrected, count = _FILE_URL_TO_PATH_IMPORT.subn(
+            "import { fileURLToPath } from 'node:url';", content, count=1,
+        )
+        if not count and not re.search(r"\bimport\s*\{[^}]*\bfileURLToPath\b[^}]*\}\s*from\s*['\"](?:node:)?url['\"]", content):
+            corrected = "import { fileURLToPath } from 'node:url';\n" + content
+            count = 1
+        if count and corrected != content:
+            return {path: corrected}
+    return {}
+
+
+def deterministic_missing_parent_directory_repair(
+    language: str,
+    diagnostic: str,
+    source_contents: dict[str, str],
+) -> dict[str, str]:
+    """Propose parent creation for a source-located synchronous ENOENT write."""
+    text = str(diagnostic)
+    if (str(language or "").casefold() != "typescript"
+            or "ENOENT" not in text or "no such file or directory" not in text.casefold()):
+        return {}
+    location = _ENOENT_SOURCE_LOCATION.search(text)
+    if location is None:
+        return {}
+
+    def normalize(value: str) -> str:
+        cleaned = value.replace("\\", "/")
+        marker = "/scratch/project/"
+        index = cleaned.casefold().find(marker)
+        if index >= 0:
+            cleaned = cleaned[index + len(marker):]
+        return posixpath.normpath(cleaned).lstrip("./")
+
+    reported_path = normalize(location.group("path"))
+    selected = next(((path, content) for path, content in source_contents.items()
+                     if normalize(path) == reported_path or reported_path.endswith("/" + normalize(path))), None)
+    if selected is None:
+        return {}
+    path, content = selected
+    lines = content.splitlines(keepends=True)
+    line_index = int(location.group("line")) - 1
+    if line_index < 0 or line_index >= len(lines):
+        return {}
+    write = re.search(
+        r"^(?P<indent>\s*)(?P<receiver>[A-Za-z_$][\w$]*)\.writeFileSync\(\s*(?P<target>[^,()]+)\s*,",
+        lines[line_index],
+    )
+    if write is None or re.search(r"\bmkdirSync\s*\(", content):
+        return {}
+    receiver = write.group("receiver")
+    target = write.group("target").strip()
+    fs_import = re.search(
+        rf"import\s+(?:(?:\*\s+as\s+)?{re.escape(receiver)}\b|{re.escape(receiver)}\s*,[^;]*?)\s+from\s*['\"](?:node:)?fs['\"]"
+        rf"|(?:const|let|var)\s+{re.escape(receiver)}\s*=\s*require\(['\"](?:node:)?fs['\"]\)",
+        content,
+    )
+    if fs_import is None:
+        return {}
+    path_namespace = re.search(r"\b([A-Za-z_$][\w$]*)\.dirname\s*\(", content)
+    if path_namespace is None:
+        path_namespace = re.search(
+            r"import\s+([A-Za-z_$][\w$]*)\s+from\s*['\"](?:node:)?path['\"]", content,
+        )
+    if path_namespace is None:
+        return {}
+    indent = write.group("indent")
+    insertion = f"{indent}{receiver}.mkdirSync({path_namespace.group(1)}.dirname({target}), {{ recursive: true }});\n"
+    updated = "".join(lines[:line_index] + [insertion] + lines[line_index:])
+    return {path: updated} if updated != content else {}
 
 
 def analyze_failure(language: str, output: str, allowed_paths: list[str] | None = None) -> dict:
