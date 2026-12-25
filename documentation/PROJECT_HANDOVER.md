@@ -1,8 +1,16 @@
 # NADS Project Handover
 
-## Current verified checkpoint: 12ced4c
+## Verified registry manager acceptance at 12ced4c
 
 The operator dashboard extension form now accepts a JSON metadata object and forwards it to the existing typed manifest API. Headless Edge verified invalid JSON rejection, submitting an open-vocabulary runtime manifest, exact-digest operator trust and persisted metadata. In conjunction with the preceding browser smoke for model inventory/filtering, pricing, custom-model retirement/reactivation, provider resource reporting and project controls, this completes the weighted dynamic model/provider manager dashboard criterion. The page does not download, import, or execute extension packages. Focused dashboard/trusted-extension tests passed **10**; full regression passed **482 with 10 expected skips**; JavaScript syntax and Git whitespace checks passed. Docker Desktop 29.10.2 and the local Ollama inventory (`qwen3.5:9b`) were reachable. No inference, paid call, or download occurred. Overall weighted completion is **82.125%**; lifecycle/recommendation controls, complete project control coverage, financial reconciliation, provider-wide reporting and broad recovery criteria remain unfinished.
+
+## Editable recommendation and fresh local inventory at 018aa22
+
+The recommended team dashboard now renders editable role and model fields with per-agent evidence reasons. It rejects duplicate/blank assignments in the UI and sends the edited values through the existing confirmation route; confirmation remains distinct from recommendation and does not set paid authorization by default. Ollama declares its model inventory kind as local, allowing its provider-reported installed status to remain available in discovery, while remote inventory records continue to require separate readiness evidence. Headless Edge verified editing and forwarding a deterministic synthetic team without inference; targeted discovery/model normalization/dashboard/orchestration tests passed **78**; full regression passed **482, 10 expected skips**. No paid calls or downloads.
+
+Dashboard lifecycle/recommendation acceptance is complete, advancing total weighted completion **82.125% → 82.500%**, with **17.500%** remaining. The local service contains one runnable model, so a genuine two-model live recommendation could not be produced; deterministic heterogeneous-provider tests cover the team selector. The test database, browser and workspace were temporary, and no production data was touched.
+
+A further temporary Edge smoke created a two-task workspace session, verified dependency text in the dashboard and exercised pause, resume and cancel transitions. These session controls work without model execution. The weighted live project-task/control criterion remains at 75% until acceptance covers task priority, project filtering and remaining job-control types.
 
 ## Verified model allocation at 9481af4 / 874d923
 
