@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Latest adapter trust dispatch checkpoint
+
+Implementation checkpoint `2b5dbb6`; full regression **504 passed, 10 expected skips**; provider, adapter and trusted-extension tests **61 passed**. A revoked trusted adapter could pass the first authorization check, then have a quota or modality availability callback entered before the next fence. ProviderManager now validates the trusted manifest and source digest immediately before rate-limit reporting and routes embedding, audio transcription, speech generation and video availability checks through the same live trust-verified probe as text generation. A synthetic extension revoked during its quota callback is denied before availability or embedding dispatch. Weighted provider/plugin score remains 75% because broader protocol/operation and isolation acceptance is still outstanding; total remains **86.750%**. No inference, paid call, download or production-data change occurred.
+
 ## Latest verified continuation checkpoint: adaptive resource acceptance
 
 Implementation checkpoint `05162ce`; weighted completion **86.750%** (previous **86.250%**, remaining **13.250%**). Full regression: **503 passed, 10 expected skips**; resource/provider/runtime target: **48 passed**; live Docker isolation, registered JavaScript/TypeScript/Rust runtimes and denied dependency egress: **5 passed**. Local Docker Engine 29.10.2 and Ollama are reachable; Ollama lists `qwen3.5:9b` and no inference was required for this milestone.

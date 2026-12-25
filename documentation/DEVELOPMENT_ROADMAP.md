@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Current trust-boundary repair
+
+At `2b5dbb6`, ProviderManager now revalidates a trusted extension's persisted approval and source digest before calling its rate-limit reporter and before availability callbacks for embeddings, audio transcription, speech generation and video generation. This closes a revocation window left by direct availability calls; execution still rechecks trust before the operation itself. A synthetic adapter revoked inside its quota callback is blocked before later availability or embedding callbacks. Provider/adapter/trust tests: **61 passed**; full regression: **504 passed, 10 expected skips**. This defect fix does not close the weighted provider/plugin acceptance (still 75%). No live or paid provider call occurred.
+
 ## Current verified milestone: adaptive resource scheduling
 
 The latest implementation checkpoint `05162ce` closes the weighted resource-management criterion based on the existing acceptance checklist. Full regression is **503 passed, 10 expected skips**; focused resource/provider/runtime tests are **48 passed**; live tests against preloaded Docker images are **5 passed** (Python isolation, JavaScript, TypeScript, Rust and restricted dependency egress). Docker Engine 29.10.2 and local Ollama are reachable; installed model inventory includes `qwen3.5:9b`. No model inference, paid calls, downloads or deployment occurred in this milestone.
