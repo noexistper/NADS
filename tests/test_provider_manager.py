@@ -554,6 +554,68 @@ def test_model_unload_is_blocked_while_same_model_has_active_execution():
     assert unload_calls == ["private-model"]
 
 
+def test_idle_unload_requires_idle_lease_and_records_residency_transition():
+    unload_calls = []
+    finished_states = []
+
+    class LifecycleProvider(BaseProvider):
+        provider_name = "private-runtime-r81"
+        execution_scope = "external"
+        supports_model_unloading = True
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": prompt}
+
+        async def unload_model(self, model):
+            unload_calls.append(model)
+            return {"state": "unloaded", "model": model}
+
+    class RuntimeControl:
+        unload_disabled = False
+
+        def __init__(self):
+            self.is_idle = False
+            self.payloads = []
+            self.jobs = self
+
+        def active_payloads(self):
+            return self.payloads
+
+        def idle(self, key, model):
+            return self.is_idle
+
+        def note_finished(self, key, state):
+            finished_states.append((key, state))
+
+    manager = ProviderManager()
+    provider = LifecycleProvider()
+    manager.register(provider)
+    control = RuntimeControl()
+    manager.runtime_control = control
+
+    async def scenario():
+        control.payloads = [{"model_id": "busy-model"}]
+        busy = await manager.unload_model(provider.provider_name, "resident-model", idle_only=True)
+        control.payloads = []
+        not_idle = await manager.unload_model(provider.provider_name, "resident-model", idle_only=True)
+        control.is_idle = True
+        unloaded = await manager.unload_model(provider.provider_name, "resident-model", idle_only=True)
+        return busy, not_idle, unloaded
+
+    busy, not_idle, unloaded = asyncio.run(scenario())
+    assert busy["result"]["state"] == "skipped"
+    assert not_idle["result"]["state"] == "skipped"
+    assert unloaded["result"]["state"] == "unloaded"
+    assert unload_calls == ["resident-model"]
+    assert finished_states == [(manager._model_call_key(provider.provider_name, "resident-model"), "unloaded")]
+
+
 @pytest.mark.parametrize(
     "report, message",
     [

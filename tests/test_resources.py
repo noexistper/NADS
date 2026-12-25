@@ -184,6 +184,55 @@ def test_resource_snapshots_are_persisted_and_returned_newest_first(tmp_path):
     assert [row["host"]["cpu_percent"] for row in history.list_recent(10)] == [15, 12]
 
 
+def test_persisted_resource_sample_reconciles_provider_calls_and_job_queue(tmp_path, monkeypatch):
+    class ProviderManager:
+        def model_runtime_states(self):
+            return [{"provider": "private-runtime-r91", "model_id": "custom-model-x7",
+                     "state": "working", "active_calls": 1, "queued_calls": 0,
+                     "observed_by": "nads_provider_manager"}]
+
+    class ActiveJobs:
+        def active_payloads(self):
+            return [
+                {"job_id": "job-running", "status": "running",
+                 "request": {"provider": "private-runtime-r91", "model": "custom-model-x7"}},
+                {"job_id": "job-queued", "status": "queued", "request": {"provider": "other"}},
+            ]
+
+    class ActiveSessions:
+        def list_active(self):
+            return []
+
+        def list_recent(self):
+            return []
+
+    class Memory:
+        total = 16_000
+        available = 8_000
+        percent = 50.0
+
+    monkeypatch.setattr(module.psutil, "virtual_memory", lambda: Memory())
+    monkeypatch.setattr(module.psutil, "cpu_percent", lambda interval: 12.5)
+    monkeypatch.setattr(ResourceMonitor, "_gpu", staticmethod(lambda: {"available": False}))
+    monkeypatch.setattr(ResourceMonitor, "_ollama", staticmethod(lambda: {"available": False, "models": []}))
+    engine = create_engine(f"sqlite:///{(tmp_path / 'resource-reconciliation.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    history = ResourceHistoryRepository(sessionmaker(bind=engine))
+    try:
+        monitor = ResourceMonitor(ActiveJobs(), ActiveSessions(), history=history,
+                                  provider_manager=ProviderManager())
+        sampled = monitor.snapshot()
+        restored = history.list_recent(1)[0]
+        assert restored["model_calls"] == sampled["model_calls"]
+        assert restored["agents"] == sampled["agents"]
+        assert restored["model_calls"][0]["state"] == "working"
+        assert restored["agents"]["active_jobs"] == 2
+        assert restored["agents"]["queued_jobs"] == 1
+        assert restored["agents"]["running_jobs"] == 1
+    finally:
+        engine.dispose()
+
+
 def test_resource_api_requires_operator(monkeypatch):
     from app.api import resources
 
