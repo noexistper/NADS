@@ -12,6 +12,8 @@ Dashboard lifecycle/recommendation acceptance is complete, advancing total weigh
 
 A further temporary Edge smoke created a two-task workspace session, verified dependency text in the dashboard and exercised pause, resume and cancel transitions. These session controls work without model execution. The weighted live project-task/control criterion remains at 75% until acceptance covers task priority, project filtering and remaining job-control types.
 
+`144e7ba` adds an authenticated API regression for queued-job priority: operators can set priorities 0–9, readers are denied, out-of-range values are rejected, and a running job cannot be reprioritized. The focused jobs/dashboard suite passed **45**, followed by a full regression of **483 passed, 10 expected skips**. Overall completion remains **82.500%** because the full project-filter and queued-job browser matrix remains open.
+
 ## Verified model allocation at 9481af4 / 874d923
 
 The shared allocator accepts an open benchmark category and includes scoped score/run/duration evidence, cached provider health, capability evidence, configured price, context, resource/residency evidence and saved model preferences in ranking. Recent cached provider failures are rejected. Unknown prices remain explicit and are not treated as free. The authenticated allocation API validates and forwards the category. This does not trigger provider calls; team recommendations retain their existing task-category and execution-history ranking.

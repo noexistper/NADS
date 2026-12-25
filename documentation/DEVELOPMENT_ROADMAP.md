@@ -8,6 +8,8 @@ Targeted discovery/normalizer/dashboard/orchestration checks: **78 passed**; ful
 
 Temporary headless Edge acceptance also verified a visible dependent task and active → paused → active → cancelled session controls without inference. This does not close the project task/control criterion: queued-job priority, project-scoped filtering and remaining workflow job types still need integrated browser evidence.
 
+At `144e7ba`, priority control is covered at the API boundary: operator role and 0–9 constraints are enforced, read-only users are denied, and only queued jobs can be reprioritized. The jobs/dashboard suite passed **45**; full regression passed **483, 10 expected skips**. The score remains **82.500%** because project filtering and queued job controls across all dashboard job kinds still need complete browser acceptance.
+
 ## Verified extension manifest dashboard integration at 12ced4c
 
 The operator extension form now parses an optional JSON object and sends it as manifest metadata. Invalid JSON and non-object values are rejected before a request. The existing API remains authoritative for runtime/artifact metadata constraints; operator trust still names the submitted source digest, and no package is acquired or dynamically imported. Headless Edge acceptance verified submission, exact-digest trust and persisted runtime metadata. Combined with the earlier dashboard browser run over model inventory/filter, price editing, custom-model retire/reactivate and provider resource reports, this completes the dashboard model/provider manager criterion.
