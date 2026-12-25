@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import importlib.util
+import sys
 
 import pytest
 
@@ -773,6 +775,42 @@ def test_trusted_registered_adapter_handles_an_unknown_typed_format():
     assert "private record: new model family" in providers.calls[0]["prompt"]
     assert artifacts.saved[0][1:4] == (b"safe generated output", custom_format, custom_format)
     assert result["output"]["parts"][0]["content_kind"] == "private_record"
+
+
+def test_trusted_artifact_adapter_source_tampering_blocks_later_dispatch(tmp_path, monkeypatch):
+    source_path = tmp_path / "private_artifact_adapter.py"
+    source = (
+        "class PrivateAdapter:\n"
+        "    content_kind = 'private_record'\n"
+        "    format = 'application/x-private-record-r92'\n"
+        "    media_type = 'application/x-private-record-r92'\n"
+        "    def resolve_input(self, service, workspace_id, part, contract, data_sharing_authorized): return 'record'\n"
+        "    def validate_contract(self, service, contract, label): return None\n"
+        "    def serialize_output(self, service, response, contract): return str(response).encode()\n"
+    )
+    source_path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("nads_private_artifact_adapter", source_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    adapter = module.PrivateAdapter()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    manifest = {"state": "trusted", "kind": "artifact_adapter", "package_sha256": digest,
+                "metadata": {"content_kind": adapter.content_kind, "format": adapter.format,
+                             "media_type": adapter.media_type}}
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(manifest)
+
+    repository_module = importlib.import_module("app.database.trusted_extension_repository")
+    monkeypatch.setattr(repository_module, "trusted_extension_repository", Repository())
+    service = ArtifactDispatchService(FakeArtifacts(), FakeProviders(), adapters=[])
+    service.register_trusted_extension("private-artifact-r92", adapter, str(source_path))
+    source_path.write_text(source + "# changed after approval\n", encoding="utf-8")
+    with pytest.raises(ArtifactDispatchError, match="approval is missing or revoked"):
+        service._adapter_for(adapter.content_kind, adapter.format)
 
 
 def test_artifact_dispatch_requires_consent_for_json_artifact_and_rejects_invalid_output():

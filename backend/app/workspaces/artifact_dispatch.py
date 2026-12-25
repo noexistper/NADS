@@ -203,7 +203,7 @@ class ArtifactDispatchService:
         self.artifacts = artifacts
         self.providers = providers
         self._adapters: dict[tuple[str, str], ArtifactFormatAdapter] = {}
-        self._trusted_bindings: dict[tuple[str, str], tuple[str, str]] = {}
+        self._trusted_bindings: dict[tuple[str, str], tuple[str, str, str]] = {}
         built_ins = [TextArtifactAdapter(), JsonArtifactAdapter(), VectorAdapter(),
                      DocumentAdapter("document", "text/markdown"), DocumentAdapter("code", "text/x-source")]
         if adapters is None:
@@ -287,7 +287,7 @@ class ArtifactDispatchService:
             raise ValueError("Artifact adapter formats do not match the trusted manifest.")
         key = (adapter.content_kind, adapter.format)
         self.register_adapter(adapter)
-        self._trusted_bindings[key] = (extension_id, digest)
+        self._trusted_bindings[key] = (extension_id, digest, str(source_path))
         return {"extension_id": extension_id, "content_kind": key[0], "format": key[1], "state": "active"}
 
     def _adapter_for(self, content_kind: str, format_name: str) -> ArtifactFormatAdapter:
@@ -295,9 +295,19 @@ class ArtifactDispatchService:
         binding = self._trusted_bindings.get(key)
         if binding is not None:
             from app.database.trusted_extension_repository import trusted_extension_repository
-            extension_id, digest = binding
+            extension_id, digest, source_path_value = binding
             manifest = trusted_extension_repository.get(extension_id)
-            if manifest is None or manifest.get("state") != "trusted" or manifest.get("package_sha256") != digest:
+            try:
+                source_path = Path(source_path_value)
+                source_valid = (
+                    source_path.is_file() and not source_path.is_symlink()
+                    and source_path.stat().st_size <= 16_777_216
+                    and hashlib.sha256(source_path.read_bytes()).hexdigest() == digest
+                )
+            except OSError:
+                source_valid = False
+            if (manifest is None or manifest.get("state") != "trusted"
+                    or manifest.get("package_sha256") != digest or not source_valid):
                 raise ArtifactDispatchError("Trusted artifact adapter approval is missing or revoked.")
         adapter = self._adapters.get(key)
         if adapter is None:
