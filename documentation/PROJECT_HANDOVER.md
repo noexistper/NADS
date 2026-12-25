@@ -1,5 +1,11 @@
 # NADS Project Handover
 
+## Scoped token accounting at df31925
+
+The execution cost summary includes credential-scoped input, output and total token aggregates, plus a separate unreported count for each field. Dashboard labels preserve the distinction between a measured zero and missing provider usage. Authorization-denial history is excluded from usage totals, and prompts/responses are not returned by the summary. This is a bounded history summary and still omits calls configured with `record_history=False`; it does not close all-path token attribution.
+
+Verification: financial accounting, execution API, and dashboard acceptance tests **35 passed**; full regression **483 passed, 10 expected skips**; JavaScript syntax and Git whitespace checks passed. The financial token/rate criterion advanced 50% to 75%; overall weighted completion **82.500% → 83.125%**, remaining **16.875%**. No inference, paid call, download or deployment occurred.
+
 ## Verified registry manager acceptance at 12ced4c
 
 The operator dashboard extension form now accepts a JSON metadata object and forwards it to the existing typed manifest API. Headless Edge verified invalid JSON rejection, submitting an open-vocabulary runtime manifest, exact-digest operator trust and persisted metadata. In conjunction with the preceding browser smoke for model inventory/filtering, pricing, custom-model retirement/reactivation, provider resource reporting and project controls, this completes the weighted dynamic model/provider manager dashboard criterion. The page does not download, import, or execute extension packages. Focused dashboard/trusted-extension tests passed **10**; full regression passed **482 with 10 expected skips**; JavaScript syntax and Git whitespace checks passed. Docker Desktop 29.10.2 and the local Ollama inventory (`qwen3.5:9b`) were reachable. No inference, paid call, or download occurred. Overall weighted completion is **82.125%**; lifecycle/recommendation controls, complete project control coverage, financial reconciliation, provider-wide reporting and broad recovery criteria remain unfinished.

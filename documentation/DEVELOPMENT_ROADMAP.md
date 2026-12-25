@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Current release work: scoped token accounting
+
+At implementation checkpoint `df31925`, the existing execution cost summary and dashboard expose credential-scoped input, output and total token aggregates with a per-field unreported count. This was verified with financial repository, authenticated API ownership, and dashboard acceptance tests (35 passed), followed by the full regression (483 passed, 10 expected skips). Weighted completion is 83.125%. All-path accounting for executions configured without history recording and lifetime aggregates beyond the bounded history window remain open; continue with the incomplete weighted criteria in `PROJECT_PROGRESS.md`.
+
 ## Editable recommendation and local discovery readiness at 018aa22
 
 The dashboard now presents model/role assignment editors for each recommended heterogeneous team member, keeps evidence reasons visible, rejects blank/duplicate role or model assignments, and forwards the exact edits through the separate confirmation action. Paid authorization remains false unless independently checked. Headless Edge tested this with a synthetic response and intercepted confirmation payload; no provider call occurred. Fresh local discovery also exposed a readiness bug: Ollama provider records reported installed models as available, but the adapter lacked a local inventory kind, so normalization downgraded them to discovered. Ollama now declares its inventory kind `local`; unknown remote inventory remains non-runnable until separate evidence.
