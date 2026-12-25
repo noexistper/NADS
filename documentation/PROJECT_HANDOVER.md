@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Current verified checkpoint: 12ced4c
+
+The operator dashboard extension form now accepts a JSON metadata object and forwards it to the existing typed manifest API. Headless Edge verified invalid JSON rejection, submitting an open-vocabulary runtime manifest, exact-digest operator trust and persisted metadata. In conjunction with the preceding browser smoke for model inventory/filtering, pricing, custom-model retirement/reactivation, provider resource reporting and project controls, this completes the weighted dynamic model/provider manager dashboard criterion. The page does not download, import, or execute extension packages. Focused dashboard/trusted-extension tests passed **10**; full regression passed **482 with 10 expected skips**; JavaScript syntax and Git whitespace checks passed. Docker Desktop 29.10.2 and the local Ollama inventory (`qwen3.5:9b`) were reachable. No inference, paid call, or download occurred. Overall weighted completion is **82.125%**; lifecycle/recommendation controls, complete project control coverage, financial reconciliation, provider-wide reporting and broad recovery criteria remain unfinished.
+
 ## Verified model allocation at 9481af4 / 874d923
 
 The shared allocator accepts an open benchmark category and includes scoped score/run/duration evidence, cached provider health, capability evidence, configured price, context, resource/residency evidence and saved model preferences in ranking. Recent cached provider failures are rejected. Unknown prices remain explicit and are not treated as free. The authenticated allocation API validates and forwards the category. This does not trigger provider calls; team recommendations retain their existing task-category and execution-history ranking.

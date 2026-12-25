@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Verified extension manifest dashboard integration at 12ced4c
+
+The operator extension form now parses an optional JSON object and sends it as manifest metadata. Invalid JSON and non-object values are rejected before a request. The existing API remains authoritative for runtime/artifact metadata constraints; operator trust still names the submitted source digest, and no package is acquired or dynamically imported. Headless Edge acceptance verified submission, exact-digest trust and persisted runtime metadata. Combined with the earlier dashboard browser run over model inventory/filter, price editing, custom-model retire/reactivate and provider resource reports, this completes the dashboard model/provider manager criterion.
+
+Focused dashboard/trusted-extension suite: **10 passed**; full regression: **482 passed, 10 expected skips**; `node --check frontend/app.js` and `git diff --check` passed. Docker Desktop 29.10.2 and Ollama inventory were reachable. No inference, paid calls, downloads or deployment. Overall completion is **82.125%** (**81.750% → 82.125%**, 17.875% remains). The dynamic model/provider manager criterion is complete; broader provider reports, lifecycle/recommendation and financial dashboard controls, recovery/security evidence and cross-runtime delivery remain open.
+
 ## Verified model allocation at 9481af4 / 874d923
 
 Completed the automatic recommendation evidence criterion by extending the common allocator, rather than adding a second recommendation path. It ranks capability-eligible candidates using optional user-visible benchmark score and duration, cached availability, known cost, residency/resource fit, context and saved preferences, and returns the evidence and explanation. Unknown price is not treated as free; a recent provider failure is removed. The API accepts arbitrary benchmark category identifiers. No provider inference is performed during ranking.
