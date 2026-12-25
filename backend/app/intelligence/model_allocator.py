@@ -31,10 +31,17 @@ class ModelAllocator:
         include_candidates: bool = False,
         resource_policy=None,
         require_execution_adapter: bool = False,
+        execution_scope: str | None = None,
         provider_name: str | None = None,
         required_operation: str | None = None,
         benchmark_category: str | None = None,
     ) -> dict[str, Any]:
+
+        if execution_scope is not None and (
+            not isinstance(execution_scope, str) or not execution_scope.strip()
+            or len(execution_scope) > 100
+        ):
+            raise ValueError("Execution scope must be a bounded non-empty identifier.")
 
         if benchmark_category is not None:
             benchmark_category = benchmark_category.strip()
@@ -108,6 +115,15 @@ class ModelAllocator:
                     "provider": model.provider,
                 })
                 continue
+            if execution_scope is not None:
+                adapter = provider_manager.get_provider(model.provider)
+                if adapter is None or getattr(adapter, "execution_scope", "unknown") != execution_scope:
+                    rejected.append({
+                        "model_id": model.model_id,
+                        "reason": "Provider execution scope does not match the requested policy.",
+                        "execution_scope": execution_scope,
+                    })
+                    continue
 
             if required_operation is not None:
                 adapter = provider_manager.get_provider(model.provider)
@@ -335,6 +351,21 @@ class ModelAllocator:
             ),
             reverse=True
         )
+
+        if selection_policy.get("selection_mode") == "manual" and not preferred_model_id:
+            result = {
+                "status": "manual_selection_required",
+                "selected_model": None,
+                "candidate_count": len(candidates),
+                "rejected_models": rejected,
+                "selection_mode": "manual",
+                "saved_selection_mode": "manual",
+                "reason": "Choose an available model explicitly before execution.",
+                "resource_blocked": False,
+            }
+            if include_candidates:
+                result["candidates"] = candidates
+            return result
 
         selected = candidates[0]
 

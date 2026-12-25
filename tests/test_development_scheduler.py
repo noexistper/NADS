@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -16,6 +17,8 @@ from app.orchestration.development_scheduler import (
 )
 from app.workspaces.service import WorkspaceService
 from app.workspaces.test_runner import WorkspaceTestRunner
+from app.schemas.model import ModelRecord, ModelStatus
+import app.orchestration.development_scheduler as scheduler_module
 
 
 def test_coding_probe_accepts_markdown_and_multiline_formatting_without_executing_code():
@@ -73,6 +76,82 @@ def test_debug_repair_context_uses_latest_failure_and_excludes_stale_repair_fail
     assert "must not include pending task" not in diagnostic
 
 
+def test_scheduler_probes_unknown_local_provider_without_provider_identity_assumption(monkeypatch):
+    model = ModelRecord(
+        model_id="private-inference:foundation-r77", name="Private Foundation R77",
+        provider="private-inference", provider_type="future-local-runtime", status=ModelStatus.AVAILABLE,
+        metadata={"context_length": 4096},
+    )
+    monkeypatch.setattr(scheduler_module.model_registry, "list_all", lambda: [model])
+    registered = []
+    monkeypatch.setattr(scheduler_module.model_registry, "register", lambda record: registered.append(record))
+    calls = []
+
+    class Provider:
+        execution_scope = "local"
+
+    class Providers:
+        def get_provider(self, name):
+            return Provider() if name == "private-inference" else None
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                success=True,
+                response="def nads_coding_probe(value: int) -> int: return value + 1",
+            )
+
+    class Policy:
+        def get_policy(self, owner_id):
+            return {"selection_mode": "authorized_auto"}
+
+    class Allocator:
+        selection_policy_repository = Policy()
+
+        def allocate(self, **kwargs):
+            if kwargs.get("preferred_model_id") == model.model_id:
+                return {"status": "allocated", "candidate_count": 1, "selected_model": {
+                    "provider": model.provider, "model_id": model.model_id, "context_length": 4096,
+                }}
+            return {"status": "no_suitable_model", "selected_model": None}
+
+    class Resources:
+        def sampler(self): return {"ram_available_mb": 8192}
+        def evaluate(self, model, context, state): return {"eligible": True, "estimated_vram_mb": 1000}
+
+    scheduler = DevelopmentTaskScheduler(None, None, None, Providers(), Allocator(), None,
+                                         resource_policy=Resources())
+    result = asyncio.run(scheduler._allocate_coding_model(2048))
+    assert result["status"] == "allocated"
+    assert result["selected_model"]["provider"] == "private-inference"
+    assert calls[0]["provider_name"] == "private-inference"
+    assert registered[0].capability_evidence["coding"] == "verified"
+
+
+def test_scheduler_honors_manual_selection_without_running_a_probe():
+    calls = []
+
+    class Policy:
+        def get_policy(self, owner_id):
+            return {"selection_mode": "manual"}
+
+    class Allocator:
+        selection_policy_repository = Policy()
+
+        def allocate(self, **kwargs):
+            raise AssertionError("Manual policy must block autonomous allocation before candidate selection.")
+
+    class Providers:
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+
+    scheduler = DevelopmentTaskScheduler(None, None, None, Providers(), Allocator(), None)
+    result = asyncio.run(scheduler._allocate_coding_model(2048))
+    assert result["status"] == "selection_confirmation_required"
+    assert result["selected_model"] is None
+    assert calls == []
+
+
 def test_scheduler_queues_dependency_ready_tasks_once_and_reuses_local_allocation(tmp_path):
     engine = create_engine(f"sqlite:///{(tmp_path / 'scheduler.db').as_posix()}")
     AgentJob.__table__.create(engine)
@@ -114,13 +193,22 @@ def test_scheduler_queues_dependency_ready_tasks_once_and_reuses_local_allocatio
             assert name == "ollama"
             return Provider()
 
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
     class Allocator:
         calls = 0
+
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
 
         def allocate(self, **kwargs):
             self.calls += 1
             assert kwargs["required_capabilities"] == ["coding"]
-            assert kwargs["provider_type"] == "local"
+            assert kwargs["execution_scope"] == "local"
             return {
                 "status": "allocated", "candidate_count": 1,
                 "selected_model": {
@@ -210,7 +298,16 @@ def test_debug_repair_keeps_bounded_failure_diagnostics_and_targets_source_only(
             assert name == "ollama"
             return Provider()
 
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
     class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
         def allocate(self, **kwargs):
             return {"status": "allocated", "candidate_count": 1,
                     "selected_model": {"model_id": "qwen3.5:9b", "provider": "ollama", "context_length": 4096}}
@@ -276,7 +373,16 @@ def test_ineffective_repair_escalates_to_another_eligible_local_model(tmp_path):
             assert name == "ollama"
             return Provider()
 
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
     class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
         def __init__(self):
             self.calls = []
 
@@ -422,10 +528,21 @@ def test_scheduler_allocates_local_model_for_file_generation_without_docker(tmp_
             assert name == "ollama"
             return Provider()
 
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
     class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
         def allocate(self, **kwargs):
-            assert kwargs["provider_type"] == "local"
-            return {"status": "allocated", "selected_model": {"model_id": "qwen3.5:9b", "context_length": 4096}}
+            assert kwargs["execution_scope"] == "local"
+            return {"status": "allocated", "selected_model": {
+                "model_id": "qwen3.5:9b", "provider": "ollama", "context_length": 4096,
+            }}
 
     runner = WorkspaceTestRunner()
     runner.settings = lambda: (_ for _ in ()).throw(AssertionError("Code generation must not require Docker."))

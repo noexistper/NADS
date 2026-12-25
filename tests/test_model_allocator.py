@@ -96,6 +96,56 @@ def test_allocator_honors_explicit_model_selection(monkeypatch):
     assert result["selected_model"]["model_id"] == "test:model-b"
 
 
+def test_manual_selection_policy_never_auto_allocates_an_unpinned_model(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(model_id="private:model-a", name="A", provider="private", provider_type=ProviderType.LOCAL,
+                    status=ModelStatus.AVAILABLE),
+        ModelRecord(model_id="private:model-b", name="B", provider="private", provider_type=ProviderType.LOCAL,
+                    status=ModelStatus.AVAILABLE),
+    ])
+
+    class ManualPolicy:
+        def get_policy(self, owner_id=None):
+            return {"selection_mode": "manual", "pinned_model_ids": [], "excluded_model_ids": [],
+                    "preferred_model_ids": [], "allowed_provider_names": [], "local_only": False}
+
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    allocator = allocator_module.ModelAllocator(ManualPolicy(), availability=lambda provider: True)
+    pending = allocator.allocate(required_capabilities=[], include_candidates=True)
+    assert pending["status"] == "manual_selection_required"
+    assert pending["selected_model"] is None
+    assert {item["model_id"] for item in pending["candidates"]} == {"private:model-a", "private:model-b"}
+
+    selected = allocator.allocate(required_capabilities=[], preferred_model_id="private:model-b")
+    assert selected["status"] == "allocated"
+    assert selected["selection_mode"] == "manual"
+    assert selected["selected_model"]["model_id"] == "private:model-b"
+
+
+def test_allocator_filters_by_adapter_execution_scope_for_unknown_provider_types(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(model_id="private-local:model-a", name="Local", provider="private-local",
+                    provider_type="future-local-runtime", status=ModelStatus.AVAILABLE),
+        ModelRecord(model_id="private-cloud:model-b", name="Remote", provider="private-cloud",
+                    provider_type="future-gateway", status=ModelStatus.AVAILABLE),
+    ])
+
+    class Adapter:
+        def __init__(self, scope): self.execution_scope = scope
+
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+    monkeypatch.setattr(allocator_module.provider_manager, "get_provider", lambda name: {
+        "private-local": Adapter("local"), "private-cloud": Adapter("external"),
+    }.get(name))
+    result = allocator_module.ModelAllocator(availability=lambda _: True).allocate(
+        required_capabilities=[], execution_scope="local", require_execution_adapter=True,
+    )
+    assert result["selected_model"]["model_id"] == "private-local:model-a"
+    assert any(item["model_id"] == "private-cloud:model-b" for item in result["rejected_models"])
+
+
 def test_allocator_reports_missing_explicit_model(monkeypatch):
     monkeypatch.setattr(allocator_module, "model_registry", ModelRegistry())
 

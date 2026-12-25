@@ -12,6 +12,7 @@ from app.intelligence.model_allocator import ModelAllocator
 from app.intelligence.model_resource_policy import LocalModelResourcePolicy
 from app.intelligence.model_registry import model_registry
 from app.providers.provider_manager import ProviderManager
+from app.security.api_key import get_current_principal_id
 from app.orchestration.development_task_executor import MODEL_TASKS
 from app.orchestration.repair_diagnostics import analyze_failure, choose_repair_strategy, select_repair_paths
 from app.workspaces.context import WorkspaceContextRetriever
@@ -93,7 +94,6 @@ class DevelopmentTaskScheduler:
         providers: ProviderManager,
         allocator: ModelAllocator,
         test_runner: WorkspaceTestRunner,
-        max_ollama_concurrency: int | None = None,
         resource_policy: LocalModelResourcePolicy | None = None,
     ):
         self.sessions = sessions
@@ -107,18 +107,29 @@ class DevelopmentTaskScheduler:
         self._coding_probe_verified: set[str] = set()
         # Keep local inference single-flight until resource admission has
         # accumulated production history and concurrency-specific validation.
-        self.max_ollama_concurrency = 1
+        self.max_local_concurrency = 1
         self._schedule_lock = asyncio.Lock()
 
-    @staticmethod
-    def _is_ollama_job(payload: dict) -> bool:
+    def _is_local_inference_job(self, payload: dict) -> bool:
+        provider_names = set()
         if payload.get("job_type") == "workspace_repair":
-            return (payload.get("request") or {}).get("provider", "").casefold() == "ollama"
-        if payload.get("job_type") == "workspace_development_task":
-            return (payload.get("allocation") or {}).get("provider", "").casefold() == "ollama"
+            provider_name = (payload.get("request") or {}).get("provider")
+        elif payload.get("job_type") == "workspace_development_task":
+            provider_name = (payload.get("allocation") or {}).get("provider")
+        else:
+            provider_name = None
+        if isinstance(provider_name, str):
+            provider_names.add(provider_name)
         agents = payload.get("agents") or []
-        return any(item.get("provider", "").casefold() == "ollama" for item in agents) or (
-            payload.get("synthesizer_provider", "").casefold() == "ollama"
+        provider_names.update(item.get("provider") for item in agents
+                              if isinstance(item, dict) and isinstance(item.get("provider"), str))
+        for key in ("provider", "synthesizer_provider"):
+            if isinstance(payload.get(key), str):
+                provider_names.add(payload[key])
+        return any(
+            (adapter := self.providers.get_provider(name)) is not None
+            and getattr(adapter, "execution_scope", "external") == "local"
+            for name in provider_names
         )
 
     @staticmethod
@@ -141,8 +152,8 @@ class DevelopmentTaskScheduler:
 
     async def schedule_next(self) -> bool:
         async with self._schedule_lock:
-            active_ollama = sum(self._is_ollama_job(item) for item in self.jobs.active_payloads())
-            if active_ollama >= self.max_ollama_concurrency:
+            active_local = sum(self._is_local_inference_job(item) for item in self.jobs.active_payloads())
+            if active_local >= self.max_local_concurrency:
                 return False
             for session in self.sessions.list_active():
                 if any(task.get("status") in {"queued", "running", "review_required"} for task in session["tasks"]):
@@ -299,10 +310,6 @@ class DevelopmentTaskScheduler:
         repair_history = list(task.get("repair_history", [])) if task_type == "debug_repair" else []
         repair_escalation = None
         if task_type in MODEL_TASKS:
-            provider = self.providers.get_provider("ollama")
-            if provider is None:
-                self.sessions.note_task_blocker(session["session_id"], task["task_id"], "Local Ollama provider is unavailable.")
-                return False
             excluded_models = []
             last_repair = repair_history[-1] if repair_history else {}
             if (task_type == "debug_repair" and last_repair.get("model_id")
@@ -322,6 +329,12 @@ class DevelopmentTaskScheduler:
                 allocated = await self._allocate_coding_model(estimated_context)
             selected = allocated.get("selected_model")
             if allocated.get("status") != "allocated" or selected is None:
+                if allocated.get("status") in {"manual_selection_required", "selection_confirmation_required"}:
+                    self.sessions.note_task_blocker(
+                        session["session_id"], task["task_id"],
+                        "Saved model-selection policy requires a model choice or confirmation before autonomous inference.",
+                    )
+                    return False
                 if allocated.get("resource_blocked"):
                     self.sessions.note_task_blocker(
                         session["session_id"], task["task_id"],
@@ -334,11 +347,14 @@ class DevelopmentTaskScheduler:
             # Do not poll the provider on every resource-blocked scheduler
             # retry. Admission is checked first; availability is needed only
             # after a model is otherwise eligible to run.
-            if not await provider.is_available():
-                self.sessions.note_task_blocker(session["session_id"], task["task_id"], "Local Ollama provider is unavailable.")
+            provider_name = selected.get("provider")
+            provider = self.providers.get_provider(provider_name) if isinstance(provider_name, str) else None
+            health = await self.providers.check_provider(provider_name) if provider is not None else None
+            if provider is None or not health or not health.get("available"):
+                self.sessions.note_task_blocker(session["session_id"], task["task_id"], "Selected local provider is unavailable.")
                 return False
             allocation = {
-                "provider": "ollama", "model_id": selected["model_id"],
+                "provider": provider_name, "model_id": selected["model_id"],
                 "context_length": selected.get("context_length"), "estimated_context": estimated_context,
                 "confirmed_coding": True, "candidate_count": allocated.get("candidate_count", 0),
                 "role": task.get("agent_role", "developer"), "resource": allocated.get("resource"),
@@ -357,7 +373,7 @@ class DevelopmentTaskScheduler:
             repair_scope = "repair implementation only"
             request = {
                 "paths": execution["test_paths"], "path": execution["source_paths"][0],
-                "paths_to_repair": repair_targets, "provider": "ollama",
+                "paths_to_repair": repair_targets, "provider": allocation["provider"],
                 "model": allocation["model_id"], "max_attempts": 2,
                 "token_budget": budgets.get("task_token_limit"),
             }
@@ -544,16 +560,26 @@ class DevelopmentTaskScheduler:
         return True
 
     async def _allocate_coding_model(self, estimated_context: int, excluded_model_ids: list[str] | None = None) -> dict:
+        try:
+            selection_policy = self.allocator.selection_policy_repository.get_policy(get_current_principal_id())
+        except Exception:
+            return {"status": "selection_policy_unknown", "selected_model": None}
+        selection_mode = selection_policy.get("selection_mode", "authorized_auto")
+        if selection_mode != "authorized_auto":
+            return {"status": "selection_confirmation_required", "selected_model": None,
+                    "saved_selection_mode": selection_mode}
         allocated = self.allocator.allocate(
-            required_capabilities=["coding"], provider_type="local", min_context_length=estimated_context,
+            required_capabilities=["coding"], min_context_length=estimated_context,
             excluded_model_ids=excluded_model_ids, resource_policy=self.resource_policy,
+            require_execution_adapter=True, execution_scope="local", required_operation="generation",
         )
         if allocated.get("status") == "allocated":
             return allocated
-        provider = self.providers.get_provider("ollama")
         candidates = sorted(
-            (item for item in model_registry.list_by_provider("ollama")
+            (item for item in model_registry.list_all()
              if item.status.value in {"available", "deployed"}
+             and (adapter := self.providers.get_provider(item.provider)) is not None
+             and getattr(adapter, "execution_scope", "external") == "local"
              and (item.metadata.context_length or 0) >= estimated_context
              and item.model_id not in set(excluded_model_ids or [])
              and item.model_id not in self._coding_probe_verified),
@@ -577,7 +603,7 @@ class DevelopmentTaskScheduler:
         for candidate in candidates:
             try:
                 probe = await self.providers.generate(
-                    provider_name="ollama", model=candidate.model_id,
+                    provider_name=candidate.provider, model=candidate.model_id,
                     prompt="Write exactly one Python function: def nads_coding_probe(value: int) -> int: return value + 1",
                     instructions="Return only the requested Python function. Do not include Markdown or explanation.",
                     max_output_tokens=64, record_history=False,
@@ -596,8 +622,9 @@ class DevelopmentTaskScheduler:
             })
             model_registry.register(verified)
             allocated = self.allocator.allocate(
-                required_capabilities=["coding"], provider_type="local", min_context_length=estimated_context,
-                resource_policy=self.resource_policy,
+                required_capabilities=["coding"], min_context_length=estimated_context,
+                preferred_model_id=candidate.model_id, resource_policy=self.resource_policy,
+                require_execution_adapter=True, execution_scope="local", required_operation="generation",
             )
             if allocated.get("status") == "allocated":
                 return allocated
