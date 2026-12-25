@@ -134,6 +134,7 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 ## Latest Git checkpoint
 
 - Latest implementation checkpoint: `f5fd98b Fix dashboard form parsing and render initialization`.
+- Latest progress/documentation checkpoint: `c6f5079 Record complete dashboard refresh acceptance`.
 - Latest full regression: **476 passed, 10 expected skips**. Latest live checks: Docker/runtime/restricted-egress **34 passed** and local Ollama lifecycle integration **1 passed**. Headless Edge selected dashboard smoke passed.
 - Parent checkpoint: `928f405 Record universal I/O handover checkpoint`.
 - Branch: `main`; no remote push or deployment was performed.
