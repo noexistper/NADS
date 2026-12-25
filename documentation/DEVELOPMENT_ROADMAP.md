@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Current universal allocation and manual-selection milestone
+
+At `78318aa`, automatic coding-model selection uses registered providers whose execution scope is local; the scheduler no longer has a provider-name allowlist or a named-provider fallback. Its model capability probe is routed through ProviderManager, and the selected dynamic provider is persisted with the task. Saved `manual` and `recommend_then_confirm` policies block the autonomous probe; a manually selected model still uses the explicit allocator selection path. Resource scheduling remains capped at one local inference. Targeted scheduler/allocator/policy/orchestration tests: **49 passed**; full regression: **513 passed, 10 expected skips**. Manual selection moved 75% to 100%; policy component is **93.75%** and total weighted completion **87.750%** (previous **87.250%**, remaining **12.250%**). Persistent ownership, provider integration and general acceptance remain unfinished.
+
 ## Latest artifact adapter integrity verification
 
 At implementation checkpoint `25b60c4`, trusted artifact adapter dispatch checks the same exact digest and persisted trust state as activation, and also rehashes the resolved source file before returning an adapter for use. This prevents a post-activation source change from retaining trusted dispatch status. The dynamically loaded synthetic adapter tamper test passed in the **34-test** artifact dispatch/trust batch; full regression is **509 passed, 10 expected skips**. This fixes an integrity gap but does not advance weighted completion because ownership and multimodal handover acceptance remains broader.

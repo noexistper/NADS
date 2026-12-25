@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Latest provider-agnostic manual selection checkpoint
+
+Implementation checkpoint `78318aa`; previous weighted completion **87.250%**, current **87.750%**, remaining **12.250%**. Full regression: **513 passed, 10 expected skips**; scheduler/allocator/policy/orchestration tests: **49 passed**. ModelAllocator can filter by adapter execution scope without relying on provider type names. The development scheduler’s coding probe now ranges across registered local adapters, persists the selected provider identity into the task payload, and maintains the one-local-inference ceiling. It refuses to probe or auto-select under `manual` or `recommend_then_confirm`; `authorized_auto` is required for autonomous scheduler selection. Provider identities are no longer fixed in the development scheduler. This closes the manual-selection subcriterion; durable policy/financial ownership and other platform criteria remain open. No model inference, paid call or download occurred.
+
 ## Latest artifact adapter trust checkpoint
 
 Implementation checkpoint `25b60c4`; full regression **509 passed, 10 expected skips**; artifact dispatch/trust tests **34 passed**. Trusted artifact adapters now retain the resolved source path and approved digest and recheck both that source and persisted trust on each lookup before callbacks. A temporary dynamically loaded adapter was altered after activation; dispatch failed closed. Weighted score remains **87.250%** because broader artifact ownership, conversion and cross-model handover acceptance is still open. No data, model images or packages were downloaded or changed.
