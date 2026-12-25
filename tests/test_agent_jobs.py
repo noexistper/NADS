@@ -117,7 +117,7 @@ def test_artifact_job_recovers_across_database_reopen_without_replaying_complete
     with principal_scope("credential_restart_owner"):
         job = first_repo.enqueue(payload)
     assert first_repo.set_priority(job["job_id"], 8, "credential_restart_owner")
-    first_claim = first_repo.claim_next(600)
+    first_claim = first_repo.claim_next(0)
     stale_lease = first_claim[1]["_lease_id"]
     completed = {
         "index": 0, "provider": "unavailable-example", "model_id": "synthetic:root", "success": True,
@@ -128,12 +128,13 @@ def test_artifact_job_recovers_across_database_reopen_without_replaying_complete
             }}]},
     }
     assert first_repo.checkpoint_pipeline_stage(job["job_id"], stale_lease, completed)
-    first_repo.finish(job["job_id"], "interrupted", "simulated application restart", lease_id=stale_lease)
     engine.dispose()
 
     reopened_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
     reopened_sessions = sessionmaker(bind=reopened_engine)
     recovered = AgentJobRepository(reopened_sessions)
+    expired = recovered.recover_expired()
+    assert [item[0] for item in expired] == [job["job_id"]]
     interrupted = recovered.get(job["job_id"])
     assert interrupted["status"] == "interrupted"
     assert interrupted["priority"] == 8
