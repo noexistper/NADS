@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Live runtime and egress recheck
+
+Using the existing preloaded digest-pinned images and `--pull=never`, targeted live Docker tests passed **5**: isolated Python execution, JavaScript, TypeScript, Rust and restricted dependency egress. No NADS smoke containers remained afterward. Ollama's local tags endpoint returned `qwen3.5:9b`; inference was not run. No images or dependencies were downloaded. This verifies runtime availability, not natural-language project delivery for each language; weighted completion stays **83.875%**.
+
 ## Persistent artifact-job restart acceptance at 2b128f8
 
 A temporary SQLite test now closes and disposes the initial engine after an artifact pipeline has persisted one completed stage and entered `interrupted`, then reopens the same file through new engine/session/repository instances. It verifies ownership and queued priority, reuses the completed stage, resumes with a fresh fenced lease and `paid_execution_authorized=false`, and rejects stale-lease checkpoint/finish writes. Focused agent-job tests **44 passed**; full regression **484 passed, 10 expected skips**. Broad restart coverage for every workflow/job kind remains outstanding. Persistence/security/recovery acceptance advances 50% → 75%; overall weighted completion **83.500% → 83.875%**, remaining **16.125%**. No live inference or paid execution occurred.

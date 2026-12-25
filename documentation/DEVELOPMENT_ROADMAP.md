@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Live runtime and network isolation verification
+
+At the current release checkpoint, five opt-in Docker integration checks passed using preloaded digest-pinned Python, Node and Rust images: Python isolation, JavaScript, TypeScript, Rust and restricted dependency egress. Docker had no leftover NADS smoke containers. Ollama was reachable and listed `qwen3.5:9b`; no inference or downloads were performed. These checks do not satisfy full language-specific project-delivery acceptance; no score change.
+
 ## Persistent job restart acceptance at 2b128f8
 
 The persistent artifact-job path now has a file-backed restart acceptance: close/dispose the original SQLite engine after a completed-stage checkpoint and interruption, create new engine/session/repository instances, then resume. Ownership, priority and finished output persist; resume clears historical paid authorization and issues a new lease; stale workers cannot append or complete. Agent-job suite: **44 passed**; full regression: **484 passed, 10 expected skips**. Broad workflow restart coverage remains open. Weighted Version 1.0 completion is **83.875%**.

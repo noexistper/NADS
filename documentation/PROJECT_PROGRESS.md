@@ -4,7 +4,7 @@ Updated: 2026-12-25
 
 ## Overall completion
 
-Weighted release completion is **83.875%**, leaving **16.125%**. New close/reopen SQLite acceptance proves artifact job ownership, priority, completed-stage checkpoints, fresh leases, authorization reset and stale-worker fencing survive an application restart; broad multi-workflow restart and failure acceptance remains incomplete. The API-backed Edge acceptance also verified project filter isolation, queued priority, pause/resume/cancel and a declined paid-execution prompt. Full regression passed **484 tests with 10 expected skips**.
+Weighted release completion is **83.875%**, leaving **16.125%**. New close/reopen SQLite acceptance proves artifact job ownership, priority, completed-stage checkpoints, fresh leases, authorization reset and stale-worker fencing survive an application restart; broad multi-workflow restart and failure acceptance remains incomplete. The API-backed Edge acceptance verified project filter isolation, queued priority, pause/resume/cancel and a declined paid-execution prompt. Full regression passed **484 tests with 10 expected skips**; live isolated Python, JavaScript, TypeScript, Rust and restricted-egress checks passed **5/5** using existing images. Ollama is reachable and returns `qwen3.5:9b`; no inference ran.
 
 Previous **83.500%**, verified **83.875%**, remaining **16.125%**. Latest implementation/test checkpoint `2b128f8`; prior dashboard acceptance checkpoint `4dec0ca`; recovery documentation checkpoint pending. Latest full regression **484 passed, 10 expected skips**.
 
@@ -29,6 +29,8 @@ The estimate uses fixed weights that sum to 100. Each component has four accepta
 | **Total** | **100** |  |  | **83.875%** |
 
 ## Current milestone
+
+The live Docker recheck ran the opt-in integration cases with only the already-installed digest-pinned Python 3.12, Node 24 and Rust 1 images and the local Docker executable. The suite passed **5 tests**: isolated Python filesystem/network/user boundary, JavaScript, TypeScript, Rust and dependency egress denial. `docker ps -a --filter name=nads-` found no residual NADS smoke containers. The Ollama tags endpoint returned the installed `qwen3.5:9b`; no generation request was made. This reconfirms environment integration but does not advance the weighted live cross-language delivery criterion; no source changed and overall remains **83.875%**.
 
 `2b128f8` adds an actual SQLite close/reopen acceptance for persistent artifact jobs. After process-style database recreation, ownership, queued priority, durable completed artifacts and interrupted status persist. Operator resume resets historical paid authorization, preserves completed stages and assigns a different lease; stale workers cannot add checkpoints or finish the resumed job. The focused agent-job suite passed **44**; full regression passed **484, 10 expected skips**; JavaScript syntax and `git diff --check` passed. This advances broad recovery acceptance 50% → 75%, because complete application restart coverage for all workflow/job types and live isolation failure recovery are still open. Weighted completion advances **83.500% → 83.875%**, remaining **16.125%**. No provider execution occurred.
 
