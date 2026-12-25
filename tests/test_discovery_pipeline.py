@@ -40,6 +40,7 @@ class FakeModelRepository:
             "total": len(self.models),
         }
 
+
     def deactivate_missing_for_provider(self, provider, seen_model_ids):
         deactivated = []
         for model_id, model in self.models.items():
@@ -51,6 +52,39 @@ class FakeModelRepository:
                 model["is_active"] = False
                 deactivated.append(model_id)
         return deactivated
+
+
+def test_discovery_summary_uses_registered_provider_ids_without_fixed_provider_fields(monkeypatch):
+    inventory = {
+        "private-runtime-alpha": [{"model_id": "alpha-unknown-17"}],
+        "future-runtime-beta": [{"model_id": "beta-unknown-29"}, {"model_id": "beta-unknown-30"}],
+    }
+    sources = {
+        "private-runtime-alpha": ("custom-local-runtime", True),
+        "future-runtime-beta": ("private-inference-fabric", False),
+    }
+    monkeypatch.setattr(discovery_service.provider_manager, "inventory_sources", lambda: sources)
+
+    async def discover(provider_name):
+        return {"success": True, "models": inventory[provider_name]}
+
+    async def empty_search(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(discovery_service.provider_manager, "discover_from_provider", discover)
+    monkeypatch.setattr(discovery_service, "search_huggingface", empty_search)
+    monkeypatch.setattr(discovery_service, "search_github", empty_search)
+
+    summary = asyncio.run(discovery_service.discover_all("custom objective", 12))["summary"]
+    assert summary["provider_counts"] == {
+        "private-runtime-alpha": 1, "future-runtime-beta": 2,
+    }
+    assert summary["runtime_kind_counts"] == {
+        "custom-local-runtime": 1, "private-inference-fabric": 2,
+    }
+    assert summary["registered_provider_count"] == 2
+    assert summary["registered_model_count"] == 3
+    assert not {"openai_models", "anthropic_models", "gemini_models"} & set(summary)
 
 
 class FakeChangeRepository:

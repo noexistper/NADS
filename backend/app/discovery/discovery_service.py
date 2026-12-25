@@ -123,15 +123,20 @@ async def discover_all(
     except Exception as error:
         results["errors"]["github"] = str(error)
 
+    provider_counts = {name: len(results[name]) for name in adapters}
+    runtime_kind_counts = {}
+    for name, (kind, _) in adapters.items():
+        runtime_kind_counts[kind] = runtime_kind_counts.get(kind, 0) + len(results[name])
+
     return {
         "query": query,
         "sources": results,
         "summary": {
-            "provider_counts": {name: len(results[name]) for name in adapters},
+            "provider_counts": provider_counts,
+            "runtime_kind_counts": runtime_kind_counts,
+            "registered_provider_count": len(adapters),
+            "registered_model_count": sum(provider_counts.values()),
             "local_models": sum(len(results[name]) for name, (kind, _) in adapters.items() if kind == "local"),
-            "openai_models": len(results.get("openai", [])),
-            "anthropic_models": len(results.get("anthropic", [])),
-            "gemini_models": len(results.get("gemini", [])),
             "huggingface_models": len(results["huggingface"]),
             "github_repositories": len(results["github"]),
         },
