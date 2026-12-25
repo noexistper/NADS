@@ -88,6 +88,18 @@ def test_project_control_rotation_and_policy_recheck(project_app, monkeypatch):
                                                 budget_scope_id=pid))
 
     assert run().metadata["project_id"] == pid
+    with principal_scope("user_north"):
+        scoped = asyncio.run(manager.generate(
+            "private-meter", "meter-v4", "measure", record_history=False,
+            budget_scope_id="workspace-a", additional_budget_scope_ids=[pid],
+        ))
+    assert scoped.success
+    with principal_scope("user_south"):
+        with pytest.raises(ProviderExecutionNotAuthorized):
+            asyncio.run(manager.generate(
+                "private-meter", "meter-v4", "measure", record_history=False,
+                budget_scope_id="workspace-a", additional_budget_scope_ids=[pid],
+            ))
     with pytest.raises(ProviderExecutionNotAuthorized):
         run("user_south")
     for policy in ({"excluded_models": ["meter-v4"]}, {"allowed_providers": ["different"]}, {"paused": True}):
@@ -97,7 +109,7 @@ def test_project_control_rotation_and_policy_recheck(project_app, monkeypatch):
     configure(monkeypatch, south="b")
     with pytest.raises(ProviderExecutionNotAuthorized, match="no longer"):
         run()
-    assert provider.calls == 1
+    assert provider.calls == 2
 
 
 def test_project_reservation_attribution_without_ceiling_and_enforced_scope(project_app):
@@ -122,6 +134,41 @@ def test_project_reservation_attribution_without_ceiling_and_enforced_scope(proj
     with pytest.raises(FinancialPolicyError, match="not found"):
         repo.reserve(**dict(kw, user_id="user_south"))
     assert repo.get_policy()["reserved_usd"] == 0
+
+
+def test_reservation_enforces_workspace_and_owned_project_budgets_together(project_app):
+    client, repo, _, _ = project_app
+    project_url = "/api/v1/financial/projects"
+    project_id = client.post(project_url, json={
+        "name": "Linked workspace", "objective": "Keep both policy scopes active.",
+        "policy": {"local_only": False},
+    }).json()["project_id"]
+    owner = "user_north"
+    repo.update_policy(enabled=True, max_spend_usd=2, actor_role="admin")
+    budget_url = "/api/v1/financial/budgets"
+    def configure(scope_id, maximum):
+        response = client.put(budget_url, json={
+            "scope_type": "project", "scope_id": scope_id, "max_spend_usd": maximum,
+        })
+        assert response.status_code == 200, response.text
+
+    configure("workspace-a", .2)
+    configure(project_id, .5)
+    base = {"provider": "private-meter", "model_id": "meter", "user_id": owner,
+            "project_id": "workspace-a", "additional_project_ids": [project_id], "amount_usd": .3}
+    with pytest.raises(FinancialPolicyError, match="project spending"):
+        repo.reserve(**base)
+    configure("workspace-a", .5)
+    reservation_id = repo.reserve(**base)
+    budgets = {(item["scope_type"], item["scope_id"]): item for item in repo.list_budgets()}
+    assert budgets[("project", "workspace-a")]["reserved_usd"] == .3
+    assert budgets[("project", project_id)]["reserved_usd"] == .3
+    repo.settle(reservation_id, .2, "provider_reported")
+    budgets = {(item["scope_type"], item["scope_id"]): item for item in repo.list_budgets()}
+    assert budgets[("project", "workspace-a")]["spent_usd"] == .2
+    assert budgets[("project", project_id)]["spent_usd"] == .2
+    with pytest.raises(FinancialPolicyError, match="not found"):
+        repo.reserve(**dict(base, user_id="user_south"))
 
 
 def test_priority_owner_filter_and_cancellation(project_app):

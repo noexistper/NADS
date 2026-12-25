@@ -362,6 +362,8 @@ class DevelopmentTaskScheduler:
                 "model": allocation["model_id"], "max_attempts": 2,
                 "token_budget": budgets.get("task_token_limit"),
             }
+            if session.get("project_id"):
+                request["project_id"] = session["project_id"]
             if dependency_id:
                 request["dependency_environment_id"] = dependency_id
             if language != "python":
@@ -523,6 +525,7 @@ class DevelopmentTaskScheduler:
             "allocation": allocation,
             "budgets": budgets,
             "budget_user_id": session.get("owner_id"),
+            "project_id": session.get("project_id"),
         }
         if task_type == "debug_repair":
             payload.update({

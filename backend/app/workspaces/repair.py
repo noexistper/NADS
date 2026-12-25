@@ -18,6 +18,7 @@ async def propose_tested_repair(
     provider: str, model: str, max_attempts: int,
     max_total_tokens: int | None = None,
     paid_execution_authorized: bool = False,
+    project_id: str | None = None,
 ) -> dict:
     files = json.loads(payload)
     target_paths = paths_to_repair or ([path] if path else [])
@@ -112,6 +113,7 @@ async def propose_tested_repair(
             record_history=False,
             paid_execution_authorized=paid_execution_authorized,
             budget_scope_id=workspace_id,
+            additional_budget_scope_ids=[project_id] if project_id else None,
             **provider_options,
         )
         report["usage"]["calls"] += 1

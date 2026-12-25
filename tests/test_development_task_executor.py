@@ -198,6 +198,7 @@ def test_debug_repair_runs_persisted_diagnosis_then_focused_developer_proposal(t
     sessions = Sessions()
     spec = payload(workspace["workspace_id"], "debug_repair")
     spec.update({
+        "project_id": "project_" + "b" * 32,
         "job_id": "job-id",
         "execution": {"language": "javascript", "test_paths": ["tests/tasks.test.js"],
                       "source_paths": ["src/tasks.js"]},
@@ -229,6 +230,8 @@ def test_debug_repair_runs_persisted_diagnosis_then_focused_developer_proposal(t
     assert "tests/tasks.test.js" in provider.calls[0]["prompt"]
     assert "node:test" in provider.calls[0]["prompt"]
     assert "package installs" in provider.calls[0]["prompt"]
+    assert all(call["budget_scope_id"] == workspace["workspace_id"] for call in provider.calls)
+    assert all(call["additional_budget_scope_ids"] == ["project_" + "b" * 32] for call in provider.calls)
 
 
 def test_debug_repair_marks_unchanged_proposal_as_ineffective_and_changes_strategy(tmp_path):

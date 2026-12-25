@@ -94,6 +94,7 @@ def test_scheduler_queues_dependency_ready_tasks_once_and_reuses_local_allocatio
             {"task_id": "verify", "title": "Verify add", "description": "Run tests.",
              "depends_on": ["implement"], "requirement_ids": ["R1"]},
         ],
+        project_id="project_" + "a" * 32,
     )
     configured, error = repository.configure_auto_run(
         session["session_id"],
@@ -143,6 +144,8 @@ def test_scheduler_queues_dependency_ready_tasks_once_and_reuses_local_allocatio
     with sessions() as db:
         payload = db.get(AgentJob, first_job["job_id"]).payload
     assert payload["request"]["provider"] == "ollama"
+    assert payload["project_id"] == "project_" + "a" * 32
+    assert payload["request"]["project_id"] == "project_" + "a" * 32
     assert payload["request"]["model"] == "qwen3.5:9b"
     assert payload["session_task"]["target_paths"] == ["main.py"]
     assert "tests/test_main.py" not in payload["session_task"]["target_paths"]

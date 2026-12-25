@@ -145,7 +145,7 @@ def upgrade_agent_job_schema(target_engine):
 
 
 def upgrade_development_session_schema(target_engine):
-    """Add nullable credential-owner attribution without rewriting sessions."""
+    """Add nullable owner/project attribution without rewriting sessions."""
     inspector = inspect(target_engine)
     if "development_sessions" not in inspector.get_table_names():
         return
@@ -153,9 +153,15 @@ def upgrade_development_session_schema(target_engine):
     with target_engine.begin() as connection:
         if "owner_id" not in columns:
             connection.exec_driver_sql("ALTER TABLE development_sessions ADD COLUMN owner_id VARCHAR(80)")
+        if "project_id" not in columns:
+            connection.exec_driver_sql("ALTER TABLE development_sessions ADD COLUMN project_id VARCHAR(64)")
         connection.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS ix_development_sessions_owner_id "
             "ON development_sessions (owner_id)"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_development_sessions_project_id "
+            "ON development_sessions (project_id)"
         )
 
 

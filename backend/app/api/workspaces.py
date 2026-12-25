@@ -236,6 +236,7 @@ class WorkspaceTestRequest(BaseModel):
 
 
 class WorkspaceRepairRequest(WorkspaceTestRequest):
+    project_id: str | None = Field(default=None, pattern=r"^project_[a-f0-9]{32}$")
     path: str = Field(min_length=1, max_length=255)
     paths_to_repair: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(
         default=None, min_length=1, max_length=10,
@@ -322,6 +323,7 @@ class DevelopmentSessionCreateRequest(BaseModel):
     model_config = {"extra": "forbid", "str_strip_whitespace": True}
 
     objective: str = Field(min_length=1, max_length=5000)
+    project_id: str | None = Field(default=None, pattern=r"^project_[a-f0-9]{32}$")
     requirements: list[Annotated[str, Field(max_length=2000)]] = Field(
         default_factory=list, max_length=50,
     )
@@ -370,6 +372,7 @@ class DevelopmentSessionPlanRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=100)
     model: str = Field(min_length=1, max_length=512)
     objective: str = Field(min_length=1, max_length=5000)
+    project_id: str | None = Field(default=None, pattern=r"^project_[a-f0-9]{32}$")
     requirements: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field(
         default_factory=list, max_length=50,
     )
@@ -532,6 +535,7 @@ async def _run_workspace_repair(
                         dependency_volume=dependency_volume[0] if dependency_volume else None,
                         dependency_lock_sha256=dependency_volume[1] if dependency_volume else None,
                         task_instructions=task_instructions,
+                        project_id=request.project_id,
                         **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
                     )
             except TestRunnerUnavailable as error:
@@ -614,6 +618,8 @@ def _queue_workspace_repair_job(
 
 async def run_queued_workspace_repair(payload: dict) -> dict:
     request = WorkspaceRepairRequest.model_validate(payload["request"])
+    if payload.get("project_id"):
+        request.project_id = payload["project_id"]
     snapshot = json.dumps(payload["snapshot"], ensure_ascii=False).encode("utf-8")
     return await _run_workspace_repair(
         payload["workspace_id"], request, snapshot,
@@ -646,6 +652,7 @@ def create_development_session(workspace_id: str, request: DevelopmentSessionCre
         request.requirements,
         [task.model_dump() for task in request.tasks],
         owner_id=get_current_principal_id(),
+        project_id=request.project_id,
     )
 
 
@@ -1093,6 +1100,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
                 max_output_tokens=planner_output_limit,
                 record_history=False,
                 budget_scope_id=workspace_id,
+                additional_budget_scope_ids=[request.project_id] if request.project_id else None,
                 **({"paid_execution_authorized": True} if request.paid_execution_authorized else {}),
                 **provider_options,
             )
@@ -1162,6 +1170,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
         plan.requirements,
         [task.model_dump() for task in plan.tasks],
         owner_id=get_current_principal_id(),
+        project_id=request.project_id,
     )
     if request.auto_run:
         execution = {"language": language, "test_paths": test_paths, "source_paths": source_paths,

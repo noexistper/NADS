@@ -418,6 +418,7 @@ class ProviderManager:
     def _reserve_paid_execution(
         self, provider, model: str, input_text: str, max_output_tokens: int,
         *, estimate_supported: bool = True, budget_scope_id: str | None = None,
+        additional_budget_scope_ids: list[str] | None = None,
     ) -> str | None:
         if getattr(provider, "execution_scope", "external") == "local":
             return None
@@ -444,6 +445,7 @@ class ProviderManager:
                 amount_usd=reservation_amount,
                 project_id=budget_scope_id,
                 user_id=get_current_principal_id(),
+                additional_project_ids=additional_budget_scope_ids,
             )
         except FinancialPolicyError as error:
             self._deny_paid_policy(provider, model, "provider execution", str(error))
@@ -1228,6 +1230,7 @@ class ProviderManager:
         record_history: bool = True,
         paid_execution_authorized: bool = False,
         budget_scope_id: str | None = None,
+        additional_budget_scope_ids: list[str] | None = None,
         **kwargs: Any
     ) -> ExecutionResult:
 
@@ -1259,7 +1262,16 @@ class ProviderManager:
                 if not 1 <= len(decoded) <= 5_000_000:
                     raise ValueError("Each image must be between one byte and 5 MB.")
 
+        if additional_budget_scope_ids is None:
+            additional_budget_scope_ids = []
+        if (not isinstance(additional_budget_scope_ids, list) or len(additional_budget_scope_ids) > 16
+                or any(not isinstance(scope_id, str) or not scope_id or len(scope_id) > 512
+                       or scope_id != scope_id.strip() for scope_id in additional_budget_scope_ids)):
+            raise ValueError("Additional financial scopes must be a bounded list of nonempty identifiers.")
+        additional_budget_scope_ids = list(dict.fromkeys(additional_budget_scope_ids))
         self.authorize_scope(provider, model, budget_scope_id)
+        for scope_id in additional_budget_scope_ids:
+            self.authorize_scope(provider, model, scope_id)
         self._require_execution_authorization(provider, paid_execution_authorized, model=model, operation="generation")
         if getattr(provider, "execution_scope", "external") != "local":
             self._require_paid_policy(provider, model, "generation")
@@ -1272,6 +1284,7 @@ class ProviderManager:
             provider, model, prompt_for_estimate, max_output_tokens,
             estimate_supported=not bool(kwargs.get("image_data_urls")),
             budget_scope_id=budget_scope_id,
+            additional_budget_scope_ids=additional_budget_scope_ids,
         )
 
         start_time = time.perf_counter()

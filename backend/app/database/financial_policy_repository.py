@@ -263,6 +263,7 @@ class FinancialPolicyRepository:
     def reserve(
         self, *, provider: str, model_id: str, amount_usd: float,
         project_id: str | None = None, user_id: str | None = None,
+        additional_project_ids: list[str] | None = None,
     ) -> str:
         self._ensure()
         if (
@@ -276,11 +277,21 @@ class FinancialPolicyRepository:
                 raise FinancialPolicyError("External execution is disabled by the persistent financial policy.")
             if row.spent_usd + row.reserved_usd + amount_usd > row.max_spend_usd:
                 raise FinancialPolicyError("Configured external-provider spending budget is exhausted.")
-            if managed_project(project_id):
-                self._authorize_project(db, project_id, user_id, provider, model_id, True)
+            if additional_project_ids is None:
+                additional_project_ids = []
+            if (not isinstance(additional_project_ids, list) or len(additional_project_ids) > 16
+                    or any(not isinstance(scope_id, str) or not scope_id or len(scope_id) > 512
+                           or scope_id != scope_id.strip() for scope_id in additional_project_ids)):
+                raise FinancialPolicyError("Additional financial scopes are invalid.")
+            additional_project_ids = list(dict.fromkeys(additional_project_ids))
+            project_scopes = list(dict.fromkeys(
+                scope_id for scope_id in [project_id, *additional_project_ids] if scope_id
+            ))
+            for scope_id in project_scopes:
+                if managed_project(scope_id):
+                    self._authorize_project(db, scope_id, user_id, provider, model_id, True)
             scopes = [("provider", provider), ("model", model_id)]
-            if project_id:
-                scopes.append(("project", project_id))
+            scopes.extend(("project", scope_id) for scope_id in project_scopes)
             if user_id:
                 if len(user_id) > 512:
                     raise FinancialPolicyError("User budget identity is invalid.")
@@ -328,7 +339,8 @@ class FinancialPolicyRepository:
                 reservation_id=reservation_id,
                 provider=provider,
                 model_id=model_id,
-                user_id=user_id, project_id=project_id,
+                user_id=user_id,
+                project_id=next((scope_id for scope_id in project_scopes if managed_project(scope_id)), project_id),
                 amount_usd=float(amount_usd),
                 status="reserved",
             ))

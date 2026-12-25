@@ -328,6 +328,7 @@ def test_development_session_owner_migration_preserves_existing_session(tmp_path
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT objective FROM development_sessions")) == "Keep this session"
         assert connection.scalar(text("SELECT owner_id FROM development_sessions")) is None
+        assert connection.scalar(text("SELECT project_id FROM development_sessions")) is None
     engine.dispose()
 
 
@@ -951,11 +952,12 @@ def test_provider_generated_session_plan_is_validated_and_persisted(sessions, mo
         headers={"Authorization": "Bearer test-admin"},
         json={
             "provider": "ollama", "model": "qwen3.5:9b", "objective": "Build a tested CLI",
-            "requirements": ["Use Python"], "auto_run": True,
+            "requirements": ["Use Python"], "auto_run": True, "project_id": "project_" + "a" * 32,
         },
     )
 
     assert response.status_code == 201
+    assert response.json()["session"]["project_id"] == "project_" + "a" * 32
     planner = response.json()["planner"]
     assert planner["provider"] == "ollama" and planner["model"] == "qwen3.5:9b"
     assert planner["validation_attempts"] == 2 and planner["deterministic_repair_applied"] is True
@@ -970,6 +972,8 @@ def test_provider_generated_session_plan_is_validated_and_persisted(sessions, mo
     assert implementation["execution"]["source_paths"] == ["cli.py"]
     assert response.json()["session"]["requirement_validation"][0]["status"] == "blocked"
     assert calls[0]["record_history"] is False
+    assert calls[0]["budget_scope_id"] == workspace["workspace_id"]
+    assert calls[0]["additional_budget_scope_ids"] == ["project_" + "a" * 32]
     assert calls[0]["format"]["required"] == ["objective", "requirements", "tasks"]
 
 
@@ -1003,6 +1007,31 @@ def test_provider_generated_session_plan_rejects_invalid_dependencies(monkeypatc
     assert response.status_code == 502
     assert len(calls) == 2
     assert "failed validation" in calls[1]["prompt"]
+
+
+def test_provider_generated_session_plan_rejects_unmanaged_project_identity_before_inference(monkeypatch, tmp_path):
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Invalid project link", "Build a tool.")
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    calls = []
+
+    async def fake_generate(**kwargs):
+        calls.append(kwargs)
+        raise AssertionError("Invalid project identities must fail request validation before model dispatch.")
+
+    monkeypatch.setattr(workspaces_api.provider_manager, "generate", fake_generate)
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
+            headers={"Authorization": "Bearer test-admin"},
+            json={"provider": "ollama", "model": "synthetic", "objective": "Build a tool.",
+                  "project_id": "unmanaged-user-scope"},
+        )
+    assert response.status_code == 422
+    assert calls == []
 
 
 def test_generated_requirement_aliases_are_normalized_to_session_ids():
