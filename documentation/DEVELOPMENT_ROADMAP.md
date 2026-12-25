@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Content-free metering for history-disabled execution at 785fa95 / 3e6beca
+
+`record_history=false` still suppresses prompt/response history, but normalized ProviderManager text, streaming, embedding, transcription, speech and video calls now persist content-free token, time and cost accounting in an additive table. Execution cost summaries merge this table with ordinary history while retaining credential/provider/model scope and bounded pagination. Focused financial/provider tests passed **82**; full regression passed **486, 10 expected skips**. Financial token/rate criterion is now complete, bringing the fixed weighted estimate to **84.500%**. Automatic retention policy and unbounded user-visible summary/export remain open operational work.
+
 ## Live runtime and network isolation verification
 
 At the current release checkpoint, five opt-in Docker integration checks passed using preloaded digest-pinned Python, Node and Rust images: Python isolation, JavaScript, TypeScript, Rust and restricted dependency egress. Docker had no leftover NADS smoke containers. Ollama was reachable and listed `qwen3.5:9b`; no inference or downloads were performed. These checks do not satisfy full language-specific project-delivery acceptance; no score change.

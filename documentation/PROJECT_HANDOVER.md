@@ -1,5 +1,11 @@
 # NADS Project Handover
 
+## Content-free usage accounting at 785fa95 / 3e6beca
+
+All ProviderManager execution families now write normal execution history when `record_history=true`, and write only content-free metering when `record_history=false`. The new additive table captures provider/model, operation, credential owner, project, success, provider-normalized input/output/total token fields, elapsed time and cost evidence. It excludes prompts, outputs, vectors, and media payloads. The cost-summary API merges both sources under the same caller/provider/model filters and enforces its requested limit; incomplete usage is reported explicitly. A test confirms history-disabled execution leaves no `ExecutionHistory` row, and owner-scoped API tests prove a caller cannot aggregate another credential's metering.
+
+The actual minimal writer was exercised against a temporary SQLite database: the metering row and normalized fields persisted, while `ExecutionHistory` remained empty. Credential-scoped API aggregation includes metered rows and excludes another principal. Focused financial/provider suite: **82 passed**. Full regression: **486 passed, 10 expected skips**; JavaScript syntax and diff checks pass. Financial token/rate metadata advances 75% → 100%, overall weighted completion **83.875% → 84.500%**, remaining **15.500%**. Accounting rows currently have no automatic retention/pruning policy; API summaries are bounded and report truncation. No paid or live provider calls occurred.
+
 ## Live runtime and egress recheck
 
 Using the existing preloaded digest-pinned images and `--pull=never`, targeted live Docker tests passed **5**: isolated Python execution, JavaScript, TypeScript, Rust and restricted dependency egress. No NADS smoke containers remained afterward. Ollama's local tags endpoint returned `qwen3.5:9b`; inference was not run. No images or dependencies were downloaded. This verifies runtime availability, not natural-language project delivery for each language; weighted completion stays **83.875%**.
