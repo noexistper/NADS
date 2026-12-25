@@ -298,6 +298,7 @@ def update_model_pricing(model_id: str, request: ModelPricingUpdateRequest):
 @router.get("/{model_id:path}/lifecycle")
 async def get_model_lifecycle(
     model_id: str, project_id: str | None = Query(default=None, min_length=1, max_length=512),
+    requested_operation: str | None = Query(default=None, alias="operation", min_length=1, max_length=100),
     role: str = Depends(require_api_key),
 ):
     stored = model_repository.get(model_id)
@@ -370,16 +371,15 @@ async def get_model_lifecycle(
         readiness = "ready_to_attempt"
         reason = "Provider connectivity and configuration are available. See operation and resource evidence below."
 
-    operation_capabilities = {
-        "embeddings": "embeddings", "audio_transcription": "audio",
-        "speech_generation": "speech_generation", "video_generation": "video_generation",
-        "image_input": "vision",
-    }
+    operation_capabilities = adapter_contract.get("operation_capability_requirements", {})
     operation_readiness = {}
-    for operation in adapter_contract.get("operations", []):
-        capability = operation_capabilities.get(operation)
-        if operation == "generation":
+    for supported_operation in adapter_contract.get("operations", []):
+        capability_declared = supported_operation in operation_capabilities
+        capability = operation_capabilities.get(supported_operation)
+        if capability_declared and capability is None:
             state = "provider_supported_model_capability_not_required"
+        elif not capability_declared:
+            state = "provider_support_only_model_capability_unknown"
         elif capability is None:
             state = "provider_support_only_model_evidence_unknown"
         elif not getattr(model.capabilities, capability, False):
@@ -388,10 +388,38 @@ async def get_model_lifecycle(
             state = "model_capability_unverified"
         else:
             state = "model_capability_confirmed"
-        operation_readiness[operation] = {
+        operation_readiness[supported_operation] = {
             "state": state, "required_capability": capability,
             "capability_evidence": model.capability_evidence.get(capability) if capability else None,
         }
+    requested_operation_readiness = None
+    if requested_operation is not None:
+        if provider is None or requested_operation not in adapter_contract.get("operations", []):
+            requested_operation_readiness = {
+                "operation": requested_operation, "state": "provider_operation_unsupported",
+                "required_capability": None,
+            }
+        elif requested_operation not in operation_capabilities:
+            requested_operation_readiness = {
+                "operation": requested_operation, "state": "provider_support_only_model_capability_unknown",
+                "required_capability": None,
+            }
+        else:
+            required_capability = operation_capabilities[requested_operation]
+            if required_capability is None:
+                operation_state = "provider_supported_model_capability_not_required"
+            elif not bool(getattr(model.capabilities, required_capability, False)):
+                operation_state = "model_capability_unavailable"
+            elif model.capability_evidence.get(required_capability, "declared") not in {"declared", "verified"}:
+                operation_state = "model_capability_unverified"
+            else:
+                operation_state = "model_capability_confirmed"
+            requested_operation_readiness = {
+                "operation": requested_operation, "state": operation_state,
+                "required_capability": required_capability,
+                "capability_evidence": model.capability_evidence.get(required_capability)
+                if required_capability else None,
+            }
     resource_state = {"state": "not_assessed", "reason": "Resource admission is evaluated when a task is scheduled."}
     runtime_control = getattr(provider_manager, "runtime_control", None)
     project_denial = None
@@ -420,6 +448,12 @@ async def get_model_lifecycle(
     elif resource_state.get("state") == "unknown":
         readiness = "resource_state_unknown"
         reason = resource_state["reason"]
+    elif (requested_operation_readiness is not None
+          and requested_operation_readiness["state"] not in {
+              "provider_supported_model_capability_not_required", "model_capability_confirmed",
+          }):
+        readiness = requested_operation_readiness["state"]
+        reason = f"Requested operation '{requested_operation}' is not verified as executable: {readiness}."
 
     history_evidence = {"state": "unknown", "success": None,
                         "reason": "No persisted execution-history evidence is available."}
@@ -478,6 +512,7 @@ async def get_model_lifecycle(
             "inference_tested": history_evidence.get("state") == "recorded",
             "selection_policy": {"allowed": selection_denial is None, "reason": selection_denial},
             "operations": operation_readiness,
+            "requested_operation": requested_operation_readiness,
             "resources": resource_state,
             "last_recorded_execution": history_evidence,
             "project_policy": {"project_id": project_id, "allowed": project_denial is None,

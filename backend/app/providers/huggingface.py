@@ -17,6 +17,14 @@ class HuggingFaceProvider(BaseProvider):
     inventory_kind = "huggingface"
     provider_protocol = "huggingface-inference"
     supports_image_input = True
+    operation_capability_requirements = {
+        "generation": None,
+        "image_input": "vision",
+        "embeddings": "embeddings",
+        "audio_transcription": "audio",
+        "speech_generation": "speech_generation",
+        "video_generation": "video_generation",
+    }
 
     def authentication_status(self) -> str:
         return "configured" if self.token else "required"

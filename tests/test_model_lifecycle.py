@@ -39,7 +39,10 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
         def adapter_contract(self):
             return {"contract_version": "1", "protocol": "private-inference", "operations": [
                 "generation", "image_input", "trajectory_forecast_v2",
-            ]}
+            ], "operation_capability_requirements": {
+                "generation": None, "image_input": "vision",
+                "trajectory_forecast_v2": "terrain_forecasting",
+            }}
 
         async def is_available(self):
             raise AssertionError("Lifecycle reads must not trigger network probes.")
@@ -68,7 +71,26 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
     assert result["execution_readiness"]["state"] == "ready_to_attempt"
     assert result["execution_readiness"]["inference_tested"] is False
     assert result["execution_readiness"]["operations"]["image_input"]["state"] == "model_capability_unavailable"
-    assert result["execution_readiness"]["operations"]["trajectory_forecast_v2"]["state"] == "provider_support_only_model_evidence_unknown"
+    assert result["execution_readiness"]["operations"]["trajectory_forecast_v2"]["state"] == "model_capability_confirmed"
+    supported = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        params={"operation": "trajectory_forecast_v2"},
+        headers={"Authorization": "Bearer lifecycle-test-key"},
+    ).json()["execution_readiness"]
+    assert supported["state"] == "ready_to_attempt"
+    assert supported["requested_operation"]["required_capability"] == "terrain_forecasting"
+    unsupported_capability = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        params={"operation": "image_input"},
+        headers={"Authorization": "Bearer lifecycle-test-key"},
+    ).json()["execution_readiness"]
+    assert unsupported_capability["state"] == "model_capability_unavailable"
+    missing_operation = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        params={"operation": "video_reconstruction_v9"},
+        headers={"Authorization": "Bearer lifecycle-test-key"},
+    ).json()["execution_readiness"]
+    assert missing_operation["state"] == "provider_operation_unsupported"
     assert result["execution_readiness"]["last_recorded_execution"]["state"] in {
         "no_recorded_execution", "unknown",
     }
@@ -184,7 +206,11 @@ def test_lifecycle_reports_only_the_callers_recorded_model_execution(tmp_path, m
         def authentication_status(self): return "not_required"
         def availability_scope(self): return "provider_endpoint_probe"
         def adapter_contract(self):
-            return {"contract_version": "1", "protocol": "local-test", "operations": ["generation", "image_input"]}
+                return {"contract_version": "1", "protocol": "local-test",
+                        "operations": ["generation", "image_input"],
+                        "operation_capability_requirements": {
+                            "generation": None, "image_input": "vision",
+                        }}
 
     with sessions() as db:
         ExecutionHistoryRepository(db).create(

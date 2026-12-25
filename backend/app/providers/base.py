@@ -25,6 +25,10 @@ class BaseProvider(ABC):
     inventory_kind: str | None = None
     model_provider_type: str | None = None
     adapter_operations: tuple[str, ...] = ()
+    # Optional open-vocabulary mapping from an adapter operation to the model
+    # capability needed to perform it. None means the operation has no
+    # separately declared model capability requirement.
+    operation_capability_requirements: dict[str, str | None] = {"generation": None}
     supports_streaming: bool = False
     supports_image_input: bool = False
     supports_cancellation: bool = False
@@ -80,10 +84,23 @@ class BaseProvider(ABC):
             base_implementation = getattr(BaseProvider, method_name, None)
             if implementation is not None and implementation is not base_implementation:
                 operations.add(operation)
+        capability_requirements = {}
+        for operation, capability in self.operation_capability_requirements.items():
+            if (not isinstance(operation, str) or not operation or len(operation) > 100
+                    or (capability is not None and (
+                        not isinstance(capability, str) or not capability or len(capability) > 100
+                    ))):
+                warnings.append("operation capability requirements contain an invalid entry")
+                continue
+            if operation not in operations:
+                warnings.append(f"capability requirement references undeclared operation: {operation}")
+                continue
+            capability_requirements[operation] = capability
         return {
             "contract_version": "1",
             "protocol": self.provider_protocol,
             "operations": sorted(operations),
+            "operation_capability_requirements": capability_requirements,
             **feature_support,
             "contract_warnings": warnings,
         }

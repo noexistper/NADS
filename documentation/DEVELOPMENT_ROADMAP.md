@@ -960,3 +960,13 @@ Recovery acceptance now covers three persisted workflow paths across file-backed
 ## Live service recheck at 2026-12-25
 
 Docker Desktop Linux Engine **29.10.2** is available. Existing Python 3.12, Node 24 and Rust 1 images were selected by local SHA-256 digest and used without pulling; opt-in Docker isolation, Python/JavaScript/TypeScript/Rust runtime, and restricted dependency-egress tests passed **5/5**. Ollama `/api/tags` is reachable and reports `qwen3.5:9b`; no inference request was issued. No paid call, download, deployment or persistent model change occurred.
+
+
+## Ordered remaining release plan
+
+Remaining weighted work and concrete acceptance conditions are recorded in `PROJECT_PROGRESS.md`. The next dependency-ordered targets are: complete lifecycle readiness evidence; close adapter/protocol operation gaps under the digest-review boundary; validate adaptive resource decisions with deterministic providers while keeping one local inference; reconcile inventory provenance; then extend heterogeneous typed handover, user/project policy ownership, multimodal conversions and broad acceptance/security matrices. No local model-generation retry is scheduled until a materially different, bounded strategy addresses its prior failure.
+
+
+## Operation-specific lifecycle readiness
+
+`BaseProvider.adapter_contract()` now reports an optional open-vocabulary mapping from adapter operations to model capability labels. `GET /api/v1/models/{model_id}/lifecycle?operation=...` reports whether a requested operation is unsupported, capability-unknown, capability-unavailable, unverified, or ready; it keeps provider operation support separate from model capability evidence and does not probe the provider. The Hugging Face adapter declares its operation requirements, while unknown custom operations remain unknown until their adapter declares a mapping. Synthetic model acceptance covers a new `terrain_forecasting` capability, unsupported operation and missing model capability. Targeted lifecycle/provider tests: **55 passed**; full regression **487 passed, 10 expected skips**. Weighted score remains **85.250%** because live execution and broad provider readiness acceptance have not yet closed the criterion.

@@ -770,6 +770,12 @@ def test_huggingface_generation_normalizes_chat_completion(monkeypatch):
         make_client,
     )
     provider = HuggingFaceProvider(token="test-token")
+    contract = provider.adapter_contract()
+    assert contract["operation_capability_requirements"]["image_input"] == "vision"
+    assert contract["operation_capability_requirements"]["embeddings"] == "embeddings"
+    assert contract["operation_capability_requirements"]["audio_transcription"] == "audio"
+    assert contract["operation_capability_requirements"]["speech_generation"] == "speech_generation"
+    assert contract["operation_capability_requirements"]["video_generation"] == "video_generation"
     manager = ProviderManager()
     manager.register(provider)
 

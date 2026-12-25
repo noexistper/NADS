@@ -259,6 +259,10 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
         provider_name = "private-protocol"
         provider_protocol = "lab-wire-v3"
         adapter_operations = ("trajectory_forecasting",)
+        operation_capability_requirements = {
+            "generation": None, "trajectory_forecasting": "terrain_forecasting",
+            "embeddings": "vector_encoding_v2",
+        }
         supports_streaming = True
         supports_cancellation = True
 
@@ -289,6 +293,10 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
     ]
     assert contract["streaming"] is True
     assert contract["cancellation"] is True
+    assert contract["operation_capability_requirements"] == {
+        "generation": None, "trajectory_forecasting": "terrain_forecasting",
+        "embeddings": "vector_encoding_v2",
+    }
     assert contract["contract_warnings"] == []
     assert "api_key" not in contract
     assert "token" not in contract
