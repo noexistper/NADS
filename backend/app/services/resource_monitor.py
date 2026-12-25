@@ -12,11 +12,12 @@ import psutil
 
 
 class ResourceMonitor:
-    def __init__(self, jobs, sessions, history=None, provider_manager=None):
+    def __init__(self, jobs, sessions, history=None, provider_manager=None, usage_summary=None):
         self.jobs = jobs
         self.sessions = sessions
         self.history = history
         self.provider_manager = provider_manager
+        self.usage_summary = usage_summary
 
     @staticmethod
     def _gpu() -> dict:
@@ -77,6 +78,26 @@ class ResourceMonitor:
                 usage["model_calls"] += task_usage.get("calls") or 0
                 for token_key in ("prompt_tokens", "completion_tokens", "total_tokens"):
                     usage[token_key] += task_usage.get(token_key) or 0
+        provider_usage = {"state": "unavailable", "reason": "Execution accounting is not configured."}
+        if self.usage_summary is not None:
+            try:
+                summary = self.usage_summary()
+                provider_usage = {
+                    "state": "recorded",
+                    "recorded_rows": summary["recorded_rows"],
+                    "total_matching_rows": summary["total_matching_rows"],
+                    "truncated": summary["truncated"],
+                    "limit": summary["limit"],
+                    "token_usage": summary["token_usage"],
+                    "costs_usd": summary["totals"],
+                    "cost_records": summary["counts"],
+                    "scope": "All owner-attributed provider execution and content-free metering records in the bounded window.",
+                }
+            except Exception as error:
+                provider_usage = {
+                    "state": "unknown",
+                    "reason": f"Execution accounting could not be read ({type(error).__name__}).",
+                }
         snapshot = {
             "sampled_at": datetime.now(timezone.utc).isoformat(),
             "host": {"cpu_percent": psutil.cpu_percent(interval=0.1), "memory_total_bytes": memory.total,
@@ -87,6 +108,7 @@ class ResourceMonitor:
                 self.provider_manager.model_runtime_states()
                 if self.provider_manager is not None else []
             ),
+            "provider_usage": provider_usage,
             "docker": docker,
             "agents": {"active_jobs": len(active_jobs), "queued_jobs": sum(
                 item.get("status") == "queued" for item in active_jobs),

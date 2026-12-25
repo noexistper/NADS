@@ -4,6 +4,8 @@ from app.services.runtime_control import RuntimeControl, RuntimeLimits
 
 from app.database.agent_job_repository import agent_job_repository
 from app.database.development_session_repository import development_session_repository
+from app.database.connection import SessionLocal
+from app.database.execution_history_repository import ExecutionHistoryRepository
 from app.database.resource_history_repository import resource_history_repository
 from app.providers import provider_manager
 from app.security.api_key import require_operator
@@ -15,8 +17,14 @@ router = APIRouter(
     tags=["Resource Monitoring"],
     dependencies=[Depends(require_operator)],
 )
+def _provider_usage_summary():
+    with SessionLocal() as db:
+        return ExecutionHistoryRepository(db).get_cost_summary(limit=500)
+
+
 resource_monitor = ResourceMonitor(
-    agent_job_repository, development_session_repository, resource_history_repository, provider_manager,
+    agent_job_repository, development_session_repository, resource_history_repository,
+    provider_manager, usage_summary=_provider_usage_summary,
 )
 
 

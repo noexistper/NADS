@@ -80,6 +80,85 @@ def test_resource_snapshot_distinguishes_nads_working_calls_without_guessing_idl
     assert all("idle" not in model for model in snapshot["ollama"]["models"])
 
 
+def test_resource_snapshot_includes_bounded_platform_usage_and_cost_evidence(monkeypatch):
+    class Memory:
+        total = 16_000
+        available = 8_000
+        percent = 50.0
+
+    monkeypatch.setattr(module.psutil, "virtual_memory", lambda: Memory())
+    monkeypatch.setattr(module.psutil, "cpu_percent", lambda interval: 1.0)
+    monkeypatch.setattr(ResourceMonitor, "_gpu", staticmethod(lambda: {"available": False}))
+    monkeypatch.setattr(ResourceMonitor, "_ollama", staticmethod(lambda: {"available": False, "models": []}))
+    accounting = {
+        "recorded_rows": 500, "total_matching_rows": 650, "truncated": True, "limit": 500,
+        "token_usage": {"input_tokens": 1100, "output_tokens": 900, "total_tokens": 2000,
+                        "recorded_executions": 500, "unknown_executions": 0,
+                        "input_token_unknown": 0, "output_token_unknown": 0,
+                        "total_token_unknown": 0},
+        "totals": {"provider_reported": 0.25, "pricing_estimate": 0.1,
+                   "known_local_api_fee": 0.0},
+        "counts": {"provider_reported": 1, "pricing_estimate": 2,
+                   "known_local_api_fee": 0, "unknown": 497},
+    }
+
+    snapshot = ResourceMonitor(Jobs(), Sessions(), usage_summary=lambda: accounting).snapshot()
+    assert snapshot["provider_usage"] == {
+        "state": "recorded", "recorded_rows": 500, "total_matching_rows": 650,
+        "truncated": True, "limit": 500, "token_usage": accounting["token_usage"],
+        "costs_usd": accounting["totals"], "cost_records": accounting["counts"],
+        "scope": "All owner-attributed provider execution and content-free metering records in the bounded window.",
+    }
+    assert "prompt" not in str(snapshot["provider_usage"]).lower()
+
+
+def test_operator_resource_api_reads_persisted_content_free_usage(tmp_path, monkeypatch):
+    import app.api.resources as resources
+    from app.database.connection import Base
+    from app.database.models.execution_history import ExecutionHistory
+    from app.database.usage_metering_repository import UsageMeteringRepository
+    from app.schemas.execution import ExecutionUsage
+
+    monkeypatch.setenv("NADS_API_KEY", "resource-usage-operator")
+    engine = create_engine(f"sqlite:///{(tmp_path / 'resource-usage.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(resources, "SessionLocal", sessions)
+    with sessions() as db:
+        UsageMeteringRepository(db).create(
+            provider="synthetic-resource-provider", model_id="private-model-r41",
+            operation="generation", principal_id="credential_operator", project_id="resource-project",
+            success=True, usage=ExecutionUsage(prompt_tokens=17, completion_tokens=11, total_tokens=28),
+            execution_time_ms=63.0, cost={"basis": "pricing_estimate", "amount": 0.003},
+        )
+        assert db.query(ExecutionHistory).count() == 0
+
+    monkeypatch.setattr(ResourceMonitor, "_gpu", staticmethod(lambda: {"available": False}))
+    monkeypatch.setattr(ResourceMonitor, "_ollama", staticmethod(lambda: {"available": False, "models": []}))
+    monkeypatch.setattr(
+        resources, "resource_monitor",
+        ResourceMonitor(Jobs(), Sessions(), usage_summary=resources._provider_usage_summary),
+    )
+    app = FastAPI()
+    app.include_router(resources.router)
+    try:
+        response = TestClient(app).get(
+            "/api/v1/resources", headers={"Authorization": "Bearer resource-usage-operator"},
+        )
+        assert response.status_code == 200
+        usage = response.json()["provider_usage"]
+        assert usage["state"] == "recorded"
+        assert usage["token_usage"]["input_tokens"] == 17
+        assert usage["token_usage"]["output_tokens"] == 11
+        assert usage["token_usage"]["total_tokens"] == 28
+        assert usage["costs_usd"]["pricing_estimate"] == 0.003
+        assert usage["recorded_rows"] == usage["total_matching_rows"] == 1
+        assert "private-model-r41" not in str(response.json())
+        assert "prompt" not in str(usage).lower()
+    finally:
+        engine.dispose()
+
+
 def test_resource_limit_values_are_bounded(monkeypatch):
     monkeypatch.setenv("NADS_AGENT_WORKER_CONCURRENCY", "999")
     monkeypatch.setenv("NADS_OLLAMA_MAX_CONCURRENT", "invalid")
