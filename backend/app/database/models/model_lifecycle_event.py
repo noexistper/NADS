@@ -15,6 +15,7 @@ class ModelLifecycleEvent(Base):
 
     event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     model_id: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
+    principal_id: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)

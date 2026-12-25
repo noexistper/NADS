@@ -336,6 +336,19 @@ class ProviderManager:
                     "Trusted extension approval is missing or revoked; provider execution is denied."
                 )
 
+    def extension_trust_status(self, provider) -> dict[str, Any]:
+        """Report extension execution trust without invoking adapter code."""
+        if provider is None:
+            return {"state": "adapter_missing", "execution_allowed": False}
+        if provider.provider_name.casefold() not in self._extension_bindings:
+            return {"state": "not_an_extension", "execution_allowed": True}
+        try:
+            self._verify_extension(provider)
+        except ProviderExecutionNotAuthorized:
+            return {"state": "blocked", "execution_allowed": False,
+                    "reason": "Trusted extension approval or source verification failed."}
+        return {"state": "trusted", "execution_allowed": True}
+
     def authorize_scope(self, provider, model, scope):
         owner = get_current_principal_id()
         if not active_principal(owner):

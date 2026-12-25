@@ -313,6 +313,7 @@ async def get_model_lifecycle(
         ) from error
 
     provider = provider_manager.get_provider(model.provider)
+    extension_trust = provider_manager.extension_trust_status(provider)
     observed_at = datetime.now(timezone.utc).isoformat()
     connectivity = provider_manager.availability_details(model.provider)
     try:
@@ -343,7 +344,10 @@ async def get_model_lifecycle(
     except Exception:
         selection_denial = "Saved model selection policy could not be verified."
 
-    if provider is None:
+    if provider is not None and not extension_trust.get("execution_allowed", False):
+        readiness = "trusted_extension_blocked"
+        reason = extension_trust.get("reason", "Provider extension is not trusted for execution.")
+    elif provider is None:
         readiness = "adapter_missing"
         reason = "No execution adapter is registered for the model provider."
     elif model.status not in {ModelStatus.AVAILABLE, ModelStatus.DEPLOYED}:
@@ -454,6 +458,9 @@ async def get_model_lifecycle(
           }):
         readiness = requested_operation_readiness["state"]
         reason = f"Requested operation '{requested_operation}' is not verified as executable: {readiness}."
+    if provider is not None and not extension_trust.get("execution_allowed", False):
+        readiness = "trusted_extension_blocked"
+        reason = extension_trust.get("reason", "Provider extension is not trusted for execution.")
 
     history_evidence = {"state": "unknown", "success": None,
                         "reason": "No persisted execution-history evidence is available."}
@@ -496,6 +503,7 @@ async def get_model_lifecycle(
             "endpoint_configured": bool(model.api_endpoint),
             "adapter_contract": adapter_contract,
         },
+        "provider_trust": extension_trust,
         "authentication": {
             "state": authentication,
             "credential_material_exposed": False,
@@ -523,7 +531,9 @@ async def get_model_lifecycle(
             "paid_usage_authorized": False,
         },
     }
-    event = model_lifecycle_repository.record_observation(model.model_id, snapshot)
+    event = model_lifecycle_repository.record_observation(
+        model.model_id, snapshot, principal_id=get_current_principal_id(),
+    )
     snapshot["history"] = event
     return snapshot
 
@@ -533,10 +543,14 @@ def get_model_lifecycle_history(
     model_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     before_id: int | None = Query(default=None, ge=1),
+    role: str = Depends(require_api_key),
 ):
     if model_repository.get(model_id) is None:
         raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
-    events = model_lifecycle_repository.list_for_model(model_id, limit, before_id)
+    owner_id = None if role == "admin" else get_current_principal_id()
+    events = model_lifecycle_repository.list_for_model(
+        model_id, limit, before_id, principal_id=owner_id,
+    )
     return {"model_id": model_id, "count": len(events), "events": events}
 
 

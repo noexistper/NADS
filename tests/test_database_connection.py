@@ -13,6 +13,7 @@ from app.database.connection import (
     upgrade_collaboration_run_schema,
     upgrade_benchmark_run_schema,
     upgrade_execution_history_schema,
+    upgrade_model_lifecycle_schema,
     upgrade_model_record_schema,
 )
 
@@ -196,5 +197,30 @@ def test_execution_history_owner_migration_preserves_existing_rows():
         assert "principal_id" in columns
         indexes = {index["name"] for index in inspect(engine).get_indexes("execution_history")}
         assert "ix_execution_history_principal_id" in indexes
+    finally:
+        engine.dispose()
+
+
+def test_model_lifecycle_owner_migration_preserves_legacy_observations():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE model_lifecycle_events (event_id INTEGER PRIMARY KEY, model_id VARCHAR(512) NOT NULL, "
+                "observed_at DATETIME NOT NULL, fingerprint VARCHAR(64) NOT NULL, snapshot JSON NOT NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO model_lifecycle_events (event_id, model_id, observed_at, fingerprint, snapshot) "
+                "VALUES (1, 'legacy:model', '2026-12-25 00:00:00', 'digest', '{}')"
+            )
+        upgrade_model_lifecycle_schema(engine)
+        upgrade_model_lifecycle_schema(engine)
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql(
+                "SELECT model_id, principal_id FROM model_lifecycle_events WHERE event_id=1"
+            ).one()
+        assert row == ("legacy:model", None)
+        columns = {column["name"] for column in inspect(engine).get_columns("model_lifecycle_events")}
+        assert "principal_id" in columns
     finally:
         engine.dispose()

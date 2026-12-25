@@ -71,6 +71,24 @@ def create_database():
     upgrade_collaboration_run_schema(engine)
     upgrade_execution_history_schema(engine)
     upgrade_benchmark_run_schema(engine)
+    upgrade_model_lifecycle_schema(engine)
+
+
+def upgrade_model_lifecycle_schema(target_engine):
+    """Add credential ownership to lifecycle observations without rewriting history."""
+    inspector = inspect(target_engine)
+    if "model_lifecycle_events" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("model_lifecycle_events")}
+    with target_engine.begin() as connection:
+        if "principal_id" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE model_lifecycle_events ADD COLUMN principal_id VARCHAR(80)"
+            )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_model_lifecycle_events_principal_id "
+            "ON model_lifecycle_events (principal_id)"
+        )
 
 
 def upgrade_benchmark_run_schema(target_engine):

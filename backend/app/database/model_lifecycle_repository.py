@@ -16,7 +16,7 @@ class ModelLifecycleRepository:
         self.sessions = session_factory
         self._initialized = False
 
-    def record_observation(self, model_id: str, snapshot: dict) -> dict:
+    def record_observation(self, model_id: str, snapshot: dict, principal_id: str | None = None) -> dict:
         stable_snapshot = {key: value for key, value in snapshot.items() if key != "snapshot_at"}
         serialized = json.dumps(stable_snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -27,6 +27,7 @@ class ModelLifecycleRepository:
             previous = db.scalar(
                 select(ModelLifecycleEvent)
                 .where(ModelLifecycleEvent.model_id == model_id)
+                .where(ModelLifecycleEvent.principal_id == principal_id)
                 .order_by(ModelLifecycleEvent.event_id.desc())
                 .limit(1)
             )
@@ -34,6 +35,7 @@ class ModelLifecycleRepository:
                 return {"event_id": previous.event_id, "changed": False}
             event = ModelLifecycleEvent(
                 model_id=model_id,
+                principal_id=principal_id,
                 observed_at=datetime.now(timezone.utc),
                 fingerprint=fingerprint,
                 snapshot=stable_snapshot,
@@ -43,11 +45,16 @@ class ModelLifecycleRepository:
             db.refresh(event)
             return {"event_id": event.event_id, "changed": True}
 
-    def list_for_model(self, model_id: str, limit: int = 50, before_id: int | None = None) -> list[dict]:
+    def list_for_model(
+        self, model_id: str, limit: int = 50, before_id: int | None = None,
+        principal_id: str | None = None,
+    ) -> list[dict]:
         if not self._initialized:
             create_database()
             self._initialized = True
         statement = select(ModelLifecycleEvent).where(ModelLifecycleEvent.model_id == model_id)
+        if principal_id is not None:
+            statement = statement.where(ModelLifecycleEvent.principal_id == principal_id)
         if before_id is not None:
             statement = statement.where(ModelLifecycleEvent.event_id < before_id)
         statement = statement.order_by(ModelLifecycleEvent.event_id.desc()).limit(limit)

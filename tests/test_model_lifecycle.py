@@ -1,10 +1,37 @@
+import hashlib
+import importlib
+from pathlib import Path
+import time
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.api.models as models_api
 from app.providers.provider_manager import ProviderExecutionNotAuthorized, ProviderManager
+from app.providers.base import BaseProvider
 from app.schemas.model import ModelCapabilities, ModelMetadata, ModelRecord, ModelStatus
 from app.schemas.content import IOFormatContract
+
+provider_manager_module = importlib.import_module("app.providers.provider_manager")
+
+
+class RevocableLifecycleAdapter(BaseProvider):
+    provider_name = "private-lifecycle-protocol-r44"
+    provider_protocol = "lifecycle-extension-v2"
+    execution_scope = "local"
+
+    def __init__(self):
+        self.availability_calls = 0
+
+    async def is_available(self):
+        self.availability_calls += 1
+        return True
+
+    async def discover_models(self):
+        return []
+
+    async def generate(self, model, prompt, **kwargs):
+        return {"response": prompt}
 
 
 def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monkeypatch):
@@ -24,7 +51,7 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
             return model.model_dump(mode="json") if model_id == model.model_id else None
 
     class FakeLifecycleRepository:
-        def record_observation(self, model_id, snapshot):
+        def record_observation(self, model_id, snapshot, principal_id=None):
             return {"event_id": 1, "changed": True}
 
     class FakeProvider:
@@ -112,7 +139,7 @@ def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
             return model.model_dump(mode="json")
 
     class FakeLifecycleRepository:
-        def record_observation(self, model_id, snapshot):
+        def record_observation(self, model_id, snapshot, principal_id=None):
             return {"event_id": 1, "changed": True}
 
     manager = ProviderManager()
@@ -196,7 +223,7 @@ def test_lifecycle_reports_only_the_callers_recorded_model_execution(tmp_path, m
             return model.model_dump(mode="json") if model_id == model.model_id else None
 
     class FakeLifecycleRepository:
-        def record_observation(self, model_id, snapshot):
+        def record_observation(self, model_id, snapshot, principal_id=None):
             return {"event_id": 1, "changed": True}
 
     class Provider:
@@ -252,5 +279,164 @@ def test_lifecycle_reports_only_the_callers_recorded_model_execution(tmp_path, m
     assert blocked["execution_readiness"]["project_policy"]["allowed"] is False
     assert "private request" not in str(admin) and "private result" not in str(admin)
     assert admin["execution_readiness"]["operations"]["image_input"]["state"] == "model_capability_unavailable"
+
+
+def test_lifecycle_history_is_credential_scoped_and_deduplicated(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database.connection import Base
+    from app.database.model_lifecycle_repository import ModelLifecycleRepository
+
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-owner-admin")
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "lifecycle-owner-operator")
+    engine = create_engine(f"sqlite:///{(tmp_path / 'lifecycle-owner.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    repository = ModelLifecycleRepository(sessionmaker(bind=engine, autoflush=False, autocommit=False))
+    repository._initialized = True
+    model = ModelRecord(
+        model_id="private-runtime:owner-scoped-model-r93", name="Owner Scoped Model",
+        provider="missing-owner-runtime", provider_type="unknown-runtime", status=ModelStatus.AVAILABLE,
+    )
+
+    class ModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    monkeypatch.setattr(models_api, "model_repository", ModelRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", repository)
+    monkeypatch.setattr(models_api, "provider_manager", ProviderManager())
+    app = FastAPI()
+    app.include_router(models_api.router)
+    try:
+        with TestClient(app) as client:
+            admin_headers = {"Authorization": "Bearer lifecycle-owner-admin"}
+            operator_headers = {"Authorization": "Bearer lifecycle-owner-operator"}
+            first = client.get(f"/api/v1/models/{model.model_id}/lifecycle", headers=admin_headers).json()
+            repeated = client.get(f"/api/v1/models/{model.model_id}/lifecycle", headers=admin_headers).json()
+            other_owner = client.get(f"/api/v1/models/{model.model_id}/lifecycle", headers=operator_headers).json()
+            admin_history = client.get(
+                f"/api/v1/models/{model.model_id}/lifecycle/history", headers=admin_headers,
+            ).json()
+            operator_history = client.get(
+                f"/api/v1/models/{model.model_id}/lifecycle/history", headers=operator_headers,
+            ).json()
+        assert first["history"]["changed"] is True
+        assert repeated["history"]["changed"] is False
+        assert other_owner["history"]["changed"] is True
+        assert admin_history["count"] == 2
+        assert operator_history["count"] == 1
+        with engine.connect() as db:
+            owners = db.exec_driver_sql(
+                "SELECT DISTINCT principal_id FROM model_lifecycle_events WHERE model_id = ?",
+                (model.model_id,),
+            ).scalars().all()
+        assert len(owners) == 2
+    finally:
+        engine.dispose()
+
+
+def test_lifecycle_marks_revoked_extension_blocked_without_probing(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-trust-admin")
+    source_path = Path(__file__).resolve()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    manifest = {"state": "trusted", "kind": "provider", "package_sha256": digest,
+                "provider_name": RevocableLifecycleAdapter.provider_name,
+                "protocol": RevocableLifecycleAdapter.provider_protocol,
+                "operations": ["generation"]}
+
+    class ExtensionRepository:
+        def get(self, extension_id):
+            return dict(manifest)
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", ExtensionRepository())
+    manager = ProviderManager()
+    provider = RevocableLifecycleAdapter()
+    manager.register_trusted_extension("lifecycle-private-extension", provider, str(source_path))
+    manager._availability[provider.provider_name] = (time.monotonic(), True)
+    manifest["state"] = "revoked"
+    model = ModelRecord(
+        model_id="private-lifecycle-protocol-r44:unknown-model",
+        name="Unknown Model", provider=provider.provider_name,
+        provider_type="private-runtime", status=ModelStatus.AVAILABLE,
+    )
+
+    class ModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class LifecycleRepository:
+        def record_observation(self, model_id, snapshot, principal_id=None):
+            return {"event_id": 1, "changed": True}
+
+    monkeypatch.setattr(models_api, "model_repository", ModelRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", LifecycleRepository())
+    monkeypatch.setattr(models_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(models_api.router)
+    response = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        headers={"Authorization": "Bearer lifecycle-trust-admin"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["provider_trust"]["state"] == "blocked"
+    assert payload["execution_readiness"]["state"] == "trusted_extension_blocked"
+    assert payload["connectivity"]["state"] == "available"  # stale health remains a separate dimension
+    assert provider.availability_calls == 0
+
+
+def test_lifecycle_reports_current_local_resource_block_without_provider_probe(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-resource-admin")
+    model = ModelRecord(
+        model_id="private-runtime:resource-model-r17", name="Resource Model",
+        provider="private-runtime", provider_type="local-runtime", status=ModelStatus.AVAILABLE,
+    )
+
+    class ModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class LifecycleRepository:
+        def record_observation(self, model_id, snapshot, principal_id=None):
+            return {"event_id": 1, "changed": True}
+
+    class Provider:
+        provider_name = "private-runtime"
+        execution_scope = "local"
+        availability_calls = 0
+
+        def authentication_status(self): return "not_required"
+        def availability_scope(self): return "provider_endpoint_probe"
+        def adapter_contract(self):
+            return {"contract_version": "1", "protocol": "private-local", "operations": ["generation"],
+                    "operation_capability_requirements": {"generation": None}}
+        async def is_available(self):
+            self.availability_calls += 1
+            raise AssertionError("Lifecycle must use cached connectivity only.")
+
+    class RuntimeControl:
+        def policy(self, provider): return {"provider": provider}
+        async def assess(self, provider, model_id, policy, context):
+            return {"state": "blocked", "eligible": False, "reasons": ["insufficient VRAM"]}
+
+    manager = ProviderManager()
+    provider = Provider()
+    manager.register(provider)
+    manager._availability[provider.provider_name] = (time.monotonic(), True)
+    manager.runtime_control = RuntimeControl()
+    monkeypatch.setattr(models_api, "model_repository", ModelRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", LifecycleRepository())
+    monkeypatch.setattr(models_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(models_api.router)
+    response = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        headers={"Authorization": "Bearer lifecycle-resource-admin"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["execution_readiness"]["state"] == "resource_blocked"
+    assert payload["execution_readiness"]["resources"]["reasons"] == ["insufficient VRAM"]
+    assert provider.availability_calls == 0
 import time
 
