@@ -72,7 +72,7 @@ class ProviderManager:
         # explicitly authorized and verified for the active hardware profile.
         self._local_inference_gate = asyncio.Semaphore(1)
         self.runtime_control = None
-        self._extension_bindings: dict[str, tuple[str, str]] = {}
+        self._extension_bindings: dict[str, tuple[str, str, str]] = {}
 
     @staticmethod
     def _model_call_key(provider_name: str, model: str) -> tuple[str, str]:
@@ -267,7 +267,7 @@ class ProviderManager:
             raise ValueError("Provider adapter declares unsupported optional operations.")
         self.register(provider)
         self._extension_bindings[provider.provider_name.casefold()] = (
-            extension_id, package_digest,
+            extension_id, package_digest, str(source_path),
         )
         return {
             "extension_id": extension_id,
@@ -292,12 +292,19 @@ class ProviderManager:
     def _verify_extension(self, provider):
         extension_binding = self._extension_bindings.get(provider.provider_name.casefold())
         if extension_binding is not None:
-            extension_id, package_digest = extension_binding
+            extension_id, package_digest, source_path_value = extension_binding
             try:
                 manifest = trusted_extension_repository.get(extension_id)
+                source_path = Path(source_path_value)
+                source_unchanged = (
+                    source_path.is_file() and not source_path.is_symlink()
+                    and source_path.stat().st_size <= 16_777_216
+                    and hashlib.sha256(source_path.read_bytes()).hexdigest() == package_digest
+                )
                 still_trusted = (
                     manifest is not None and manifest.get("state") == "trusted"
                     and manifest.get("package_sha256") == package_digest
+                    and source_unchanged
                 )
             except Exception:
                 still_trusted = False

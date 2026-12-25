@@ -1,6 +1,7 @@
 import importlib
 import hashlib
 from pathlib import Path
+import sys
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -145,6 +146,47 @@ def test_revoked_external_agent_is_blocked_before_discovery_callbacks(monkeypatc
     provider = ObservedAgent()
     manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
     state["state"] = "revoked"
+    result = asyncio.run(manager.discover_from_provider(provider.provider_name))
+    assert result["success"] is False
+    assert provider.availability_calls == 0
+
+
+def test_changed_extension_source_is_blocked_before_provider_dispatch(tmp_path, monkeypatch):
+    source_path = tmp_path / "private_agent.py"
+    source = (
+        "from app.providers.base import BaseProvider\n"
+        "class PrivateAgent(BaseProvider):\n"
+        "    provider_name = 'tamper-resistant-private-agent'\n"
+        "    provider_protocol = 'private-protocol-r4'\n"
+        "    execution_scope = 'local'\n"
+        "    def __init__(self): self.availability_calls = 0\n"
+        "    async def is_available(self):\n"
+        "        self.availability_calls += 1\n"
+        "        return True\n"
+        "    async def discover_models(self): return []\n"
+        "    async def generate(self, model, prompt, **kwargs): return {'response': prompt}\n"
+    )
+    source_path.write_text(source, encoding="utf-8")
+    module_name = "nads_private_agent_test_module"
+    spec = importlib.util.spec_from_file_location(module_name, source_path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    provider = module.PrivateAgent()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
+             "provider_name": provider.provider_name, "protocol": provider.provider_protocol,
+             "operations": ["generation"]}
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(state)
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    manager = ProviderManager()
+    manager.register_trusted_extension("tamper-resistant-agent", provider, str(source_path))
+    source_path.write_text(source + "# changed after review\n", encoding="utf-8")
     result = asyncio.run(manager.discover_from_provider(provider.provider_name))
     assert result["success"] is False
     assert provider.availability_calls == 0
