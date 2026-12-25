@@ -4,7 +4,7 @@
 
 Dashboard HTML had nested proposal and development-session forms. Browsers discarded the inner form, and frontend setup then threw while binding its listener. Corrected form boundaries, moved state declarations before use, and added a structural regression guard. A real headless Edge session verified authentication, model inventory/filtering, rate update, project create/pause and disconnect against temporary state.
 
-Regression **476 passed, 10 expected skips**; dashboard tests **2 passed**; live Docker/runtime/restricted-egress **34 passed**; local Ollama integration **1 passed**. Previous and current weighted completion remain **80.750%**. Remaining dashboard controls, provider-wide reporting, broader multimodal conversion, recovery/security acceptance and successful general-purpose model-generated delivery remain open.
+Regression **476 passed, 10 expected skips**; dashboard tests **2 passed**; live Docker/runtime/restricted-egress **34 passed**; local Ollama integration **1 passed**. Headless Edge confirmed that all initial dashboard sections refresh without errors. Previous and current weighted completion remain **80.750%**. Remaining dashboard controls, provider-wide reporting, broader multimodal conversion, recovery/security acceptance and successful general-purpose model-generated delivery remain open.
 
 ## Verified release work at ea10efb / 2db4eea
 
