@@ -144,6 +144,14 @@ class FakeModelRepository:
         self.active[model_id] = False
         return True
 
+    def list_inactive(self, provider=None, limit=100):
+        return [
+            {**model.model_dump(mode="json"), "is_active": False,
+             "last_updated_at": "2026-12-25T12:00:00+00:00"}
+            for model_id, model in self.models.items()
+            if not self.active.get(model_id, True) and (provider is None or model.provider == provider)
+        ][:limit]
+
 
 def create_models_client():
     app = FastAPI()
@@ -236,6 +244,8 @@ def test_custom_model_retirement_is_operator_gated_reversible_and_preserves_reco
     body = {
         "model_id": "private-model-r31", "name": "Private model R31",
         "api_endpoint": "http://localhost:9000/v1",
+        "cost_per_million_input_tokens": 0.15,
+        "cost_per_million_output_tokens": 0.35,
     }
     operator = {"Authorization": "Bearer test-nads-key"}
     registered = client.post("/api/v1/models/custom", headers=operator, json=body)
@@ -251,10 +261,19 @@ def test_custom_model_retirement_is_operator_gated_reversible_and_preserves_reco
     assert registry.get(model_id) is None
     assert audit_events[0]["change_type"] == "removed_model"
 
+    assert client.get("/api/v1/models/custom/retired").status_code == 401
+    retired_inventory = client.get("/api/v1/models/custom/retired", headers=operator)
+    assert retired_inventory.status_code == 200
+    assert retired_inventory.json()["models"][0]["model_id"] == model_id
+    assert retired_inventory.json()["models"][0]["cost_per_million_input_tokens"] == 0.15
+    assert "provider_metadata" not in retired_inventory.json()["models"][0]
+
     reactivated = client.post("/api/v1/models/custom", headers=operator, json=body)
     assert reactivated.status_code == 200
     assert repository.get(model_id)["is_active"] is True
     assert registry.get(model_id) is not None
+    assert registry.get(model_id).cost_per_million_input_tokens == 0.15
+    assert client.get("/api/v1/models/custom/retired", headers=operator).json()["models"] == []
 
 
 def test_custom_model_registration_rejects_remote_http_and_query_tokens(

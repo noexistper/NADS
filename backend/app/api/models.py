@@ -209,6 +209,22 @@ async def register_custom_model(request: CustomModelRegistration):
     return model.model_dump(mode="json")
 
 
+@router.get("/custom/retired", dependencies=[Depends(require_operator)])
+def list_retired_custom_models():
+    """Expose only the fields an operator needs to inspect and restore a connection."""
+    models = model_repository.list_inactive(provider="custom", limit=200)
+    return {"models": [{
+        "model_id": item["model_id"],
+        "name": item["name"],
+        "api_endpoint": item["api_endpoint"],
+        "capabilities": item["capabilities"],
+        "metadata": item["metadata"],
+        "cost_per_million_input_tokens": item["cost_per_million_input_tokens"],
+        "cost_per_million_output_tokens": item["cost_per_million_output_tokens"],
+        "retired_at": item["last_updated_at"],
+    } for item in models]}
+
+
 @router.delete("/custom/{model_id:path}", dependencies=[Depends(require_operator)])
 def deactivate_custom_model(model_id: str):
     model_id = model_id if model_id.startswith("custom:") else f"custom:{model_id}"

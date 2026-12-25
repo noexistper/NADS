@@ -135,10 +135,19 @@
             <input id="customModelInputs" maxlength="2000" placeholder="text, spatial_tensor/v2">
             <label for="customModelOutputs">Output formats (comma separated)</label>
             <input id="customModelOutputs" maxlength="2000" placeholder="text, trajectory/v1">
+            <label for="customModelInputRate">USD per million input tokens (blank = unknown)</label>
+            <input id="customModelInputRate" type="number" min="0" max="1000000" step="any">
+            <label for="customModelOutputRate">USD per million output tokens (blank = unknown)</label>
+            <input id="customModelOutputRate" type="number" min="0" max="1000000" step="any">
             <p class="muted compact-note">Remote endpoints must use HTTPS; HTTP is limited to localhost. The custom endpoint key stays in the backend process environment.</p>
             <button class="button secondary" type="submit">Register custom model</button>
           </form>
           <pre id="customProviderResult" class="result-box" aria-live="polite">No custom model registered.</pre>
+          <div class="inline-controls">
+            <h4 class="subheading">Retired custom connections</h4>
+            <button id="refreshRetiredModels" class="button secondary" type="button">Refresh retired models</button>
+          </div>
+          <div id="retiredCustomModels" class="item-list"></div>
           <h3 class="subheading">Trusted runtime and adapter manifests</h3>
           <p class="muted compact-note">Submitting a digest records a review request. NADS does not fetch, install, import, or execute extension packages from this form. The adapter must already be installed in the trusted application environment.</p>
           <form id="extensionForm" class="stack-form">

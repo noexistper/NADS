@@ -201,6 +201,7 @@ function setOperatorAccess(allowed) {
   byId("requestDependencyEnvironmentButton").disabled = !allowed;
   byId("approveDependencyEnvironmentButton").disabled = !allowed;
   byId("workspaceArtifactRefreshButton").disabled = !allowed;
+  byId("refreshRetiredModels").disabled = !allowed;
   byId("applyProposalButton").disabled = !allowed || !pendingProposal;
 }
 
@@ -558,6 +559,42 @@ async function loadModels() {
   providerFilter.value = selectedProvider;
   renderModels();
   await loadModelSelectionPolicy();
+  if (canOperate) await loadRetiredCustomModels();
+}
+
+async function loadRetiredCustomModels() {
+  const container = byId("retiredCustomModels");
+  if (!canOperate) {
+    container.replaceChildren();
+    return;
+  }
+  const response = await api("/api/v1/models/custom/retired");
+  container.replaceChildren();
+  for (const model of response.models || []) {
+    const item = document.createElement("article");
+    item.className = "list-card";
+    appendText(item, "strong", model.name || model.model_id);
+    appendText(item, "small", `${model.model_id} · Retired ${model.retired_at}`);
+    const restore = appendText(item, "button", "Edit / reactivate", "button secondary");
+    restore.type = "button";
+    restore.disabled = !canOperate;
+    restore.addEventListener("click", () => {
+      byId("customModelId").value = model.model_id.replace(/^custom:/, "");
+      byId("customModelName").value = model.name || "";
+      byId("customModelEndpoint").value = model.api_endpoint || "";
+      byId("customModelCapabilities").value = Object.entries(model.capabilities || {})
+        .filter(([, enabled]) => enabled === true).map(([name]) => name).join(", ");
+      byId("customModelInputs").value = (model.metadata?.input_formats || []).join(", ");
+      byId("customModelOutputs").value = (model.metadata?.output_formats || []).join(", ");
+      byId("customModelInputRate").value = model.cost_per_million_input_tokens ?? "";
+      byId("customModelOutputRate").value = model.cost_per_million_output_tokens ?? "";
+      byId("customProviderForm").scrollIntoView({behavior: "smooth", block: "center"});
+      byId("customModelName").focus({preventScroll: true});
+      byId("customProviderResult").textContent = "Review the saved connection, then register it to reactivate or update it.";
+    });
+    container.append(item);
+  }
+  if (!(response.models || []).length) appendText(container, "p", "No retired custom connections.", "muted");
 }
 
 async function loadModelSelectionPolicy() {
@@ -1722,6 +1759,7 @@ byId("disconnectButton").addEventListener("click", () => {
   for (const elementId of [
     "providerStatus",
     "extensionInventory",
+    "retiredCustomModels",
     "modelRows",
     "workspaceList",
     "workspaceProposals",
@@ -2138,6 +2176,10 @@ byId("customProviderForm").addEventListener("submit", async (event) => {
         ),
         input_formats: byId("customModelInputs").value.split(",").map((value) => value.trim()).filter(Boolean),
         output_formats: byId("customModelOutputs").value.split(",").map((value) => value.trim()).filter(Boolean),
+        cost_per_million_input_tokens: byId("customModelInputRate").value === ""
+          ? null : Number(byId("customModelInputRate").value),
+        cost_per_million_output_tokens: byId("customModelOutputRate").value === ""
+          ? null : Number(byId("customModelOutputRate").value),
       }),
     });
     if (!canOperate) return;
@@ -2156,6 +2198,11 @@ byId("customProviderForm").addEventListener("submit", async (event) => {
   } finally {
     button.disabled = !canOperate;
   }
+});
+byId("refreshRetiredModels").addEventListener("click", () => {
+  loadRetiredCustomModels().catch((error) => {
+    byId("customProviderResult").textContent = error.message;
+  });
 });
 
 byId("extensionForm").addEventListener("submit", async (event) => {

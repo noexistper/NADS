@@ -177,6 +177,27 @@ class ModelRepository:
                     models.append(serialized)
             return models
 
+    def list_inactive(
+        self,
+        provider: str | None = None,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Return retired registry records for explicit operator recovery."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("Inactive model limit must be between 1 and 1000.")
+        self._ensure_database()
+        with SessionLocal() as db:
+            statement = select(StoredModel).where(StoredModel.is_active.is_(False))
+            if provider:
+                statement = statement.where(StoredModel.provider == provider)
+            records = db.scalars(
+                statement.order_by(StoredModel.last_updated_at.desc()).limit(limit)
+            ).all()
+            return [
+                serialized for record in records
+                if (serialized := self._safe_serialize(record)) is not None
+            ]
+
     def load_active_models(self) -> list[ModelRecord]:
         """Load persisted active inventory as validated runtime records."""
 

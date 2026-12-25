@@ -53,6 +53,7 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
         "financialPolicyForm", "disconnectButton",
     ):
         assert control in declared
+    assert {"customModelInputRate", "customModelOutputRate", "refreshRetiredModels", "retiredCustomModels"} <= declared
 
 
 def test_management_controls_have_live_backend_routes():
