@@ -208,6 +208,50 @@ async def sync_discovered_models(
         if errors:
             normalization_errors[provider] = errors
 
+    # Quarantine deployment identities claimed by another provider before a
+    # batch reaches persistence. Keep the existing owner and other providers'
+    # independent records intact, and prevent a partial result from proving
+    # completeness for the affected source.
+    claims_by_id = {}
+    for provider, provider_models in normalized_by_provider.items():
+        for model in provider_models:
+            claims_by_id.setdefault(model.model_id, set()).add(provider)
+    identity_conflicts = []
+    conflicted_by_provider = {}
+    lookup = getattr(model_repository, "get", None)
+    for provider, provider_models in normalized_by_provider.items():
+        for model in provider_models:
+            claimed_by = claims_by_id[model.model_id]
+            existing = previous_by_id.get(model.model_id)
+            if existing is None and callable(lookup):
+                existing = lookup(model.model_id)
+            existing_provider = existing.get("provider") if isinstance(existing, dict) else None
+            if len(claimed_by) > 1 or (
+                existing_provider is not None and existing_provider.casefold() != provider.casefold()
+            ):
+                conflict = {
+                    "model_id": model.model_id,
+                    "reported_by": sorted(claimed_by),
+                    "existing_provider": existing_provider,
+                    "state": "quarantined",
+                }
+                if conflict not in identity_conflicts:
+                    identity_conflicts.append(conflict)
+                for conflicting_provider in claimed_by:
+                    conflicted_by_provider.setdefault(conflicting_provider, set()).add(model.model_id)
+
+    if conflicted_by_provider:
+        for provider, model_ids in conflicted_by_provider.items():
+            normalized_by_provider[provider] = [
+                model for model in normalized_by_provider[provider]
+                if model.model_id not in model_ids
+            ]
+            normalization_errors.setdefault(provider, []).extend(
+                f"Deployment identity conflict quarantined: {model_id}"
+                for model_id in sorted(model_ids)
+            )
+        models = [model for provider_models in normalized_by_provider.values() for model in provider_models]
+
     # 4. Convert normalized records for comparison.
     current_models = [
         model.model_dump(mode="json")
@@ -409,6 +453,35 @@ async def sync_discovered_models(
 
     persistence["deactivated_by_provider"] = deactivated_by_provider
 
+    inventory_reconciliation = {}
+    for provider in provider_types:
+        runtime_kind, declared_complete = adapters.get(provider, ("unknown", False))
+        adapter = provider_manager.get_provider(provider)
+        included = provider in sources
+        discovery_failed = provider in sources.get("errors", {})
+        normalization_failed = provider in normalization_errors
+        if provider in conflicted_by_provider:
+            state = "identity_conflict"
+        elif not included:
+            state = "source_skipped"
+        elif discovery_failed:
+            state = "discovery_failed"
+        elif normalization_failed:
+            state = "normalization_incomplete"
+        elif declared_complete:
+            state = "complete_reconciled"
+        else:
+            state = "partial_preserved"
+        inventory_reconciliation[provider] = {
+            "provider": provider,
+            "protocol": getattr(adapter, "provider_protocol", "unknown") if adapter else "unknown",
+            "runtime_kind": runtime_kind,
+            "complete_inventory_declared": bool(declared_complete),
+            "state": state,
+            "model_count": len(normalized_by_provider.get(provider, [])),
+            "deactivated_model_ids": list(deactivated_by_provider.get(provider, [])),
+        }
+
     # 9. Persist permanent change events.
     change_event_persistence = {
         "inserted": 0,
@@ -470,7 +543,12 @@ async def sync_discovered_models(
         "change_event_error": change_event_error,
         "alert_processing": alert_processing,
         "alert_error": alert_error,
-        "source_summary": discovery["summary"],
+        "source_summary": {
+            **discovery["summary"],
+            "provider_inventory": inventory_reconciliation,
+        },
+        "inventory_reconciliation": inventory_reconciliation,
+        "identity_conflicts": identity_conflicts,
         "github_repositories_discovered": len(sources["github"]),
         "discovery_errors": sources["errors"],
         "normalization_errors": normalization_errors,

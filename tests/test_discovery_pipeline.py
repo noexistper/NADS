@@ -1,5 +1,6 @@
 
 import asyncio
+from types import SimpleNamespace
 
 from app.discovery import discovery_service
 from app.intelligence.model_registry import ModelRegistry
@@ -17,6 +18,9 @@ class FakeModelRepository:
             for model in self.models.values()
             if model.get("is_active", True)
         ]
+
+    def get(self, model_id):
+        return self.models.get(model_id)
 
     def save_many(self, models):
         inserted = 0
@@ -307,6 +311,10 @@ def test_unknown_adapter_inventory_is_open_and_only_complete_sources_can_remove(
     monkeypatch.setattr(discovery_service, "model_registry", registry)
     monkeypatch.setattr(discovery_service.provider_manager, "inventory_sources",
                         lambda: {"future-sensor-net": ("private-runtime-kind", complete)})
+    monkeypatch.setattr(
+        discovery_service.provider_manager, "get_provider",
+        lambda _name: SimpleNamespace(provider_protocol="private-wire-v23"),
+    )
     monkeypatch.setattr("app.intelligence.alert_engine.model_alert_repository", alerts)
 
     async def discovered(query="AI", limit=10):
@@ -315,7 +323,12 @@ def test_unknown_adapter_inventory_is_open_and_only_complete_sources_can_remove(
                 "summary": {"provider_counts": {"future-sensor-net": len(inventory)}}}
 
     monkeypatch.setattr(discovery_service, "discover_all", discovered)
-    asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-1"))
+    first = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-1"))
+    first_provenance = first["inventory_reconciliation"]["future-sensor-net"]
+    assert first_provenance["protocol"] == "private-wire-v23"
+    assert first_provenance["runtime_kind"] == "private-runtime-kind"
+    assert first_provenance["state"] == "partial_preserved"
+    assert first["source_summary"]["provider_inventory"]["future-sensor-net"] == first_provenance
     model_id = "future-sensor-net:private-axis-v3"
     registered = registry.get(model_id)
     assert registered and registered.provider_type == "private-runtime-kind"
@@ -338,13 +351,60 @@ def test_unknown_adapter_inventory_is_open_and_only_complete_sources_can_remove(
     inventory.clear()
     result = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-2"))
     assert result["change_detection"]["removed_models"] == 0
+    assert result["inventory_reconciliation"]["future-sensor-net"]["state"] == "partial_preserved"
+    assert result["inventory_reconciliation"]["future-sensor-net"]["deactivated_model_ids"] == []
     assert repository.models[model_id]["is_active"] is True
 
     complete = True
     result = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-3"))
     assert result["change_detection"]["removed_models"] == 1
+    assert result["inventory_reconciliation"]["future-sensor-net"]["state"] == "complete_reconciled"
+    assert result["inventory_reconciliation"]["future-sensor-net"]["deactivated_model_ids"] == [model_id]
     assert repository.models[model_id]["is_active"] is False
     assert registry.get(model_id) is None
+
+
+def test_conflicting_provider_identity_is_quarantined_and_durably_reported(monkeypatch):
+    repository = FakeModelRepository()
+    changes = FakeChangeRepository()
+    registry = ModelRegistry()
+    existing = ModelRecord(
+        model_id="future-sensor-net:shared-deployment", name="Existing owner",
+        provider="owner-runtime", provider_type="custom", status=ModelStatus.AVAILABLE,
+    )
+    repository.models[existing.model_id] = {**existing.model_dump(mode="json"), "is_active": True}
+    registry.register(existing)
+    monkeypatch.setattr(discovery_service, "model_repository", repository)
+    monkeypatch.setattr(discovery_service, "model_change_repository", changes)
+    monkeypatch.setattr(discovery_service, "model_registry", registry)
+    monkeypatch.setattr(
+        discovery_service.provider_manager, "inventory_sources",
+        lambda: {"future-sensor-net": ("custom", True)},
+    )
+    monkeypatch.setattr(
+        discovery_service.provider_manager, "get_provider",
+        lambda _name: SimpleNamespace(provider_protocol="private-wire-v23"),
+    )
+
+    async def discovered(query="AI", limit=10):
+        return {
+            "query": query,
+            "sources": {"future-sensor-net": [{"model_id": "shared-deployment"}], "errors": {}},
+            "summary": {"provider_counts": {"future-sensor-net": 1}},
+        }
+
+    monkeypatch.setattr(discovery_service, "discover_all", discovered)
+    result = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="identity-conflict"))
+
+    assert result["identity_conflicts"] == [{
+        "model_id": existing.model_id, "reported_by": ["future-sensor-net"],
+        "existing_provider": "owner-runtime", "state": "quarantined",
+    }]
+    assert result["inventory_reconciliation"]["future-sensor-net"]["state"] == "identity_conflict"
+    assert result["persistence"]["processed"] == 0
+    assert repository.models[existing.model_id]["provider"] == "owner-runtime"
+    assert repository.models[existing.model_id]["is_active"] is True
+    assert registry.get(existing.model_id).provider == "owner-runtime"
 
 
 def test_huggingface_query_absence_does_not_deactivate_inventory(monkeypatch):

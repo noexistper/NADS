@@ -337,6 +337,13 @@ def test_discovery_history_lifecycle(test_database):
             },
             "source_summary": {
                 "github_repositories": 1,
+                "provider_inventory": {
+                    "private-runtime": {
+                        "protocol": "wire-v9", "runtime_kind": "custom-local",
+                        "complete_inventory_declared": False, "state": "partial_preserved",
+                        "model_count": 2, "deactivated_model_ids": [],
+                    },
+                },
             },
             "discovery_errors": {},
             "normalization_errors": {},
@@ -348,6 +355,7 @@ def test_discovery_history_lifecycle(test_database):
     assert result["models_inserted"] == 3
     assert result["models_updated"] == 2
     assert result["github_repositories"] == 1
+    assert result["source_summary"]["provider_inventory"]["private-runtime"]["state"] == "partial_preserved"
     assert result["is_successful"] is True
 
 def test_discovery_failure_is_persisted(test_database):
