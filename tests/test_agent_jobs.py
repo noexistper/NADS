@@ -99,6 +99,60 @@ def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     assert repo.claim_next(60) is None
 
 
+def test_artifact_job_recovers_across_database_reopen_without_replaying_completed_stage(tmp_path):
+    database_path = tmp_path / "restart-recovery.db"
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    AgentJob.__table__.create(engine)
+    first_sessions = sessionmaker(bind=engine)
+    first_repo = AgentJobRepository(first_sessions)
+    payload = {
+        "job_type": "artifact_pipeline", "budget_scope_id": "restart-project",
+        "paid_execution_authorized": True,
+        "stages": [
+            {"role": "root", "provider": "unavailable-example", "model_id": "synthetic:root"},
+            {"role": "dependent", "provider": "unavailable-example", "model_id": "synthetic:next",
+             "depends_on": [0]},
+        ],
+    }
+    with principal_scope("credential_restart_owner"):
+        job = first_repo.enqueue(payload)
+    assert first_repo.set_priority(job["job_id"], 8, "credential_restart_owner")
+    first_claim = first_repo.claim_next(600)
+    stale_lease = first_claim[1]["_lease_id"]
+    completed = {
+        "index": 0, "provider": "unavailable-example", "model_id": "synthetic:root", "success": True,
+        "output": {"parts": [{"content_kind": "structured_data", "format": "application/json",
+            "media_type": "application/json", "artifact": {
+                "artifact_id": "artifact:restart-root", "sha256": "c" * 64, "byte_length": 4,
+                "media_type": "application/json", "format": "application/json",
+            }}]},
+    }
+    assert first_repo.checkpoint_pipeline_stage(job["job_id"], stale_lease, completed)
+    first_repo.finish(job["job_id"], "interrupted", "simulated application restart", lease_id=stale_lease)
+    engine.dispose()
+
+    reopened_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    reopened_sessions = sessionmaker(bind=reopened_engine)
+    recovered = AgentJobRepository(reopened_sessions)
+    interrupted = recovered.get(job["job_id"])
+    assert interrupted["status"] == "interrupted"
+    assert interrupted["priority"] == 8
+    assert recovered.owner_id(job["job_id"]) == "credential_restart_owner"
+    assert interrupted["pipeline_stages"][0]["state"] == "completed"
+    assert recovered.resume(job["job_id"], paid_execution_authorized=False)
+    resumed_claim = recovered.claim_next(600)
+    assert resumed_claim[0] == job["job_id"]
+    assert resumed_claim[1]["_lease_id"] != stale_lease
+    assert resumed_claim[1]["paid_execution_authorized"] is False
+    assert resumed_claim[1]["completed_stages"] == [completed]
+    assert not recovered.checkpoint_pipeline_stage(job["job_id"], stale_lease, {**completed, "index": 1})
+    recovered.finish(job["job_id"], "completed", lease_id=stale_lease)
+    assert recovered.get(job["job_id"])["status"] == "running"
+    recovered.finish(job["job_id"], "completed", lease_id=resumed_claim[1]["_lease_id"])
+    assert recovered.get(job["job_id"])["status"] == "completed"
+    reopened_engine.dispose()
+
+
 def test_agent_job_listing_filters_workspace_and_unscoped_workflows(sessions):
     repo = AgentJobRepository(sessions)
     alpha = repo.enqueue({"task": "Alpha project", "workspace_id": "workspace-alpha"})
