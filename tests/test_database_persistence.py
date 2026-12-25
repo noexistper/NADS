@@ -143,6 +143,28 @@ def test_model_insert_and_retrieve(test_database):
     assert stored["cost_per_million_input_tokens"] == 0.25
     assert stored["cost_per_million_output_tokens"] == 0.75
 
+
+def test_model_repository_lists_retired_records_without_reactivating_them(test_database):
+    repository = ModelRepository()
+    retired = create_test_model().model_copy(update={
+        "model_id": "custom:retired-private-r8", "provider": "custom",
+        "name": "Retired private R8",
+    })
+    other = create_test_model().model_copy(update={
+        "model_id": "other:retired-private-r8", "provider": "other",
+    })
+    repository.save_many([retired, other])
+    assert repository.deactivate(retired.model_id, provider="custom")
+    assert repository.deactivate(other.model_id, provider="other")
+
+    records = repository.list_inactive(provider="custom", limit=10)
+    assert [item["model_id"] for item in records] == [retired.model_id]
+    assert records[0]["is_active"] is False
+    assert repository.get(retired.model_id)["is_active"] is False
+
+    with pytest.raises(ValueError, match="Inactive model limit"):
+        repository.list_inactive(limit=0)
+
 def test_model_update_does_not_duplicate_record(test_database):
     repository = ModelRepository()
 
