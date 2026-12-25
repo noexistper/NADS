@@ -1,5 +1,11 @@
 # NADS Development Roadmap and Progress
 
+## Verified model allocation at 9481af4 / 874d923
+
+Completed the automatic recommendation evidence criterion by extending the common allocator, rather than adding a second recommendation path. It ranks capability-eligible candidates using optional user-visible benchmark score and duration, cached availability, known cost, residency/resource fit, context and saved preferences, and returns the evidence and explanation. Unknown price is not treated as free; a recent provider failure is removed. The API accepts arbitrary benchmark category identifiers. No provider inference is performed during ranking.
+
+Synthetic unknown-provider acceptance, API forwarding/validation, agent-team regression and full suite passed: **481 passed, 10 expected skips**. Targeted allocator/API/orchestration suite: **85 passed**, latest allocator/API: **17 passed**. Weighted completion: **80.750% → 81.750%**. The remaining weighted criteria are not changed by this milestone.
+
 ## Verified dashboard recovery at f5fd98b
 
 Dashboard HTML had nested proposal and development-session forms. Browsers discarded the inner form, and frontend setup then threw while binding its listener. Corrected form boundaries, moved state declarations before use, and added a structural regression guard. A real headless Edge session verified authentication, model inventory/filtering, rate update, project create/pause and disconnect against temporary state.

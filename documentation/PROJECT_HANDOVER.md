@@ -1,5 +1,11 @@
 # NADS Project Handover
 
+## Verified model allocation at 9481af4 / 874d923
+
+The shared allocator accepts an open benchmark category and includes scoped score/run/duration evidence, cached provider health, capability evidence, configured price, context, resource/residency evidence and saved model preferences in ranking. Recent cached provider failures are rejected. Unknown prices remain explicit and are not treated as free. The authenticated allocation API validates and forwards the category. This does not trigger provider calls; team recommendations retain their existing task-category and execution-history ranking.
+
+Synthetic acceptance with an unknown provider and capability verifies benchmark score, latency tie-breaking, price transparency and recent provider failure. API acceptance verifies open-category forwarding and blank rejection. Targeted allocation/API/orchestration suite passed **85 tests** (latest allocator/API check **17 passed**); full regression passed **481, 10 expected skips**. Weighted completion moved from **80.750% to 81.750%**. Other release criteria remain open as listed in `PROJECT_PROGRESS.md`.
+
 ## Verified dashboard recovery at f5fd98b
 
 Corrected invalid nested dashboard forms that caused browsers to discard the development-session form and stop the rest of `app.js` during event setup. The shared workspace selector is outside both forms; proposal fields use their own form. Frontend state declarations initialize before use, and regression coverage rejects nested or unclosed forms.
