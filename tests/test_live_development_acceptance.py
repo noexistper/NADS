@@ -71,7 +71,9 @@ BRIEFS = {
 def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp_path, language):
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "true")
     monkeypatch.setenv("NADS_API_KEY", "temporary-acceptance-key")
-    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "4096")
+    # Keep the integration run within the operator-configured local context
+    # budget. Default to the platform ceiling only when no limit was supplied.
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", os.getenv("NADS_OLLAMA_NUM_CTX", "4096"))
     monkeypatch.setenv("NADS_AGENT_WORKER_CONCURRENCY", "1")
     monkeypatch.setenv("NADS_OLLAMA_MAX_CONCURRENT", "1")
     monkeypatch.setenv("NADS_WORKSPACE_MAX_CONCURRENT", "1")

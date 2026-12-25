@@ -14,6 +14,25 @@ from app.schemas.execution import ExecutionResult
 from app.workspaces.service import WorkspaceService
 from app.workspaces.test_runner import CommandResult, WorkspaceTestRunner
 from app.workspaces.runtime_registry import RuntimeSpec
+from app.workspaces.test_runner import TestRunnerUnavailable as RunnerUnavailable
+
+
+def test_runner_accepts_only_a_configured_local_docker_endpoint(monkeypatch, tmp_path):
+    docker = tmp_path / ("docker.exe" if os.name == "nt" else "docker")
+    docker.write_bytes(b"test executable placeholder")
+    monkeypatch.setenv("NADS_WORKSPACE_DOCKER", str(docker))
+    monkeypatch.setenv("NADS_WORKSPACE_TEST_IMAGE", "sha256:" + "a" * 64)
+    local_host = (
+        "npipe:////./pipe/dockerDesktopLinuxEngine"
+        if os.name == "nt" else "unix:///var/run/docker.sock"
+    )
+    monkeypatch.setenv("NADS_WORKSPACE_DOCKER_HOST", local_host)
+
+    assert WorkspaceTestRunner().settings() == (str(docker), "sha256:" + "a" * 64, local_host)
+
+    monkeypatch.setenv("NADS_WORKSPACE_DOCKER_HOST", "tcp://remote.example:2375")
+    with pytest.raises(RunnerUnavailable, match="local"):
+        WorkspaceTestRunner().settings()
 
 
 def test_runner_passes_snapshot_only_to_restricted_container(monkeypatch):

@@ -295,7 +295,24 @@ class WorkspaceTestRunner:
             raise TestRunnerUnavailable(
                 "Configure a trusted Docker executable and a local test image ID to enable workspace tests."
             )
-        host = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
+        configured_host = os.getenv("NADS_WORKSPACE_DOCKER_HOST", "").strip()
+        if os.name == "nt":
+            if configured_host and not re.fullmatch(
+                r"npipe:////\./pipe/[A-Za-z0-9_.-]{1,128}", configured_host,
+            ):
+                raise TestRunnerUnavailable(
+                    "NADS_WORKSPACE_DOCKER_HOST must name a local Windows Docker named pipe."
+                )
+            host = configured_host or "npipe:////./pipe/docker_engine"
+        else:
+            if configured_host and (
+                not configured_host.startswith("unix:///")
+                or ".." in Path(configured_host.removeprefix("unix://")).parts
+            ):
+                raise TestRunnerUnavailable(
+                    "NADS_WORKSPACE_DOCKER_HOST must name a local Unix Docker socket."
+                )
+            host = configured_host or "unix:///var/run/docker.sock"
         return str(docker_path), image, host
 
     def snapshot(

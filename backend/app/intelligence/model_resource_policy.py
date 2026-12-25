@@ -105,6 +105,18 @@ class LocalModelResourcePolicy:
         estimated_vram_mb = weight_mb + context_mb
         if loaded is not None and isinstance(loaded.get("size_vram"), (int, float)) and loaded["size_vram"] > 0:
             estimated_vram_mb = context_mb
+            # Ollama's resident allocation already includes the KV cache for
+            # its reported context. Do not charge it a second time when the
+            # requested context fits inside that resident allocation. If a
+            # larger context is requested, admit only the estimated increase.
+            resident_context = loaded.get("context_length")
+            if (isinstance(resident_context, (int, float))
+                    and not isinstance(resident_context, bool) and resident_context > 0):
+                if resident_context >= context_tokens:
+                    estimated_vram_mb = 0
+                else:
+                    resident_context_mb = max(128, min(2048, int(resident_context / 8)))
+                    estimated_vram_mb = max(0, context_mb - resident_context_mb)
         if gpus and max(item.get("free_mb", 0) for item in gpus) < estimated_vram_mb + reserve:
             reasons.append(f"Available VRAM is below the estimated {estimated_vram_mb + reserve} MB requirement including reserve.")
         return {"eligible": not reasons, "reasons": reasons, "ram_available_mb": state.get("ram_available_mb"),

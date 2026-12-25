@@ -113,6 +113,45 @@ def test_fully_gpu_resident_model_uses_live_ollama_memory_split_for_host_ram():
     assert report["eligible"] is True
 
 
+def test_resident_ollama_context_is_not_charged_twice_during_admission(monkeypatch):
+    monkeypatch.delenv("NADS_RESOURCE_GPU_RESERVE_MB", raising=False)
+    model = record("ollama:qwen:9b", "9B", 5_500_000_000)
+    state = {
+        "ram_available_mb": 4096,
+        "cpu_percent": 20,
+        "gpus": [{"free_mb": 513}],
+        "loaded_models": [{
+            "name": "qwen:9b", "size": 5_500_000_000,
+            "size_vram": 5_500_000_000, "context_length": 2048,
+        }],
+    }
+
+    report = LocalModelResourcePolicy(lambda: {}).evaluate(model, 2048, state)
+
+    assert report["loaded"] is True
+    assert report["estimated_vram_mb"] == 0
+    assert report["eligible"] is True
+
+
+def test_resident_ollama_context_charges_only_requested_context_increase():
+    model = record("ollama:qwen:9b", "9B", 5_500_000_000)
+    state = {
+        "ram_available_mb": 4096,
+        "cpu_percent": 20,
+        "gpus": [{"free_mb": 700}],
+        "loaded_models": [{
+            "name": "qwen:9b", "size": 5_500_000_000,
+            "size_vram": 5_500_000_000, "context_length": 2048,
+        }],
+    }
+
+    report = LocalModelResourcePolicy(lambda: {}).evaluate(model, 4096, state)
+
+    assert report["estimated_vram_mb"] == 256
+    assert report["eligible"] is False
+    assert any("VRAM" in reason for reason in report["reasons"])
+
+
 def test_partially_gpu_resident_model_keeps_cpu_weight_reserve():
     model = record("ollama:qwen:9b", "9B", 6_500_000_000)
     report = LocalModelResourcePolicy(lambda: {}).evaluate(
