@@ -158,6 +158,8 @@
             <label>Provider identity when applicable <input id="extensionProvider" maxlength="100"></label>
             <label>Protocol <input id="extensionProtocol" maxlength="120" required></label>
             <label>Declared operations <input id="extensionOperations" maxlength="8000" placeholder="generation, image_input"></label>
+            <label>Manifest metadata (JSON) <textarea id="extensionMetadata" rows="7" spellcheck="false" placeholder='{"language":"example","image":"sha256:…","source_suffixes":[".example"],"test_suffixes":[".test.example"],"test_command":["test"]}'></textarea></label>
+            <small class="muted">Required for runtime and artifact adapter manifests. Metadata is validated by NADS and is not executable. Runtime images must already exist locally.</small>
             <button class="button secondary" type="submit">Submit manifest for review</button>
           </form>
           <p id="extensionStatus" role="status"></p>

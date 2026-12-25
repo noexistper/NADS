@@ -54,6 +54,9 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
     ):
         assert control in declared
     assert {"customModelInputRate", "customModelOutputRate", "refreshRetiredModels", "retiredCustomModels"} <= declared
+    assert "extensionMetadata" in declared
+    assert "metadata," in javascript
+    assert "Invalid manifest metadata" in javascript
 
 
 def test_management_controls_have_live_backend_routes():

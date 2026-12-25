@@ -2212,13 +2212,25 @@ byId("extensionForm").addEventListener("submit", async (event) => {
   const button = form.querySelector('button[type="submit"]');
   const status = byId("extensionStatus");
   const operations = byId("extensionOperations").value.split(",").map(value => value.trim()).filter(Boolean);
+  let metadata;
+  try {
+    metadata = byId("extensionMetadata").value.trim()
+      ? JSON.parse(byId("extensionMetadata").value)
+      : {};
+    if (!metadata || Array.isArray(metadata) || typeof metadata !== "object") {
+      throw new Error("Manifest metadata must be a JSON object.");
+    }
+  } catch (error) {
+    status.textContent = `Invalid manifest metadata: ${error.message}`;
+    return;
+  }
   button.disabled = true;
   try {
     const result = await api("/api/v1/extensions/", {method: "POST", body: JSON.stringify({
       extension_id: byId("extensionId").value.trim(), kind: byId("extensionKind").value,
       version: byId("extensionVersion").value.trim(), package_sha256: byId("extensionDigest").value.trim(),
       provider_name: byId("extensionProvider").value.trim() || null,
-      protocol: byId("extensionProtocol").value.trim(), operations,
+      protocol: byId("extensionProtocol").value.trim(), operations, metadata,
     })});
     if (!canOperate) return;
     status.textContent = result.message || "Manifest submitted for review.";
