@@ -46,6 +46,10 @@ def allow_deterministic_external_provider_fixtures(monkeypatch):
     monkeypatch.setattr(
         provider_manager_module, "financial_policy_repository", TestPolicy()
     )
+    # Mocked provider fixtures must not write accounting rows to the developer database.
+    monkeypatch.setattr(
+        provider_manager_module.ProviderManager, "_record_minimal_usage", lambda *args, **kwargs: None,
+    )
     selection_module = importlib.import_module("app.database.model_selection_policy_repository")
     selection_policy = TestSelectionPolicy()
     monkeypatch.setattr(provider_manager_module, "model_selection_policy_repository", selection_policy)

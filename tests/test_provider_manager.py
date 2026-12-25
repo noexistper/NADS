@@ -772,10 +772,14 @@ def test_record_history_false_skips_automatic_history(monkeypatch):
         )
     )
     recorded = []
+    metered = []
     monkeypatch.setattr(
         manager,
         "_record_execution",
         lambda result, prompt: recorded.append((result, prompt)),
+    )
+    monkeypatch.setattr(
+        manager, "_record_minimal_usage", lambda result, operation: metered.append((result, operation)),
     )
 
     result = asyncio.run(
@@ -789,6 +793,9 @@ def test_record_history_false_skips_automatic_history(monkeypatch):
 
     assert result.success is True
     assert recorded == []
+    assert len(metered) == 1
+    assert metered[0][0] is result
+    assert metered[0][1] == "generation"
 
 
 def test_recorded_execution_history_captures_only_hashed_principal_identity(monkeypatch):

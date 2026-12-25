@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.execution_history import ExecutionHistory
+from app.database.models.execution_metering import ExecutionMetering
 
 
 class ExecutionHistoryRepository:
@@ -178,8 +179,23 @@ class ExecutionHistoryRepository:
             query = query.filter(ExecutionHistory.provider == provider)
         if model_id is not None:
             query = query.filter(ExecutionHistory.model_id == model_id)
-        total_records = query.count()
-        records = query.order_by(desc(ExecutionHistory.created_at)).limit(limit).all()
+        metering_query = self.db.query(ExecutionMetering)
+        if principal_id is not None:
+            metering_query = metering_query.filter(ExecutionMetering.principal_id == principal_id)
+        if provider is not None:
+            metering_query = metering_query.filter(ExecutionMetering.provider == provider)
+        if model_id is not None:
+            metering_query = metering_query.filter(ExecutionMetering.model_id == model_id)
+        total_records = query.count() + metering_query.count()
+        events = [
+            (row.created_at, "history", row)
+            for row in query.order_by(desc(ExecutionHistory.created_at)).limit(limit).all()
+        ] + [
+            (row.created_at, "metering", row)
+            for row in metering_query.order_by(desc(ExecutionMetering.created_at)).limit(limit).all()
+        ]
+        events.sort(key=lambda item: item[0].isoformat(), reverse=True)
+        events = events[:limit]
         totals = {"provider_reported": 0.0, "pricing_estimate": 0.0, "known_local_api_fee": 0.0}
         counts = {"provider_reported": 0, "pricing_estimate": 0, "known_local_api_fee": 0, "unknown": 0}
         token_usage = {
@@ -188,12 +204,20 @@ class ExecutionHistoryRepository:
             "input_token_records": 0, "output_token_records": 0, "total_token_records": 0,
             "input_token_unknown": 0, "output_token_unknown": 0, "total_token_unknown": 0,
         }
-        for record in records:
-            metadata = record.execution_metadata or {}
-            authorization = metadata.get("authorization") or {}
-            if record.prompt.startswith("[authorization denied]") and authorization.get("approved") is False:
-                continue
-            usage_values = (record.prompt_tokens, record.completion_tokens, record.total_tokens)
+        for _, event_type, record in events:
+            if event_type == "history":
+                metadata = record.execution_metadata or {}
+                authorization = metadata.get("authorization") or {}
+                if record.prompt.startswith("[authorization denied]") and authorization.get("approved") is False:
+                    continue
+                usage_values = (record.prompt_tokens, record.completion_tokens, record.total_tokens)
+                cost = metadata.get("cost") or {}
+                basis = cost.get("basis", "unknown")
+                amount = cost.get("amount")
+            else:
+                usage_values = (record.prompt_tokens, record.completion_tokens, record.total_tokens)
+                basis = record.cost_basis or "unknown"
+                amount = record.cost_amount_usd
             usage_keys = ("input_tokens", "output_tokens", "total_tokens")
             record_keys = ("input_token_records", "output_token_records", "total_token_records")
             unknown_keys = ("input_token_unknown", "output_token_unknown", "total_token_unknown")
@@ -209,9 +233,6 @@ class ExecutionHistoryRepository:
                 token_usage["unknown_executions"] += 1
                 for unknown_key in unknown_keys:
                     token_usage[unknown_key] += 1
-            cost = metadata.get("cost") or {}
-            basis = cost.get("basis", "unknown")
-            amount = cost.get("amount")
             if basis in totals and isinstance(amount, (int, float)) and not isinstance(amount, bool):
                 totals[basis] += float(amount)
                 counts[basis] += 1
@@ -219,9 +240,9 @@ class ExecutionHistoryRepository:
                 counts["unknown"] += 1
         return {
             "currency": "USD",
-            "recorded_rows": len(records),
+            "recorded_rows": len(events),
             "total_matching_rows": total_records,
-            "truncated": total_records > len(records),
+            "truncated": total_records > len(events),
             "limit": limit,
             "totals": totals,
             "counts": counts,

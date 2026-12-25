@@ -46,6 +46,7 @@ def create_database():
     from app.database.models.model_change_event import ModelChangeEvent
     from app.database.models.model_alert import ModelAlert
     from app.database.models.execution_history import ExecutionHistory
+    from app.database.models.execution_metering import ExecutionMetering
     from app.database.models.benchmark_run import BenchmarkRun
     from app.database.models.benchmark_definition import BenchmarkDefinition
     from app.database.models.trusted_extension import TrustedExtension

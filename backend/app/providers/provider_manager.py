@@ -33,6 +33,7 @@ from app.database.trusted_extension_repository import trusted_extension_reposito
 from app.database.execution_history_repository import (
     ExecutionHistoryRepository,
 )
+from app.database.usage_metering_repository import UsageMeteringRepository
 from app.security.api_key import active_principal, get_current_principal_id
 
 
@@ -636,6 +637,8 @@ class ProviderManager:
             if record_history:
                 self._record_execution(result, prompt)
                 history_recorded = True
+            else:
+                self._record_minimal_usage(result, "streaming_generation")
             yield {"type": "completed", "execution_id": execution_id,
                    "result": result.model_dump(mode="json")}
         except (asyncio.CancelledError, GeneratorExit):
@@ -658,6 +661,8 @@ class ProviderManager:
             if record_history and not history_recorded:
                 self._record_execution(result, prompt)
                 history_recorded = True
+            elif not record_history:
+                self._record_minimal_usage(result, "streaming_generation")
             raise
         except Exception as error:
             result = ExecutionResult(
@@ -674,6 +679,8 @@ class ProviderManager:
             if record_history and not history_recorded:
                 self._record_execution(result, prompt)
                 history_recorded = True
+            elif not record_history:
+                self._record_minimal_usage(result, "streaming_generation")
             yield {"type": "failed", "execution_id": execution_id, "error": result.error}
         finally:
             if model_call_admission is not None:
@@ -1052,6 +1059,27 @@ class ProviderManager:
         finally:
             db.close()
 
+    def _record_minimal_usage(self, result, operation: str) -> None:
+        """Persist accounting without request/response content when history is disabled."""
+        db = SessionLocal()
+        try:
+            UsageMeteringRepository(db).create(
+                provider=result.provider,
+                model_id=result.model_id,
+                operation=operation,
+                principal_id=get_current_principal_id(),
+                project_id=(result.metadata or {}).get("project_id"),
+                success=result.success,
+                usage=getattr(result, "usage", None),
+                execution_time_ms=result.execution_time_ms,
+                cost=(result.metadata or {}).get("cost"),
+            )
+        except Exception:
+            logger.exception("Failed to save content-free usage accounting for %s", result.model_id)
+            db.rollback()
+        finally:
+            db.close()
+
     @staticmethod
     def _apply_cost_metadata(
         result, provider, model: str, raw_result: dict[str, Any], paid_execution_authorized: bool,
@@ -1357,6 +1385,8 @@ class ProviderManager:
                 result=result,
                 prompt=prompt,
             )
+        else:
+            self._record_minimal_usage(result, "generation")
 
         return result
 
@@ -1465,6 +1495,8 @@ class ProviderManager:
                 result=summary,
                 prompt=f"Embedding request with {len(inputs)} input(s).",
             )
+        else:
+            self._record_minimal_usage(result, "embedding")
         return result
 
     async def transcribe_audio(
@@ -1570,6 +1602,8 @@ class ProviderManager:
                     f"{len(audio)} bytes)."
                 ),
             )
+        else:
+            self._record_minimal_usage(result, "audio_transcription")
         return result
 
     async def synthesize_speech(
@@ -1684,6 +1718,8 @@ class ProviderManager:
                 error=result.error,
             )
             self._record_execution(result=summary, prompt=text)
+        else:
+            self._record_minimal_usage(result, "speech_generation")
         return result
 
     async def generate_video(
@@ -1831,6 +1867,8 @@ class ProviderManager:
                 error=result.error,
             )
             self._record_execution(result=summary, prompt=prompt)
+        else:
+            self._record_minimal_usage(result, "video_generation")
         return result
 
     @staticmethod

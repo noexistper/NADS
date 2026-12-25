@@ -21,6 +21,9 @@ from app.database.execution_history_repository import ExecutionHistoryRepository
 from app.security.api_key import principal_scope
 from app.database.financial_policy_repository import FinancialPolicyError, FinancialPolicyRepository
 from app.database.models.financial_policy import FinancialReservationScope, FinancialScopedBudget
+from app.database.models.execution_history import ExecutionHistory
+from app.database.usage_metering_repository import UsageMeteringRepository
+from app.schemas.execution import ExecutionUsage
 import app.api.financial as financial_api
 
 
@@ -138,6 +141,33 @@ def test_execution_cost_summary_keeps_cost_bases_separate_and_skips_denials():
             "input_token_records": 2, "output_token_records": 2, "total_token_records": 2,
             "input_token_unknown": 1, "output_token_unknown": 1, "total_token_unknown": 1,
         }
+    finally:
+        engine.dispose()
+
+
+def test_content_free_metering_is_aggregated_without_prompt_or_response_history():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    try:
+        with sessions() as db:
+            UsageMeteringRepository(db).create(
+                provider="synthetic-local", model_id="never-hardcoded-model", operation="generation",
+                principal_id="credential_usage_owner", project_id="project_usage_a", success=True,
+                usage=ExecutionUsage(prompt_tokens=12, completion_tokens=8, total_tokens=20),
+                execution_time_ms=42.0,
+                cost={"basis": "pricing_estimate", "amount": 0.0004},
+            )
+            summary = ExecutionHistoryRepository(db).get_cost_summary(
+                limit=10, principal_id="credential_usage_owner",
+            )
+            assert db.query(ExecutionHistory).count() == 0
+        assert summary["recorded_rows"] == 1
+        assert summary["total_matching_rows"] == 1
+        assert summary["token_usage"]["input_tokens"] == 12
+        assert summary["token_usage"]["output_tokens"] == 8
+        assert summary["token_usage"]["total_tokens"] == 20
+        assert summary["counts"]["pricing_estimate"] == 1
     finally:
         engine.dispose()
 

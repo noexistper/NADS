@@ -9,11 +9,14 @@ from sqlalchemy.orm import sessionmaker
 import app.api.execution_history as execution_api
 from app.database.execution_history_repository import ExecutionHistoryRepository
 from app.database.models.execution_history import ExecutionHistory
+from app.database.models.execution_metering import ExecutionMetering
+from app.database.usage_metering_repository import UsageMeteringRepository
 from app.schemas.execution import (
     EmbeddingResult,
     ExecutionResult,
     SpeechGenerationResult,
     VideoGenerationResult,
+    ExecutionUsage,
 )
 
 
@@ -594,6 +597,7 @@ def test_read_only_execution_history_is_scoped_to_authenticated_credential(
     principal_b = "credential_" + hashlib.sha256(b"another-user-key").hexdigest()
     engine = create_engine(f"sqlite:///{(tmp_path / 'history.sqlite3').as_posix()}")
     ExecutionHistory.__table__.create(engine)
+    ExecutionMetering.__table__.create(engine)
     sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     with sessions() as db:
         repository = ExecutionHistoryRepository(db)
@@ -612,6 +616,19 @@ def test_read_only_execution_history_is_scoped_to_authenticated_credential(
         repository.create(
             provider="private-provider", model_id="legacy-model", success=True,
             prompt="unowned legacy prompt", response="legacy response", total_tokens=2,
+        )
+        metering = UsageMeteringRepository(db)
+        metering.create(
+            provider="private-provider", model_id="model-a", operation="generation",
+            principal_id=principal_a, project_id="private-project-a", success=True,
+            usage=ExecutionUsage(prompt_tokens=2, completion_tokens=3, total_tokens=5),
+            execution_time_ms=5.0, cost={"basis": "unknown", "amount": None},
+        )
+        metering.create(
+            provider="private-provider", model_id="model-b", operation="generation",
+            principal_id=principal_b, project_id="private-project-b", success=True,
+            usage=ExecutionUsage(prompt_tokens=800, completion_tokens=900, total_tokens=1700),
+            execution_time_ms=5.0, cost={"basis": "unknown", "amount": None},
         )
 
     app = FastAPI()
@@ -649,9 +666,9 @@ def test_read_only_execution_history_is_scoped_to_authenticated_credential(
     assert reader_stats["total_executions"] == 1
     assert reader_costs["counts"]["pricing_estimate"] == 1
     assert reader_costs["token_usage"] == {
-        "input_tokens": 0, "output_tokens": 0, "total_tokens": 7,
-        "recorded_executions": 1, "unknown_executions": 0,
-        "input_token_records": 0, "output_token_records": 0, "total_token_records": 1,
+        "input_tokens": 2, "output_tokens": 3, "total_tokens": 12,
+        "recorded_executions": 2, "unknown_executions": 0,
+        "input_token_records": 1, "output_token_records": 1, "total_token_records": 2,
         "input_token_unknown": 1, "output_token_unknown": 1, "total_token_unknown": 0,
     }
     assert [item["model_id"] for item in reader_performance["performance"]] == ["model-a"]

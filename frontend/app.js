@@ -1602,7 +1602,7 @@ async function loadExecutionCostSummary() {
     `Input tokens: ${tokenTotal("input_tokens", "input_token_unknown")}`,
     `Output tokens: ${tokenTotal("output_tokens", "output_token_unknown")}`,
     `Total tokens: ${tokenTotal("total_tokens", "total_token_unknown")}`,
-    data.truncated ? `Showing ${data.recorded_rows} of ${data.total_matching_rows} matching records.` : "All matching history rows included.",
+    data.truncated ? `Showing ${data.recorded_rows} of ${data.total_matching_rows} matching accounting records.` : "All matching accounting records included.",
   ].join("\n");
 }
 
