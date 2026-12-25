@@ -204,3 +204,102 @@ def test_allocator_requires_adapter_operation_for_automatic_model_selection(monk
     assert unsupported["rejected_models"][0]["required_operation"] == "speech_generation"
     assert other_provider["status"] == "no_suitable_model"
     assert other_provider["rejected_models"][0]["reason"] == "Provider name does not match."
+
+
+def test_allocator_ranks_by_scoped_benchmark_availability_cost_and_latency(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(
+            model_id="private-runtime:fast-budget",
+            name="Fast budget model",
+            provider="private-runtime",
+            provider_type="remote-lab-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(domain_prediction=True),
+            capability_evidence={"domain_prediction": "verified"},
+            cost_per_million_input_tokens=1,
+            cost_per_million_output_tokens=1,
+        ),
+        ModelRecord(
+            model_id="private-runtime:accurate",
+            name="Accurate model",
+            provider="private-runtime",
+            provider_type="remote-lab-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(domain_prediction=True),
+            capability_evidence={"domain_prediction": "verified"},
+            cost_per_million_input_tokens=4,
+            cost_per_million_output_tokens=4,
+        ),
+        ModelRecord(
+            model_id="private-runtime:unknown-price",
+            name="Unknown price model",
+            provider="private-runtime",
+            provider_type="remote-lab-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(domain_prediction=True),
+            capability_evidence={"domain_prediction": "verified"},
+        ),
+        ModelRecord(
+            model_id="private-runtime:offline",
+            name="Cached offline model",
+            provider="offline-runtime",
+            provider_type="remote-lab-runtime",
+            status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(domain_prediction=True),
+            capability_evidence={"domain_prediction": "verified"},
+        ),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class Benchmarks:
+        def compare(self, model_ids, category, owner_id=None):
+            assert set(model_ids) == {
+                "private-runtime:fast-budget", "private-runtime:accurate",
+                "private-runtime:unknown-price",
+            }
+            assert category == "spatial-prediction-v2"
+            return [
+                {"model_id": "private-runtime:fast-budget", "benchmark_runs": 2,
+                 "average_score_percent": 70, "average_duration_ms": 20},
+                {"model_id": "private-runtime:accurate", "benchmark_runs": 1,
+                 "average_score_percent": 95, "average_duration_ms": 80},
+                {"model_id": "private-runtime:unknown-price", "benchmark_runs": 0,
+                 "average_score_percent": None, "average_duration_ms": None},
+                {"model_id": "private-runtime:offline", "benchmark_runs": 4,
+                 "average_score_percent": 100, "average_duration_ms": 1},
+            ]
+
+    allocator = allocator_module.ModelAllocator(
+        benchmarks=Benchmarks(),
+        availability=lambda provider: provider != "offline-runtime",
+    )
+    result = allocator.allocate(
+        required_capabilities=["domain_prediction"],
+        benchmark_category="spatial-prediction-v2",
+        include_candidates=True,
+    )
+
+    assert result["selected_model"]["model_id"] == "private-runtime:accurate"
+    assert result["selected_model"]["ranking_evidence"] == {
+        "benchmark": {
+            "category": "spatial-prediction-v2", "benchmark_runs": 1,
+            "average_score_percent": 95, "average_duration_ms": 80,
+        },
+        "recent_provider_available": True,
+        "combined_price_per_million": 8,
+    }
+    assert result["candidate_count"] == 3
+    assert result["rejected_models"][0]["model_id"] == "private-runtime:offline"
+    assert any("unknown; it is not treated as free" in reason
+               for candidate in result["candidates"] for reason in candidate["reasons"])
+
+
+def test_allocator_rejects_invalid_benchmark_category(monkeypatch):
+    monkeypatch.setattr(allocator_module, "model_registry", ModelRegistry())
+    try:
+        allocator_module.ModelAllocator().allocate([], benchmark_category=" ")
+    except ValueError as error:
+        assert "Benchmark category" in str(error)
+    else:
+        raise AssertionError("Blank benchmark categories must be rejected.")

@@ -7,6 +7,7 @@ from fastapi.routing import APIRoute
 from app.api.access import router as access_router
 from app.api.agents import router as agents_router
 from app.api.allocator import router as allocator_router
+import app.api.allocator as allocator_api
 from app.api.alerts import router as alerts_router
 import app.api.alerts as alerts_api
 from app.api.benchmarks import router as benchmarks_router
@@ -89,6 +90,45 @@ def test_provider_catalog_is_available_with_valid_key(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["provider_count"] == 6
+
+
+def test_allocator_api_passes_open_benchmark_category_to_shared_ranker(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    captured = {}
+
+    class Allocator:
+        def allocate(self, **kwargs):
+            captured.update(kwargs)
+            return {"status": "allocated", "selected_model": {
+                "model_id": "private-runtime:prediction-r17",
+                "ranking_evidence": {"benchmark": {
+                    "category": kwargs["benchmark_category"],
+                    "average_score_percent": 84.0,
+                }},
+            }}
+
+    monkeypatch.setattr(allocator_api, "model_allocator", Allocator())
+    response = create_client().post(
+        "/api/v1/allocator/allocate",
+        headers={"Authorization": "Bearer test-nads-key"},
+        json={"required_capabilities": ["robotics_navigation"],
+              "benchmark_category": "robotics-navigation-v3"},
+    )
+
+    assert response.status_code == 200
+    assert captured["required_capabilities"] == ["robotics_navigation"]
+    assert captured["benchmark_category"] == "robotics-navigation-v3"
+    assert response.json()["selected_model"]["ranking_evidence"]["benchmark"]["average_score_percent"] == 84.0
+
+
+def test_allocator_api_rejects_blank_benchmark_category(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "test-nads-key")
+    response = create_client().post(
+        "/api/v1/allocator/allocate",
+        headers={"Authorization": "Bearer test-nads-key"},
+        json={"benchmark_category": "   "},
+    )
+    assert response.status_code == 422
 
 
 def test_read_only_key_can_inspect_but_cannot_execute_or_sync(monkeypatch):

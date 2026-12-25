@@ -1,10 +1,12 @@
 
+import math
 from typing import Any
 
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.providers import provider_manager
 from app.database.model_selection_policy_repository import model_selection_policy_repository
+from app.database.benchmark_repository import benchmark_repository
 from app.security.api_key import get_current_principal_id
 
 
@@ -14,8 +16,10 @@ class ModelAllocator:
     for a requested task.
     """
 
-    def __init__(self, selection_policy_repository=None):
+    def __init__(self, selection_policy_repository=None, benchmarks=None, availability=None):
         self.selection_policy_repository = selection_policy_repository or model_selection_policy_repository
+        self.benchmarks = benchmarks or benchmark_repository
+        self.availability = availability or provider_manager.recent_availability
 
     def allocate(
         self,
@@ -29,7 +33,13 @@ class ModelAllocator:
         require_execution_adapter: bool = False,
         provider_name: str | None = None,
         required_operation: str | None = None,
+        benchmark_category: str | None = None,
     ) -> dict[str, Any]:
+
+        if benchmark_category is not None:
+            benchmark_category = benchmark_category.strip()
+            if not benchmark_category or len(benchmark_category) > 100:
+                raise ValueError("Benchmark category must contain 1 to 100 characters.")
 
         models = model_registry.list_all()
         excluded_ids = set(excluded_model_ids or [])
@@ -195,8 +205,94 @@ class ModelAllocator:
                 "context_length": context_length,
                 "evaluation": evaluation,
                 "resource": resource,
+                "ranking_evidence": {
+                    "benchmark": {
+                        "category": benchmark_category,
+                        "benchmark_runs": 0,
+                        "average_score_percent": None,
+                        "average_duration_ms": None,
+                    },
+                    "recent_provider_available": None,
+                    "combined_price_per_million": None,
+                },
                 "reasons": reasons
             })
+
+        # Use only cached provider health here. Allocation remains non-invasive;
+        # callers can separately request an active health check where supported.
+        available_candidates = []
+        provider_availability: dict[str, bool | None] = {}
+        for candidate in candidates:
+            provider = candidate["provider"]
+            if provider not in provider_availability:
+                try:
+                    value = self.availability(provider)
+                    provider_availability[provider] = value if isinstance(value, bool) else None
+                except Exception:
+                    provider_availability[provider] = None
+            observed = provider_availability[provider]
+            candidate["ranking_evidence"]["recent_provider_available"] = observed
+            if observed is False:
+                rejected.append({
+                    "model_id": candidate["model_id"],
+                    "reason": "A recent health check found the provider unavailable.",
+                })
+                continue
+            available_candidates.append(candidate)
+        candidates = available_candidates
+
+        if candidates and benchmark_category is not None:
+            try:
+                owner_id = get_current_principal_id()
+                comparison = self.benchmarks.compare(
+                    [item["model_id"] for item in candidates],
+                    category=benchmark_category,
+                    **({"owner_id": owner_id} if owner_id else {}),
+                )
+            except Exception:
+                comparison = []
+            benchmark_by_model = {
+                row.get("model_id"): row for row in comparison
+                if isinstance(row, dict) and isinstance(row.get("model_id"), str)
+            }
+            for candidate in candidates:
+                row = benchmark_by_model.get(candidate["model_id"], {})
+                runs = row.get("benchmark_runs", 0)
+                score = row.get("average_score_percent")
+                duration = row.get("average_duration_ms")
+                if not isinstance(runs, int) or runs < 0:
+                    runs = 0
+                if not isinstance(score, (int, float)) or not math.isfinite(score) or not 0 <= score <= 100:
+                    score = None
+                if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+                    duration = None
+                candidate["ranking_evidence"]["benchmark"].update({
+                    "benchmark_runs": runs,
+                    "average_score_percent": score if runs else None,
+                    "average_duration_ms": duration if runs else None,
+                })
+
+        for candidate in candidates:
+            rates = candidate["evaluation"].get("cost_assessment", {})
+            input_cost, output_cost = rates.get("input_cost"), rates.get("output_cost")
+            combined = None
+            if all(isinstance(value, (int, float)) and math.isfinite(value) and value >= 0 for value in (input_cost, output_cost)):
+                combined = input_cost + output_cost
+            candidate["ranking_evidence"]["combined_price_per_million"] = combined
+            benchmark = candidate["ranking_evidence"]["benchmark"]
+            if benchmark["benchmark_runs"]:
+                candidate["reasons"].append(
+                    f"Measured {benchmark['average_score_percent']}% in {benchmark_category} "
+                    f"across {benchmark['benchmark_runs']} benchmark run(s)."
+                )
+            if candidate["ranking_evidence"]["recent_provider_available"] is True:
+                candidate["reasons"].append("A recent provider health check succeeded.")
+            elif candidate["ranking_evidence"]["recent_provider_available"] is None:
+                candidate["reasons"].append("Recent provider availability is unknown.")
+            if combined is None:
+                candidate["reasons"].append("Token pricing is unknown; it is not treated as free.")
+            else:
+                candidate["reasons"].append(f"Configured input plus output price is ${combined:g} per million tokens.")
 
         if not candidates:
             result = {
@@ -225,7 +321,14 @@ class ModelAllocator:
         candidates.sort(
             key=lambda item: (
                 -preferred_model_ids.index(item["model_id"]) if item["model_id"] in preferred_model_ids else -len(preferred_model_ids),
+                item["ranking_evidence"]["benchmark"]["benchmark_runs"] > 0,
+                item["ranking_evidence"]["benchmark"]["average_score_percent"] or 0,
+                item["ranking_evidence"]["recent_provider_available"] is True,
                 item["evaluation"]["scores"]["confirmed_capabilities"],
+                item["ranking_evidence"]["combined_price_per_million"] is not None,
+                -(item["ranking_evidence"]["combined_price_per_million"] or 0),
+                item["ranking_evidence"]["benchmark"]["average_duration_ms"] is not None,
+                -(item["ranking_evidence"]["benchmark"]["average_duration_ms"] or 0),
                 bool((item.get("resource") or {}).get("loaded")),
                 -(item.get("resource") or {}).get("estimated_vram_mb", 0),
                 item["context_length"] or 0
