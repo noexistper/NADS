@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Latest artifact adapter integrity verification
+
+At implementation checkpoint `25b60c4`, trusted artifact adapter dispatch checks the same exact digest and persisted trust state as activation, and also rehashes the resolved source file before returning an adapter for use. This prevents a post-activation source change from retaining trusted dispatch status. The dynamically loaded synthetic adapter tamper test passed in the **34-test** artifact dispatch/trust batch; full regression is **509 passed, 10 expected skips**. This fixes an integrity gap but does not advance weighted completion because ownership and multimodal handover acceptance remains broader.
+
 ## Current lifecycle ownership checkpoint
 
 At `c196f5b`, lifecycle event history became credential-scoped. Observations are deduplicated per principal and model, the history API filters ordinary principals before applying paging, and an additive migration adds a nullable owner field without changing old rows. Admin retains access to legacy unowned events. The lifecycle route now exposes an independent extension-trust dimension, performs no provider probe, and reports revoked/source-invalid adapters blocked even when connectivity cache is stale. The scoped-history acceptance and additive-migration tests passed within a **22-test** lifecycle/database/trust batch; full regression passed **508**, with **10 expected skips**. The lifecycle history criterion advanced 75% to 100%; weighted completion is **87.250%** (previous 86.750%, remaining 12.750%). Other lifecycle readiness and provider-wide extension criteria remain open.

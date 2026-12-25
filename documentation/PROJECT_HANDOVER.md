@@ -1,5 +1,9 @@
 # NADS Project Handover
 
+## Latest artifact adapter trust checkpoint
+
+Implementation checkpoint `25b60c4`; full regression **509 passed, 10 expected skips**; artifact dispatch/trust tests **34 passed**. Trusted artifact adapters now retain the resolved source path and approved digest and recheck both that source and persisted trust on each lookup before callbacks. A temporary dynamically loaded adapter was altered after activation; dispatch failed closed. Weighted score remains **87.250%** because broader artifact ownership, conversion and cross-model handover acceptance is still open. No data, model images or packages were downloaded or changed.
+
 ## Latest lifecycle ownership and readiness checkpoint
 
 Implementation checkpoint `c196f5b`; previous completion **86.750%**, current **87.250%**, remaining **12.750%**. Full regression: **508 passed, 10 expected skips**; lifecycle/database/trust target: **22 passed**. Lifecycle observations now carry credential owner IDs, deduplicate within the owner scope, and support owner-filtered pagination. An additive migration preserves legacy rows as unowned, so ordinary principals cannot see them; admin retains legacy audit visibility. Provider lifecycle snapshots separately report trusted-extension status without probing adapter code, and revoked extensions override stale cached connectivity in execution readiness. The complete resource criterion remains verified. Next continue lifecycle readiness, provider/runtime/plugin onboarding and registry provenance; do not infer readiness from stale connectivity alone.
