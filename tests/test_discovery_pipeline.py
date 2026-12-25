@@ -251,11 +251,64 @@ def test_discovery_to_alert_pipeline(monkeypatch):
     )
 
     assert third_result["change_detection"]["removed_models"] == 1
-    assert third_result["persistence"]["deactivated_by_provider"][
-        "ollama"
-    ] == ["ollama:test-model"]
+    assert third_result["persistence"]["deactivated_by_provider"]["ollama"] == [
+        "ollama:test-model"
+    ]
     assert model_repository.models["ollama:test-model"]["is_active"] is False
     assert registry.get("ollama:test-model") is None
+
+
+def test_unknown_adapter_inventory_is_open_and_only_complete_sources_can_remove(monkeypatch):
+    repository = FakeModelRepository()
+    changes = FakeChangeRepository()
+    alerts = FakeAlertRepository()
+    registry = ModelRegistry()
+    inventory = [{"model_id": "private-axis-v3", "name": "Axis", "status": "available",
+                  "capabilities": {"spatial_projection_v9": True}}]
+    complete = False
+
+    monkeypatch.setattr(discovery_service, "model_repository", repository)
+    monkeypatch.setattr(discovery_service, "model_change_repository", changes)
+    monkeypatch.setattr(discovery_service, "model_registry", registry)
+    monkeypatch.setattr(discovery_service.provider_manager, "inventory_sources",
+                        lambda: {"future-sensor-net": ("private-runtime-kind", complete)})
+    monkeypatch.setattr("app.intelligence.alert_engine.model_alert_repository", alerts)
+
+    async def discovered(query="AI", limit=10):
+        return {"query": query,
+                "sources": {"future-sensor-net": list(inventory), "errors": {}},
+                "summary": {"provider_counts": {"future-sensor-net": len(inventory)}}}
+
+    monkeypatch.setattr(discovery_service, "discover_all", discovered)
+    asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-1"))
+    model_id = "future-sensor-net:private-axis-v3"
+    registered = registry.get(model_id)
+    assert registered and registered.provider_type == "private-runtime-kind"
+    assert registered.capabilities.spatial_projection_v9 is True
+    assert registered.capability_evidence["spatial_projection_v9"] == "declared"
+    assert registered.provider_metadata["inventory_source"] == "future-sensor-net"
+
+    persisted = repository.models[model_id]
+    persisted["cost_per_million_input_tokens"] = 0.12
+    persisted["cost_per_million_output_tokens"] = 0.34
+    persisted["provider_metadata"].update({
+        "pricing_source": "operator_configured", "pricing_currency": "USD",
+    })
+    asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-priced"))
+    assert repository.models[model_id]["cost_per_million_input_tokens"] == 0.12
+    assert repository.models[model_id]["cost_per_million_output_tokens"] == 0.34
+    assert repository.models[model_id]["provider_metadata"]["pricing_source"] == "operator_configured"
+
+    inventory.clear()
+    result = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-2"))
+    assert result["change_detection"]["removed_models"] == 0
+    assert repository.models[model_id]["is_active"] is True
+
+    complete = True
+    result = asyncio.run(discovery_service.sync_discovered_models(discovery_run_id="private-3"))
+    assert result["change_detection"]["removed_models"] == 1
+    assert repository.models[model_id]["is_active"] is False
+    assert registry.get(model_id) is None
 
 
 def test_huggingface_query_absence_does_not_deactivate_inventory(monkeypatch):

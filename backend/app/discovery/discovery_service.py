@@ -15,23 +15,6 @@ from app.intelligence.alert_engine import model_change_alert_engine
 from app.schemas.model import ProviderType
 
 
-PROVIDER_ADAPTERS = (
-    "ollama",
-    "openai",
-    "anthropic",
-    "gemini",
-    "huggingface",
-    "custom",
-)
-FULL_INVENTORY_PROVIDERS = (
-    "ollama",
-    "openai",
-    "anthropic",
-    "gemini",
-    "custom",
-)
-
-
 def normalize_items(
     items: list[dict],
     provider: str,
@@ -71,12 +54,14 @@ async def discover_all(
     limit: int = 10,
 ):
 
-    results = {provider: [] for provider in PROVIDER_ADAPTERS}
+    adapters = provider_manager.inventory_sources()
+    results = {provider: [] for provider in adapters}
+    results.setdefault("huggingface", [])
     results["github"] = []
     results["errors"] = {}
 
     # Discover registered provider models.
-    for provider_name in PROVIDER_ADAPTERS:
+    for provider_name in adapters:
 
         try:
             result = await provider_manager.discover_from_provider(
@@ -142,10 +127,11 @@ async def discover_all(
         "query": query,
         "sources": results,
         "summary": {
-            "local_models": len(results["ollama"]),
-            "openai_models": len(results["openai"]),
-            "anthropic_models": len(results["anthropic"]),
-            "gemini_models": len(results["gemini"]),
+            "provider_counts": {name: len(results[name]) for name in adapters},
+            "local_models": sum(len(results[name]) for name, (kind, _) in adapters.items() if kind == "local"),
+            "openai_models": len(results.get("openai", [])),
+            "anthropic_models": len(results.get("anthropic", [])),
+            "gemini_models": len(results.get("gemini", [])),
             "huggingface_models": len(results["huggingface"]),
             "github_repositories": len(results["github"]),
         },
@@ -164,18 +150,18 @@ async def sync_discovered_models(
     # 2. Discover current models.
     discovery = await discover_all(query, limit)
     sources = discovery["sources"]
+    sources.setdefault("errors", {})
+    sources.setdefault("github", [])
 
     models = []
     normalization_errors = {}
 
-    provider_types = {
-        "ollama": ProviderType.LOCAL,
-        "openai": ProviderType.CLOUD,
-        "anthropic": ProviderType.CLOUD,
-        "gemini": ProviderType.CLOUD,
-        "huggingface": ProviderType.HUGGINGFACE,
-        "custom": ProviderType.CUSTOM,
-    }
+    adapters = provider_manager.inventory_sources()
+    provider_types = {name: kind for name, (kind, _) in adapters.items() if name in sources}
+    if "huggingface" in sources:
+        provider_types.setdefault("huggingface", ProviderType.HUGGINGFACE)
+    full_inventory = [name for name in provider_types if adapters.get(name, (None, False))[1]]
+    previous_by_id = {model["model_id"]: model for model in previous_models}
 
     normalized_by_provider = {}
 
@@ -188,6 +174,29 @@ async def sync_discovered_models(
             provider_type=provider_type,
         )
 
+        unique = {}
+        duplicates = set()
+        for model in normalized:
+            if model.model_id in unique:
+                duplicates.add(model.model_id)
+                continue
+            unique[model.model_id] = model
+            previous = previous_by_id.get(model.model_id, {})
+            metadata = previous.get("provider_metadata") or {}
+            if metadata.get("pricing_source") == "operator_configured":
+                model.cost_per_million_input_tokens = previous.get("cost_per_million_input_tokens")
+                model.cost_per_million_output_tokens = previous.get("cost_per_million_output_tokens")
+                for key in ("pricing_currency", "pricing_updated_at", "pricing_source"):
+                    model.provider_metadata[key] = metadata.get(key)
+            else:
+                model.provider_metadata.pop("pricing_source", None)
+            model.provider_metadata["inventory_source"] = provider
+            model.provider_metadata["inventory_protocol"] = getattr(
+                provider_manager.get_provider(provider), "provider_protocol", "unknown")
+        for mid in duplicates:
+            unique.pop(mid)
+            errors.append("Duplicate deployment identity quarantined: " + mid)
+        normalized = list(unique.values())
         normalized_by_provider[provider] = normalized
         models.extend(normalized)
 
@@ -200,10 +209,6 @@ async def sync_discovered_models(
         for model in models
     ]
 
-    previous_by_id = {
-        model["model_id"]: model
-        for model in previous_models
-    }
 
     current_by_id = {
         model["model_id"]: model
@@ -247,7 +252,7 @@ async def sync_discovered_models(
             if model.get("provider") == provider
         ]
 
-        if provider not in FULL_INVENTORY_PROVIDERS:
+        if provider not in full_inventory:
             if not provider_current:
                 skipped_providers.append({
                     "provider": provider,
@@ -376,7 +381,7 @@ async def sync_discovered_models(
     registered = model_registry.register_many(models)
 
     deactivated_by_provider = {}
-    for provider in FULL_INVENTORY_PROVIDERS:
+    for provider in full_inventory:
         if (
             provider not in sources
             or provider in sources["errors"]

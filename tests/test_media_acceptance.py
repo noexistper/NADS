@@ -264,6 +264,8 @@ def test_heterogeneous_recommend_confirm_verify_and_recover(lab, monkeypatch):
     assert conflict.status_code == 422 and "conflicting" in conflict.text
     assert len(analyst.calls) == 5
     stages[0]["expected_sha256"] = "0" * 64
+    stored_before = len(lab.store.list_for_workspace(lab.wid))
     denied = lab.client.post(path+"dispatch-pipeline", json=body)
     assert denied.status_code == 422 and "digest" in denied.text
     assert len(analyst.calls) == 5
+    assert len(lab.store.list_for_workspace(lab.wid)) == stored_before

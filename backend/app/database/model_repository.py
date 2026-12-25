@@ -49,7 +49,11 @@ class ModelRepository:
         db = SessionLocal()
 
         try:
+            seen = set()
             for model in models:
+                if model.model_id in seen:
+                    raise ValueError("A batch cannot contain duplicate deployment IDs.")
+                seen.add(model.model_id)
 
                 data = model.model_dump(mode="json")
 
@@ -81,6 +85,8 @@ class ModelRepository:
                 }
 
                 if existing:
+                    if existing.provider.casefold() != model.provider.casefold():
+                        raise ValueError("That deployment ID belongs to a different provider.")
                     for key, value in values.items():
                         setattr(existing, key, value)
 

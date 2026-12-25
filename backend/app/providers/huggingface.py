@@ -14,6 +14,7 @@ class HuggingFaceProvider(BaseProvider):
     """Hugging Face Inference Providers chat-completion adapter."""
 
     provider_name = "huggingface"
+    inventory_kind = "huggingface"
     provider_protocol = "huggingface-inference"
     supports_image_input = True
 

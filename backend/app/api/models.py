@@ -239,6 +239,12 @@ def update_model_pricing(model_id: str, request: ModelPricingUpdateRequest):
         model = ModelRecord.model_validate(stored)
     except Exception as error:
         raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+    previous = {
+        "input_cost_per_million_tokens": model.cost_per_million_input_tokens,
+        "output_cost_per_million_tokens": model.cost_per_million_output_tokens,
+        "currency": model.provider_metadata.get("pricing_currency", "USD"),
+        "source": model.provider_metadata.get("pricing_source", "unknown"),
+    }
     model.cost_per_million_input_tokens = request.input_cost_per_million_tokens
     model.cost_per_million_output_tokens = request.output_cost_per_million_tokens
     model.provider_metadata = {
@@ -249,6 +255,20 @@ def update_model_pricing(model_id: str, request: ModelPricingUpdateRequest):
     }
     model_repository.save_many([model])
     model_registry.register(model)
+    model_change_repository.save_many([{
+        "model_id": model.model_id,
+        "provider": model.provider,
+        "change_type": "pricing_updated",
+        "field_name": "pricing",
+        "previous_value": previous,
+        "new_value": {
+            "input_cost_per_million_tokens": model.cost_per_million_input_tokens,
+            "output_cost_per_million_tokens": model.cost_per_million_output_tokens,
+            "currency": request.currency,
+            "source": "operator_configured",
+        },
+        "description": "Operator configured model pricing used for transparent cost estimates.",
+    }])
     return {
         "model_id": model.model_id,
         "currency": request.currency,

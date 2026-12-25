@@ -20,6 +20,10 @@ class BaseProvider(ABC):
     provider_name: str = "unknown"
     provider_protocol: str = "unspecified"
     execution_scope: str = "external"
+    # A remote search or a paged inventory cannot prove removal.
+    complete_inventory = False
+    inventory_kind: str | None = None
+    model_provider_type: str | None = None
     adapter_operations: tuple[str, ...] = ()
     supports_streaming: bool = False
     supports_image_input: bool = False

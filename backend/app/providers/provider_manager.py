@@ -211,7 +211,7 @@ class ProviderManager:
     def register(self, provider: BaseProvider, *, replace: bool = False) -> None:
         name = provider.provider_name.lower().strip()
 
-        if not name or name == "unknown":
+        if not name or name in {"unknown", "errors", "github"} or ":" in name:
             raise ValueError("Provider must have a valid provider_name.")
 
         current = self._providers.get(name)
@@ -806,6 +806,14 @@ class ProviderManager:
             return sanitized
         raise ValueError("Provider report contains a non-JSON value.")
 
+    def inventory_sources(self):
+        return {
+            name: (getattr(provider, "inventory_kind", None)
+                   or getattr(provider, "model_provider_type", None) or "unknown",
+                   bool(getattr(provider, "complete_inventory", False)))
+            for name, provider in self._providers.items()
+        }
+
     def list_providers(self) -> list[dict[str, Any]]:
         return [
             provider.get_provider_info()
@@ -832,6 +840,7 @@ class ProviderManager:
         }
 
     async def _probe_availability(self, provider: BaseProvider) -> bool:
+        self._verify_extension(provider)
         name = provider.provider_name.strip().lower()
         try:
             available = await provider.is_available()
@@ -952,7 +961,9 @@ class ProviderManager:
                     "error": "Provider is unavailable."
                 }
 
+            self._verify_extension(provider)
             models = await provider.discover_models()
+            self._verify_extension(provider)
 
             self._discovery[provider.provider_name.lower()] = {
                 "state": "succeeded",

@@ -25,6 +25,7 @@ def _configured_context_limit() -> int:
 class OllamaProvider(BaseProvider):
 
     provider_name = "ollama"
+    complete_inventory = True
     provider_protocol = "ollama-rest"
     execution_scope = "local"
     supports_streaming = True

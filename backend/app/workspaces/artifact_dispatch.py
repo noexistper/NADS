@@ -507,6 +507,7 @@ class ArtifactDispatchService:
         self,
         *,
         workspace_id: str,
+        project_id: str | None = None,
         model: ModelRecord,
         envelope: UniversalInputEnvelope,
         instructions: str | None = None,
@@ -515,6 +516,7 @@ class ArtifactDispatchService:
         paid_execution_authorized: bool = False,
         output_format: str = "text/plain",
         output_content_kind: str | None = None,
+        expected_output_sha256: str | None = None,
         voice: str | None = None,
         record_history: bool = True,
         preflight: bool = False,
@@ -577,7 +579,8 @@ class ArtifactDispatchService:
         if preflight:
             return compatibility
         common = dict(provider_name=model.provider, model=model.model_id, record_history=record_history,
-                      paid_execution_authorized=paid_execution_authorized, budget_scope_id=workspace_id)
+                      paid_execution_authorized=paid_execution_authorized,
+                      budget_scope_id=project_id or workspace_id)
         if kind == "embedding":
             execution = await self.providers.embed(**common, inputs=[prompt])
         elif kind == "audio":
@@ -604,6 +607,9 @@ class ArtifactDispatchService:
         response = output_adapter.serialize_output(
             self, execution if kind in {"audio", "video", "embedding"} else execution.response, output_contract,
         )
+        digest = hashlib.sha256(response).hexdigest()
+        if expected_output_sha256 is not None and digest != expected_output_sha256:
+            raise ArtifactDispatchError("Provider output failed reference digest verification.")
         reference = self.artifacts.create(
             workspace_id,
             response,
@@ -640,6 +646,7 @@ class ArtifactDispatchService:
         self,
         *,
         workspace_id: str,
+        project_id: str | None = None,
         models: list[ModelRecord],
         envelope: UniversalInputEnvelope,
         instructions: list[str | None] | None = None,
@@ -825,8 +832,10 @@ class ArtifactDispatchService:
                 stage_input = envelope
             result = await self.dispatch(
                 workspace_id=workspace_id,
+                project_id=project_id,
                 model=model,
                 envelope=stage_input,
+                expected_output_sha256=expected_hashes[index],
                 instructions=instructions[index], voice=voices[index],
                 max_output_tokens=max_output_tokens,
                 data_sharing_authorized=data_sharing_authorized,

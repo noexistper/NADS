@@ -12,6 +12,7 @@ class CustomProvider(BaseProvider):
     """OpenAI-compatible chat adapter for explicitly registered endpoints."""
 
     provider_name = "custom"
+    inventory_kind = "custom"
     provider_protocol = "openai-compatible-http"
 
     def authentication_status(self) -> str:
@@ -55,7 +56,9 @@ class CustomProvider(BaseProvider):
 
     async def discover_models(self) -> list[dict[str, Any]]:
         return [
-            model
+            {**{k: model[k] for k in ("model_id", "name", "api_endpoint", "capabilities", "tags",
+                                     "cost_per_million_input_tokens", "cost_per_million_output_tokens") if k in model},
+             **(model.get("metadata") or {})}
             for model in model_repository.list_all(provider="custom", limit=1000)
             if model.get("api_endpoint")
         ]

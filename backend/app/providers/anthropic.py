@@ -15,6 +15,8 @@ class AnthropicProvider(BaseProvider):
     """Anthropic Messages API adapter using the shared provider contract."""
 
     provider_name = "anthropic"
+    model_provider_type = "cloud"
+    complete_inventory = True
     provider_protocol = "anthropic-messages"
     supports_streaming = True
 

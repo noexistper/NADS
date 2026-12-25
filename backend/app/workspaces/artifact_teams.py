@@ -5,6 +5,7 @@ from app.intelligence.io_compatibility import io_compatibility_evaluator
 from app.intelligence.model_allocator import model_allocator
 from app.intelligence.model_registry import model_registry
 from app.security.api_key import get_current_principal_id
+from app.database.financial_policy_repository import FinancialPolicyError, financial_policy_repository
 from app.workspaces.artifact_dispatch import ArtifactDispatchError
 
 
@@ -28,6 +29,7 @@ class TeamGoal(BaseModel):
     stages: list[StageGoal] = Field(min_length=2, max_length=8)
     local_only: bool = True
     min_context_length: int | None = Field(None, ge=1, le=10000000)
+    project_id: str | None = Field(None, min_length=1, max_length=512)
 
 
 async def recommend_team(goal, service, benchmarks):
@@ -73,6 +75,14 @@ async def recommend_team(goal, service, benchmarks):
             local = provider.execution_scope == "local"
             if goal.local_only and not local:
                 continue
+            if goal.project_id:
+                try:
+                    financial_policy_repository.authorize_project(
+                        project_id=goal.project_id, user_id=owner,
+                        provider=model.provider, model_id=mid, external=not local,
+                    )
+                except FinancialPolicyError:
+                    continue
             if io_compatibility_evaluator.evaluate(model, [f for _, f in inputs], [target.format])["state"] != "compatible":
                 continue
             try:

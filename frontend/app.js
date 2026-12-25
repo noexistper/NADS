@@ -176,6 +176,7 @@ function setOperatorAccess(allowed) {
     "taskForm", "projectForm",
     "collaborationForm",
     "customProviderForm",
+    "extensionForm",
     "benchmarkForm", "uploadMediaForm", "benchmarkDefinitionForm",
     "workspaceForm",
     "artifactPipelineForm",
@@ -255,6 +256,41 @@ function renderModels() {
       .map(([name]) => name)
       .join(", ") || "None confirmed";
     appendText(row, "td", capabilities);
+    const pricing = document.createElement("td");
+    const inputPrice = model.cost_per_million_input_tokens;
+    const outputPrice = model.cost_per_million_output_tokens;
+    appendText(pricing, "small", inputPrice == null && outputPrice == null
+      ? "Unknown price"
+      : `USD/million input ${inputPrice ?? "unknown"}; output ${outputPrice ?? "unknown"}`);
+    const priceButton = appendText(pricing, "button", "Set rates", "button secondary");
+    priceButton.type = "button";
+    priceButton.disabled = !canOperate;
+    priceButton.title = "Configure a local USD rate estimate. This does not authorize provider use.";
+    priceButton.addEventListener("click", async () => {
+      const rawInput = window.prompt("USD per million input tokens. Leave blank when unknown.", inputPrice ?? "");
+      if (rawInput === null) return;
+      const rawOutput = window.prompt("USD per million output tokens. Leave blank when unknown.", outputPrice ?? "");
+      if (rawOutput === null) return;
+      const rate = raw => raw.trim() === "" ? null : Number(raw);
+      const inputRate = rate(rawInput), outputRate = rate(rawOutput);
+      if ([inputRate, outputRate].some(value => value !== null && (!Number.isFinite(value) || value < 0 || value > 1000000))) {
+        showResult("modelLifecycle", "Rates must be non-negative USD values at most 1,000,000 per million tokens.");
+        return;
+      }
+      priceButton.disabled = true;
+      try {
+        const updated = await api(`/api/v1/models/${encodeURIComponent(model.model_id)}/pricing`, {
+          method: "PUT", body: JSON.stringify({currency: "USD", input_cost_per_million_tokens: inputRate,
+            output_cost_per_million_tokens: outputRate}),
+        });
+        showResult("modelLifecycle", updated);
+        await loadModels();
+      } catch (error) {
+        showResult("modelLifecycle", error.message);
+        priceButton.disabled = !canOperate;
+      }
+    });
+    row.append(pricing);
     const lifecycleCell = document.createElement("td");
     const lifecycleButton = appendText(lifecycleCell, "button", "Lifecycle", "button secondary");
     lifecycleButton.type = "button";
@@ -335,7 +371,14 @@ async function loadProviders() {
     if (provider.execution_scope === "local" && provider.adapter_contract?.resource_reporting === true) {
       localResourceReportTargets.push({ provider: provider.provider, output: reportOutput });
     }
-    for (const reportType of ["resources", "usage", "pricing", "rate_limits"]) {
+    const reportOperations = {
+      resources: "resource_reporting",
+      usage: "usage_reporting",
+      pricing: "pricing_reporting",
+      rate_limits: "rate_limit_reporting",
+    };
+    for (const [reportType, capability] of Object.entries(reportOperations)) {
+      if (provider.adapter_contract?.[capability] !== true) continue;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button secondary";
@@ -393,6 +436,47 @@ async function loadProviders() {
     container.append(card);
   }
   if (canOperate) await refreshLocalResourceReports();
+}
+
+async function loadExtensions() {
+  const data = await api("/api/v1/extensions/");
+  const container = byId("extensionInventory");
+  container.replaceChildren();
+  for (const extension of data.extensions || []) {
+    const card = document.createElement("article");
+    card.className = "list-item";
+    appendText(card, "strong", `${extension.extension_id} · ${extension.version} · ${extension.state}`);
+    appendText(card, "small", `${extension.kind} / ${extension.provider_name || "no provider identity"} / ${extension.protocol}`);
+    appendText(card, "small", `SHA-256 ${extension.package_sha256}`);
+    appendText(card, "small", `Operations: ${(extension.operations || []).join(", ") || "none declared"}`);
+    if (canOperate && ["pending", "trusted"].includes(extension.state)) {
+      const action = extension.state === "pending" ? "trust" : "revoke";
+      const button = appendText(card, "button", action === "trust" ? "Trust reviewed digest" : "Revoke trust", "button secondary");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        if (!window.confirm(`${action === "trust" ? "Trust" : "Revoke"} ${extension.extension_id} digest ${extension.package_sha256}? No package will be downloaded.`)) return;
+        button.disabled = true;
+        try {
+          await api(`/api/v1/extensions/${encodeURIComponent(extension.extension_id)}/${action}`, {
+            method: "POST", body: JSON.stringify({package_sha256: extension.package_sha256}),
+          });
+          await loadExtensions();
+        } catch (error) {
+          byId("extensionStatus").textContent = error.message;
+          button.disabled = !canOperate;
+        }
+      });
+    }
+    const history = appendText(card, "button", "Review audit history", "button secondary");
+    history.type = "button";
+    history.disabled = !apiKey;
+    history.addEventListener("click", async () => {
+      try {
+        showResult("extensionStatus", await api(`/api/v1/extensions/${encodeURIComponent(extension.extension_id)}/history`));
+      } catch (error) { byId("extensionStatus").textContent = error.message; }
+    });
+    container.append(card);
+  }
 }
 
 async function refreshLocalResourceReports() {
@@ -1560,6 +1644,7 @@ async function loadFinancialPolicy() {
 async function refreshAll() {
   const checks = await Promise.allSettled([
     loadProviders(),
+    loadExtensions(),
     loadProjects(),
     loadModels(),
     loadWorkspaces(),
@@ -1633,6 +1718,7 @@ byId("disconnectButton").addEventListener("click", () => {
   for (const id of ["benchmarkDefinitionForm", "benchmarkForm", "artifactPipelineForm", "uploadMediaForm"]) byId(id).reset();
   for (const elementId of [
     "providerStatus",
+    "extensionInventory",
     "modelRows",
     "workspaceList",
     "workspaceProposals",
@@ -1648,12 +1734,14 @@ byId("disconnectButton").addEventListener("click", () => {
   ]) {
     byId(elementId).replaceChildren();
   }
+  byId("extensionStatus").textContent = "";
   clearMediaResult("speechGenerationResult", "No speech generated.");
   clearMediaResult("videoGenerationResult", "No video generated.");
   byId("imageAnalysisResult").textContent = "No image analysis yet.";
   byId("audioTranscriptionResult").textContent = "No transcription yet.";
   for (const formId of [
     "customProviderForm",
+    "extensionForm",
     "workspaceTestForm",
     "imageAnalysisForm",
     "audioTranscriptionForm",
@@ -2062,6 +2150,32 @@ byId("customProviderForm").addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (canOperate) showResult("customProviderResult", error.message);
+  } finally {
+    button.disabled = !canOperate;
+  }
+});
+
+byId("extensionForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const form = byId("extensionForm");
+  const button = form.querySelector('button[type="submit"]');
+  const status = byId("extensionStatus");
+  const operations = byId("extensionOperations").value.split(",").map(value => value.trim()).filter(Boolean);
+  button.disabled = true;
+  try {
+    const result = await api("/api/v1/extensions/", {method: "POST", body: JSON.stringify({
+      extension_id: byId("extensionId").value.trim(), kind: byId("extensionKind").value,
+      version: byId("extensionVersion").value.trim(), package_sha256: byId("extensionDigest").value.trim(),
+      provider_name: byId("extensionProvider").value.trim() || null,
+      protocol: byId("extensionProtocol").value.trim(), operations,
+    })});
+    if (!canOperate) return;
+    status.textContent = result.message || "Manifest submitted for review.";
+    form.reset();
+    await loadExtensions();
+  } catch (error) {
+    status.textContent = error.message;
   } finally {
     button.disabled = !canOperate;
   }
@@ -2891,6 +3005,7 @@ byId("suggestPipeline").addEventListener("click", async () => {
     const format = currentFixture("pipelineFixture")?.format || "text/plain";
     return JSON.stringify({
       input_format: format, input_content_kind: contentKind(format), local_only: byId("teamLocal").checked,
+      project_id: byId("workflowProject").value || null,
       stages: pipelineStages().map(({model_id, instructions, expected_sha256, ...stage}, i) => ({
         ...stage, pinned: model_id || null,
         benchmark: stageContainer.children[i].querySelector(".stage-benchmark").value.trim() || null,
@@ -3010,6 +3125,7 @@ byId("artifactPipelineForm").addEventListener("submit", async (event) => {
             media_type: uploaded.artifact.media_type,
             artifact: uploaded.artifact,
           }] },
+          project_id: byId("workflowProject").value || null,
           stages,
           data_sharing_authorized: true,
           paid_execution_authorized: paidExecutionAuthorized,

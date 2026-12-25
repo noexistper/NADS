@@ -179,6 +179,7 @@ class WorkspaceArtifactPipelineRequest(BaseModel):
 
     input: UniversalInputEnvelope
     stages: list[WorkspaceArtifactPipelineStage] = Field(min_length=2, max_length=8)
+    project_id: str | None = Field(default=None, min_length=1, max_length=512)
     max_output_tokens: int = Field(default=2048, ge=1, le=8000)
     data_sharing_authorized: bool = False
     paid_execution_authorized: bool = False
@@ -2053,6 +2054,7 @@ async def dispatch_workspace_artifact_pipeline(
         )
         return await artifact_dispatch_service.dispatch_pipeline(
             workspace_id=workspace_id,
+            project_id=request.project_id,
             models=models,
             envelope=request.input,
             instructions=[stage.instructions for stage in request.stages],
@@ -2132,12 +2134,26 @@ def queue_workspace_artifact_pipeline(
             raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
         stages.append({**stage.model_dump(), "provider": model.provider})
 
+    for stage in stages:
+        model = model_repository.get(stage["model_id"])
+        provider = provider_manager.get_provider(model["provider"])
+        authorize_scope = getattr(provider_manager, "authorize_scope", None)
+        if callable(authorize_scope):
+            try:
+                authorize_scope(provider, model["model_id"], request.project_id or workspace_id)
+            except ProviderExecutionNotAuthorized as error:
+                raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
+        elif request.project_id:
+            raise HTTPException(status_code=503, detail="Project authorization is unavailable.")
+
     for index, stage in enumerate(stages):
         stage["depends_on"] = stage_dependencies[index]
 
     return agent_job_repository.enqueue({
         "job_type": "artifact_pipeline",
         "workspace_id": workspace_id,
+        "project_id": request.project_id,
+        "budget_scope_id": request.project_id or workspace_id,
         "input": request.input.model_dump(mode="json"),
         "stages": stages,
         "stage_dependencies": stage_dependencies,
@@ -2168,6 +2184,7 @@ async def run_queued_artifact_pipeline(payload: dict) -> dict:
 
     return await artifact_dispatch_service.dispatch_pipeline(
         workspace_id=payload["workspace_id"],
+        project_id=payload.get("project_id"),
         models=models,
         envelope=UniversalInputEnvelope.model_validate(payload["input"]),
         instructions=[stage.get("instructions") for stage in payload["stages"]],

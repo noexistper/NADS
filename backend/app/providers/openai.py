@@ -14,6 +14,10 @@ OPENAI_BASE_URL = "https://api.openai.com/v1"
 class OpenAIProvider(BaseProvider):
 
     provider_name = "openai"
+    model_provider_type = "cloud"
+    # The current adapter reads one /models page. Preserve the rest of the
+    # inventory until pagination is implemented and completeness is provable.
+    complete_inventory = False
     provider_protocol = "openai-responses"
     supports_streaming = True
 

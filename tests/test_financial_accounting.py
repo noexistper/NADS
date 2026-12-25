@@ -65,6 +65,7 @@ def test_operator_can_configure_model_rates_without_provider_execution(monkeypat
         capabilities=ModelCapabilities(),
     )
     saved = []
+    audited = []
 
     class FakeRepository:
         def get(self, model_id):
@@ -74,6 +75,9 @@ def test_operator_can_configure_model_rates_without_provider_execution(monkeypat
             saved.extend(models)
 
     monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    monkeypatch.setattr(models_api, "model_change_repository", type(
+        "Audit", (), {"save_many": lambda self, items: audited.extend(items)}
+    )())
     monkeypatch.setattr(models_api, "model_registry", type("Registry", (), {"register": lambda self, item: item})())
     app = FastAPI()
     app.include_router(models_api.router)
@@ -91,6 +95,8 @@ def test_operator_can_configure_model_rates_without_provider_execution(monkeypat
     assert response.json()["source"] == "operator_configured"
     assert saved[0].cost_per_million_input_tokens == 0.25
     assert saved[0].cost_per_million_output_tokens == 1.5
+    assert audited[0]["change_type"] == "pricing_updated"
+    assert audited[0]["previous_value"]["source"] == "unknown"
 
 
 

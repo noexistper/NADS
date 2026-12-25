@@ -13,6 +13,9 @@ class ModelRegistry:
         self._models: dict[str, ModelRecord] = {}
 
     def register(self, model: ModelRecord) -> ModelRecord:
+        previous = self.get(model.model_id)
+        if previous and previous.provider.casefold() != model.provider.casefold():
+            raise ValueError("That deployment ID belongs to a different provider.")
         self._models[model.model_id] = model
         return model
 
@@ -20,6 +23,12 @@ class ModelRegistry:
         self,
         models: list[ModelRecord]
     ) -> list[ModelRecord]:
+        seen = set()
+        for model in models:
+            previous = self.get(model.model_id)
+            if model.model_id in seen or (previous and previous.provider.casefold() != model.provider.casefold()):
+                raise ValueError("Conflicting deployment identities.")
+            seen.add(model.model_id)
         return [self.register(model) for model in models]
 
     def get(self, model_id: str) -> Optional[ModelRecord]:

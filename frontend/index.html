@@ -92,7 +92,7 @@
             </div>
             <table>
               <thead>
-                <tr><th>Model</th><th>Provider</th><th>Status</th><th>Confirmed capabilities</th><th>Lifecycle</th></tr>
+                <tr><th>Model</th><th>Provider</th><th>Status</th><th>Confirmed capabilities</th><th>Configured rate</th><th>Lifecycle</th></tr>
               </thead>
               <tbody id="modelRows"></tbody>
             </table>
@@ -139,6 +139,20 @@
             <button class="button secondary" type="submit">Register custom model</button>
           </form>
           <pre id="customProviderResult" class="result-box" aria-live="polite">No custom model registered.</pre>
+          <h3 class="subheading">Trusted runtime and adapter manifests</h3>
+          <p class="muted compact-note">Submitting a digest records a review request. NADS does not fetch, install, import, or execute extension packages from this form. The adapter must already be installed in the trusted application environment.</p>
+          <form id="extensionForm" class="stack-form">
+            <label>Extension ID <input id="extensionId" maxlength="160" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{2,159}" required></label>
+            <label>Kind <select id="extensionKind"><option>provider</option><option>runtime</option><option>external_agent</option><option>artifact_adapter</option></select></label>
+            <label>Version <input id="extensionVersion" maxlength="80" required></label>
+            <label>Exact package SHA-256 <input id="extensionDigest" minlength="64" maxlength="64" pattern="[a-f0-9]{64}" required></label>
+            <label>Provider identity when applicable <input id="extensionProvider" maxlength="100"></label>
+            <label>Protocol <input id="extensionProtocol" maxlength="120" required></label>
+            <label>Declared operations <input id="extensionOperations" maxlength="8000" placeholder="generation, image_input"></label>
+            <button class="button secondary" type="submit">Submit manifest for review</button>
+          </form>
+          <p id="extensionStatus" role="status"></p>
+          <div id="extensionInventory" class="item-list"></div>
           <details>
             <summary>Define a benchmark</summary>
             <form id="benchmarkDefinitionForm" class="stack-form">
