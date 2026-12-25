@@ -154,6 +154,50 @@ def test_artifact_job_recovers_across_database_reopen_without_replaying_complete
     reopened_engine.dispose()
 
 
+def test_worker_restart_recovery_interrupts_linked_development_task_without_reclaiming_job(tmp_path):
+    database_path = tmp_path / "session-job-restart.db"
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    AgentJob.__table__.create(engine)
+    DevelopmentSession.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    first_jobs = AgentJobRepository(sessions)
+    first_sessions = DevelopmentSessionRepository(sessions)
+    project = first_sessions.create(
+        "workspace-restart", "Persist a task through worker restart.",
+        ["The interrupted task remains visible for operator recovery."],
+        [{"task_id": "implement", "title": "Implement and validate", "depends_on": []}],
+        owner_id="credential_restart_owner",
+    )
+    job = first_jobs.enqueue({
+        "job_type": "workspace_development_task",
+        "session_id": project["session_id"],
+        "session_task_id": "implement",
+        "task_type": "implementation",
+        "budget_user_id": "credential_restart_owner",
+    })
+    assert first_sessions.queue_task(project["session_id"], "implement", job["job_id"])
+    assert first_sessions.start_task(project["session_id"], "implement", job["job_id"])
+    claimed = first_jobs.claim_next(0)
+    assert claimed and claimed[0] == job["job_id"]
+    engine.dispose()
+
+    reopened_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    reopened_sessions = sessionmaker(bind=reopened_engine, expire_on_commit=False)
+    reopened_jobs = AgentJobRepository(reopened_sessions)
+    reopened_project_sessions = DevelopmentSessionRepository(reopened_sessions)
+    worker = AgentJobWorker(
+        reopened_jobs, engine=object(), development_session_repository=reopened_project_sessions,
+    )
+    assert asyncio.run(worker.run_next()) is False
+    assert reopened_jobs.get(job["job_id"])["status"] == "interrupted"
+    recovered_project = reopened_project_sessions.get(project["session_id"])
+    assert recovered_project["status"] == "interrupted"
+    assert recovered_project["current_job_id"] is None
+    assert recovered_project["tasks"][0]["status"] == "interrupted"
+    assert reopened_jobs.claim_next(60) is None
+    reopened_engine.dispose()
+
+
 def test_agent_job_listing_filters_workspace_and_unscoped_workflows(sessions):
     repo = AgentJobRepository(sessions)
     alpha = repo.enqueue({"task": "Alpha project", "workspace_id": "workspace-alpha"})

@@ -997,12 +997,9 @@ def test_collaboration_repository_persists_and_lists_without_project_database(
     engine.dispose()
 
 
-def test_collaboration_repository_marks_stale_running_runs_interrupted():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+def test_collaboration_repository_recovers_stale_running_runs_after_database_reopen(tmp_path):
+    database_path = tmp_path / "collaboration-restart.db"
+    engine = create_engine(f"sqlite:///{database_path.as_posix()}")
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     repository = CollaborationRepository(
@@ -1020,9 +1017,17 @@ def test_collaboration_repository_marks_stale_running_runs_interrupted():
         "started_at": datetime.now(timezone.utc).isoformat(),
     })
 
-    assert repository.recover_running() == 1
-    interrupted = repository.get("c" * 32)
+    engine.dispose()
+
+    reopened_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    reopened_factory = sessionmaker(bind=reopened_engine, expire_on_commit=False)
+    recovered_repository = CollaborationRepository(
+        session_factory=reopened_factory,
+        initializer=lambda: None,
+    )
+    assert recovered_repository.recover_running() == 1
+    interrupted = recovered_repository.get("c" * 32)
     assert interrupted["status"] == "interrupted"
     assert interrupted["completed_at"] is not None
-    assert repository.list_all(status="running") == []
-    engine.dispose()
+    assert recovered_repository.list_all(status="running") == []
+    reopened_engine.dispose()
