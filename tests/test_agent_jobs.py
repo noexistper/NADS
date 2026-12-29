@@ -1023,7 +1023,8 @@ def test_persistent_development_session_tracks_dependencies_pause_resume_and_rep
     session_id = created.json()["session_id"]
     assert created.json()["owner_id"].startswith("credential_")
     assert created.json()["status"] == "active"
-    assert client.get(base_url, headers=viewer).json()["count"] == 1
+    assert client.get(base_url, headers=viewer).status_code == 403
+    assert client.get(base_url, headers=admin).json()["count"] == 1
     assert client.post(
         f"{base_url}/{session_id}/tasks/verify/repair-jobs",
         headers=admin,
@@ -1058,7 +1059,7 @@ def test_persistent_development_session_tracks_dependencies_pause_resume_and_rep
         development_session_repository=session_repo,
     )
     assert asyncio.run(worker.run_next())
-    session = client.get(f"{base_url}/{session_id}", headers=viewer).json()
+    session = client.get(f"{base_url}/{session_id}", headers=admin).json()
     assert session["tasks"][0]["status"] == "review_required"
     assert session["tasks"][1]["depends_on"] == ["implement"]
     assert session["logs"][-1]["event"] == "task_review_required"

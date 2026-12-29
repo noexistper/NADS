@@ -1,5 +1,6 @@
 import hashlib
 import importlib
+from datetime import datetime, timezone
 from pathlib import Path
 import time
 
@@ -553,10 +554,17 @@ def test_lifecycle_reports_current_local_resource_block_without_provider_probe(m
             self.availability_calls += 1
             raise AssertionError("Lifecycle must use cached connectivity only.")
 
+    cached_assessment = {
+        "model_id": model.model_id, "eligible": False,
+        "reasons": ["insufficient VRAM"], "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
     class RuntimeControl:
-        def policy(self, provider): return {"provider": provider}
+        def status(self):
+            return {"assessments": {"private-runtime": dict(cached_assessment)}}
+
         async def assess(self, provider, model_id, policy, context):
-            return {"state": "blocked", "eligible": False, "reasons": ["insufficient VRAM"]}
+            raise AssertionError("Passive lifecycle reads must use cached resource evidence.")
 
     manager = ProviderManager()
     provider = Provider()
@@ -577,5 +585,73 @@ def test_lifecycle_reports_current_local_resource_block_without_provider_probe(m
     assert payload["execution_readiness"]["state"] == "resource_blocked"
     assert payload["execution_readiness"]["resources"]["reasons"] == ["insufficient VRAM"]
     assert provider.availability_calls == 0
+    assert payload["runtime_availability"]["state"] == "unknown"
+    assert payload["runtime_availability"]["inventory_status"] == "available"
+    cached_assessment["observed_at"] = "2025-01-01T00:00:00+00:00"
+    stale = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        headers={"Authorization": "Bearer lifecycle-resource-admin"},
+    ).json()
+    assert stale["execution_readiness"]["state"] == "resource_state_unknown"
+    assert stale["execution_readiness"]["resources"]["state"] == "unknown"
+
+
+def test_lifecycle_runtime_activity_is_independent_of_inventory_status(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-runtime-dimension")
+    model = ModelRecord(
+        model_id="private-runtime:busy-model-r3", name="Busy Model",
+        provider="private-runtime", provider_type="local-runtime", status=ModelStatus.AVAILABLE,
+    )
+
+    class ModelRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class LifecycleRepository:
+        def record_observation(self, model_id, snapshot, principal_id=None):
+            return {"event_id": 1, "changed": True}
+
+    class Provider:
+        provider_name = "private-runtime"
+        execution_scope = "local"
+
+        def authentication_status(self): return "not_required"
+        def availability_scope(self): return "configuration_only"
+        def adapter_contract(self):
+            return {"contract_version": "1", "protocol": "private-local", "operations": ["generation"]}
+
+    manager = ProviderManager()
+    manager.register(Provider())
+    manager._active_model_calls[("private-runtime", "busy-model-r3")] = 1
+    monkeypatch.setattr(models_api, "model_repository", ModelRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", LifecycleRepository())
+    monkeypatch.setattr(models_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(models_api.router)
+    response = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        headers={"Authorization": "Bearer lifecycle-runtime-dimension"},
+    )
+    assert response.status_code == 200
+    snapshot = response.json()
+    assert snapshot["discovery"]["inventory_status"] == "available"
+    assert snapshot["runtime_availability"]["state"] == "working"
+    assert snapshot["runtime_availability"]["inventory_status"] == "available"
+    manager._active_model_calls.clear()
+
+    class StaleRuntimeStatus:
+        def status(self):
+            return {"activity": [{
+                "provider": "private-runtime", "model": "busy-model-r3", "state": "idle",
+                "observed_at": "2025-01-01T00:00:00+00:00",
+            }], "assessments": {}}
+
+    manager.runtime_control = StaleRuntimeStatus()
+    stale = TestClient(app).get(
+        f"/api/v1/models/{model.model_id}/lifecycle",
+        headers={"Authorization": "Bearer lifecycle-runtime-dimension"},
+    ).json()
+    assert stale["runtime_availability"]["state"] == "unknown"
+    assert stale["runtime_availability"]["last_observed_state"] == "idle"
 import time
 

@@ -668,7 +668,8 @@ def test_workspace_checkpoint_restore_creates_reviewable_hash_guarded_proposals(
     assert checkpoint["file_count"] == 2
     assert "content" not in checkpoint
     checkpoint_id = checkpoint["checkpoint_id"]
-    assert client.get(checkpoint_url, headers=viewer).json()["count"] == 1
+    assert client.get(checkpoint_url, headers=viewer).status_code == 403
+    assert client.get(checkpoint_url, headers=admin).json()["count"] == 1
 
     current = service.read_file(workspace_id, "app.py")
     service.write_file(

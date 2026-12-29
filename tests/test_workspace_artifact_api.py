@@ -141,6 +141,7 @@ def test_workspace_owner_is_private_and_enforced_for_non_admin_credentials(monke
     assert created.status_code == 200
     workspace = created.json()
     assert "owner_id" not in workspace
+    legacy_workspace = service.create("Legacy workspace")
 
     monkeypatch.setenv("NADS_OPERATOR_API_KEY", "workspace-owner-b")
     denied = client.get(
@@ -151,12 +152,32 @@ def test_workspace_owner_is_private_and_enforced_for_non_admin_credentials(monke
     listing = client.get("/api/v1/workspaces/", headers={"Authorization": "Bearer workspace-owner-b"})
     assert listing.status_code == 200
     assert listing.json()["workspaces"] == []
+    assert client.get(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/artifacts",
+        headers={"Authorization": "Bearer workspace-owner-b"},
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/artifacts",
+        headers={"Authorization": "Bearer workspace-owner-b"},
+        json={"content_base64": "dGVzdA==", "media_type": "text/plain", "format": "text/plain"},
+    ).status_code == 403
+    assert client.get(
+        f"/api/v1/workspaces/{legacy_workspace['workspace_id']}",
+        headers={"Authorization": "Bearer workspace-owner-b"},
+    ).status_code == 403
+    assert legacy_workspace["workspace_id"] not in {
+        item["workspace_id"] for item in service.list_for_owner("credential_non_admin")
+    }
 
     admin = client.get(
         f"/api/v1/workspaces/{workspace['workspace_id']}",
         headers={"Authorization": "Bearer workspace-admin"},
     )
     assert admin.status_code == 200
+    assert client.get(
+        f"/api/v1/workspaces/{legacy_workspace['workspace_id']}",
+        headers={"Authorization": "Bearer workspace-admin"},
+    ).status_code == 200
 
 
 def test_workspace_artifact_dispatch_forwards_two_explicit_approval_flags(monkeypatch):

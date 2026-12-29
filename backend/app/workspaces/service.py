@@ -165,10 +165,10 @@ class WorkspaceService:
         return owner_id if isinstance(owner_id, str) else None
 
     def list_for_owner(self, owner_id: str | None) -> list[dict[str, Any]]:
-        """List owned workspaces plus legacy ownerless workspaces for recovery."""
+        """List only workspaces with an exact owner; admins handle ownerless recovery."""
         return [
             workspace for workspace in self.list_all()
-            if self.owner_id(workspace["workspace_id"]) in {None, owner_id}
+            if owner_id is not None and self.owner_id(workspace["workspace_id"]) == owner_id
         ]
 
     def get(self, workspace_id: str) -> dict[str, Any]:

@@ -511,6 +511,56 @@ async def get_model_lifecycle(
             }
     resource_state = {"state": "not_assessed", "reason": "Resource admission is evaluated when a task is scheduled."}
     runtime_control = getattr(provider_manager, "runtime_control", None)
+    runtime_availability = {
+        "state": "unknown", "source": "no_runtime_observation", "observed_at": None,
+    }
+    try:
+        normalize_runtime_model = getattr(provider_manager, "_model_call_key", None)
+        runtime_key = normalize_runtime_model(model.provider, model.model_id) if callable(
+            normalize_runtime_model
+        ) else (model.provider.casefold(), model.model_id.casefold())
+        active_states = provider_manager.model_runtime_states()
+        current = next((item for item in active_states
+                        if (item.get("provider"), item.get("model_id")) == runtime_key), None)
+        if current is not None:
+            runtime_availability = {
+                "state": current.get("state", "unknown"),
+                "source": current.get("observed_by", "nads_provider_manager"),
+                "active_calls": current.get("active_calls", 0),
+                "queued_calls": current.get("queued_calls", 0),
+                "observed_at": observed_at,
+            }
+        else:
+            runtime_status_method = getattr(runtime_control, "status", None)
+            runtime_status = runtime_status_method() if callable(runtime_status_method) else {}
+            normalized_provider, normalized_model = runtime_key
+            for activity in reversed(runtime_status.get("activity", [])):
+                activity_provider = str(activity.get("provider", "")).casefold()
+                activity_model = str(activity.get("model", "")).casefold()
+                if (activity_provider, activity_model) == (normalized_provider, normalized_model):
+                    activity_observed_at = datetime.fromisoformat(str(activity.get("observed_at", "")))
+                    activity_age = (
+                        datetime.now(timezone.utc) - activity_observed_at.astimezone(timezone.utc)
+                    ).total_seconds()
+                    if 0 <= activity_age <= 60:
+                        runtime_availability = {
+                            "state": activity.get("state", "unknown"),
+                            "source": "persisted_runtime_activity",
+                            "observed_at": activity.get("observed_at"),
+                            "evidence_max_age_seconds": 60,
+                        }
+                    else:
+                        runtime_availability = {
+                            "state": "unknown", "last_observed_state": activity.get("state"),
+                            "source": "stale_persisted_runtime_activity",
+                            "observed_at": activity.get("observed_at"),
+                            "evidence_max_age_seconds": 60,
+                        }
+                    break
+    except Exception:
+        runtime_availability = {
+            "state": "unknown", "source": "runtime_observation_unavailable", "observed_at": None,
+        }
     project_denial = None
     if project_id and provider is not None:
         if not callable(getattr(provider_manager, "authorize_scope", None)):
@@ -522,10 +572,26 @@ async def get_model_lifecycle(
                 project_denial = str(error)
     if provider is not None and getattr(provider, "execution_scope", "external") == "local" and runtime_control:
         try:
-            resource_state = await runtime_control.assess(
-                provider, model.model_id, runtime_control.policy(model.provider),
-                model.metadata.context_length or 2048,
-            )
+            status_method = getattr(runtime_control, "status", None)
+            status = status_method() if callable(status_method) else {}
+            assessments = status.get("assessments", {}) if isinstance(status, dict) else {}
+            assessment = assessments.get(model.provider.casefold()) if isinstance(assessments, dict) else None
+            if (isinstance(assessment, dict)
+                    and str(assessment.get("model_id", "")).casefold() == model.model_id.casefold()):
+                observed_at = datetime.fromisoformat(str(assessment.get("observed_at", "")))
+                age_seconds = (datetime.now(timezone.utc) - observed_at.astimezone(timezone.utc)).total_seconds()
+                if not 0 <= age_seconds <= 60:
+                    raise ValueError("Cached resource admission evidence is outside its 60-second lifetime.")
+                resource_state = {
+                    **assessment, "state": "eligible" if assessment.get("eligible") else "blocked",
+                    "evidence_max_age_seconds": 60,
+                }
+            else:
+                resource_state = {
+                    "state": "unknown", "eligible": None,
+                    "reason": "No fresh cached resource admission evidence exists for this model.",
+                    "evidence_max_age_seconds": 60,
+                }
         except Exception:
             resource_state = {"state": "unknown", "reason": "Local resource state could not be verified."}
     if project_denial:
@@ -595,8 +661,8 @@ async def get_model_lifecycle(
         },
         "connectivity": {**connectivity, "scope": scope},
         "runtime_availability": {
-            "state": model.status.value,
-            "source": "persistent_model_inventory",
+            **runtime_availability,
+            "inventory_status": model.status.value,
         },
         "capability_evaluation": evaluation["capability_evidence"],
         "execution_readiness": {

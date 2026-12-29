@@ -68,7 +68,7 @@ async def enforce_workspace_owner(
     owner_lookup = getattr(workspace_service, "owner_id", None)
     owner_id = owner_lookup(workspace_id) if callable(owner_lookup) else workspace.get("owner_id")
     principal_id = get_current_principal_id()
-    if owner_id and owner_id != principal_id:
+    if owner_id != principal_id:
         raise HTTPException(status_code=403, detail="Workspace access is not authorized for this credential.")
 
 
@@ -1817,7 +1817,7 @@ def create_workspace(request: WorkspaceCreateRequest):
 @router.get("/")
 def list_workspaces(role: str = Depends(require_api_key)):
     principal_id = get_current_principal_id()
-    # Legacy ownerless workspaces remain visible for backwards-compatible recovery.
+    # Ownerless legacy workspaces remain available to admins for recovery only.
     workspaces = (
         workspace_service.list_all() if role == "admin"
         else workspace_service.list_for_owner(principal_id)
