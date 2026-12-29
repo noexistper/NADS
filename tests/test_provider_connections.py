@@ -103,6 +103,7 @@ def test_managed_adapter_resolves_saved_connection_without_api_exposure(monkeypa
     assert config == {
         "provider_name": "private-route-engine", "protocol": "route-wire-v7",
         "endpoint": "https://route.example/v7", "settings": {"tenant": "alpha"},
+        "authentication_required": True,
         "credential": "private-route-secret",
     }
     client = make_client(monkeypatch, repository)

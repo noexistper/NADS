@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import hashlib
+import re
 from pathlib import Path
 import threading
 import time
@@ -14,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.providers.base import BaseProvider
+from app.providers.extension_sandbox import IsolatedExtensionProvider
 from app.providers.local_inference_lease import LocalInferenceLease
 from app.finance.cost_accounting import calculate_execution_cost
 from app.intelligence.model_registry import model_registry
@@ -242,6 +244,19 @@ class ProviderManager:
         if not name or name in {"unknown", "errors", "github"} or ":" in name:
             raise ValueError("Provider must have a valid provider_name.")
 
+        reviewed = trusted_extension_repository.for_provider(name)
+        if any(item.get("state") in {"trusted", "pending", "revoked"}
+               and item.get("kind") in {"provider", "external_agent"} for item in reviewed):
+            binding = self._extension_bindings.get(name)
+            valid_bound_proxy = (
+                type(provider) is IsolatedExtensionProvider and binding is not None
+                and binding == (provider.extension_id, provider.package_digest, str(provider.source_path))
+            )
+            if not valid_bound_proxy:
+                raise ProviderExecutionNotAuthorized(
+                    "A reviewed extension identity can only be registered through the isolated worker boundary."
+                )
+
         current = self._providers.get(name)
         if current is provider:
             return
@@ -251,58 +266,62 @@ class ProviderManager:
             )
 
         self._providers[name] = provider
-        self._extension_bindings.pop(name, None)
+        if not (type(provider) is IsolatedExtensionProvider
+                and self._extension_bindings.get(name) == (
+                    provider.extension_id, provider.package_digest, str(provider.source_path),
+                )):
+            self._extension_bindings.pop(name, None)
         self._availability.pop(name, None)
         self._availability_observed_at.pop(name, None)
         self._discovery.pop(name, None)
 
-    def register_trusted_extension(
-        self, extension_id: str, provider: BaseProvider, package_source_path: str,
-    ) -> dict[str, Any]:
-        """Activate an already-loaded adapter only against an exact trusted manifest.
-
-        Importing/installing extension code is deliberately outside this method;
-        deployments must load code through their trusted packaging boundary.
-        """
+    def register_trusted_extension(self, extension_id: str, package_source_path: str) -> dict[str, Any]:
+        """Register only a worker proxy; extension source is never imported here."""
         manifest = trusted_extension_repository.get(extension_id)
         if manifest is None or manifest.get("state") != "trusted":
             raise ValueError("Extension is not explicitly trusted and active.")
         if manifest.get("kind") not in {"provider", "external_agent"}:
             raise ValueError("Trusted extension kind is not executable as a provider.")
+        metadata = manifest.get("metadata") or {}
+        entrypoint = metadata.get("entrypoint")
+        if not isinstance(entrypoint, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", entrypoint):
+            raise ValueError("Trusted provider metadata must identify a Python class entrypoint.")
         try:
+            candidate = Path(package_source_path)
+            if candidate.is_symlink():
+                raise ValueError
             source_path = Path(package_source_path).resolve(strict=True)
-            import inspect
-            if Path(inspect.getfile(type(provider))).resolve(strict=True) != source_path:
-                raise ValueError("Provider source path does not match the loaded implementation.")
             if not source_path.is_file() or source_path.stat().st_size > 16_777_216:
                 raise ValueError
             package_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
         except (OSError, TypeError, ValueError, RuntimeError):
-            raise ValueError("Loaded extension source could not be verified.") from None
+            raise ValueError("Trusted extension source could not be verified.") from None
         if manifest.get("package_sha256") != package_digest:
             raise ValueError("Loaded extension package digest does not match the trusted manifest.")
-        if not isinstance(provider, BaseProvider):
-            raise TypeError("Extension must implement the BaseProvider contract.")
-        contract = provider.adapter_contract()
-        if provider.provider_name.casefold() != str(manifest.get("provider_name") or "").casefold():
-            raise ValueError("Loaded provider identity does not match the trusted manifest.")
-        if provider.provider_protocol != manifest.get("protocol"):
-            raise ValueError("Loaded provider protocol does not match the trusted manifest.")
-        if set(contract.get("operations", [])) != set(manifest.get("operations", [])):
-            raise ValueError("Loaded provider operations do not match the trusted manifest.")
-        if contract.get("contract_warnings"):
-            raise ValueError("Provider adapter declares unsupported optional operations.")
-        self.register(provider)
-        self._extension_bindings[provider.provider_name.casefold()] = (
-            extension_id, package_digest, str(source_path),
+        provider_name = str(manifest.get("provider_name") or "").strip().casefold()
+        if not provider_name or manifest.get("protocol") is None:
+            raise ValueError("Trusted provider manifest identity is incomplete.")
+        proxy = IsolatedExtensionProvider(
+            extension_id=extension_id, manifest=manifest, source_path=str(source_path),
+            package_digest=package_digest, trust_repository=trusted_extension_repository,
         )
+        previous_binding = self._extension_bindings.get(provider_name)
+        self._extension_bindings[provider_name] = (extension_id, package_digest, str(source_path))
+        try:
+            self.register(proxy, replace=True)
+        except BaseException:
+            if previous_binding is None:
+                self._extension_bindings.pop(provider_name, None)
+            else:
+                self._extension_bindings[provider_name] = previous_binding
+            raise
         return {
             "extension_id": extension_id,
-            "provider": provider.provider_name,
+            "provider": provider_name,
             "state": "active",
-            "protocol": provider.provider_protocol,
+            "protocol": proxy.provider_protocol,
             "package_sha256": package_digest,
-            "operations": contract["operations"],
+            "operations": proxy.adapter_contract()["operations"],
         }
 
     def unregister(self, provider_name: str) -> bool:
@@ -317,7 +336,20 @@ class ProviderManager:
         return self._providers.get(provider_name.lower().strip())
 
     def _verify_extension(self, provider):
+        reviewed = trusted_extension_repository.for_provider(provider.provider_name.casefold())
+        reviewed_identity = any(item.get("state") in {"pending", "trusted", "revoked"}
+                                and item.get("kind") in {"provider", "external_agent"}
+                                for item in reviewed)
         extension_binding = self._extension_bindings.get(provider.provider_name.casefold())
+        bound_proxy = (
+            type(provider) is IsolatedExtensionProvider and extension_binding is not None
+            and extension_binding == (provider.extension_id, provider.package_digest, str(provider.source_path))
+            and self._providers.get(provider.provider_name.casefold()) is provider
+        )
+        if reviewed_identity and not bound_proxy:
+            raise ProviderExecutionNotAuthorized(
+                "Trusted extension identity is registered outside the isolated worker boundary."
+            )
         if extension_binding is not None:
             extension_id, package_digest, source_path_value = extension_binding
             try:

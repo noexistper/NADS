@@ -102,6 +102,7 @@ class ProviderConnectionRepository:
             return {
                 "provider_name": row.provider_name, "protocol": row.protocol,
                 "endpoint": row.endpoint, "settings": row.settings,
+                "authentication_required": bool(row.authentication_env),
                 "credential": os.getenv(row.authentication_env) if row.authentication_env else None,
             }
 

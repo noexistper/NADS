@@ -85,6 +85,16 @@ class TrustedExtensionRepository:
             row = db.get(TrustedExtension, extension_id)
             return self._serialize(row) if row else None
 
+    def for_provider(self, provider_name: str) -> list[dict]:
+        """Return operator-reviewed provider identities used to fence direct registration."""
+        self._ensure()
+        with self.sessions() as db:
+            rows = db.scalars(select(TrustedExtension).where(
+                TrustedExtension.provider_name.is_not(None),
+            )).all()
+            return [self._serialize(row) for row in rows
+                    if row.provider_name.casefold() == provider_name.casefold()]
+
     def list_all(self) -> list[dict]:
         self._ensure()
         with self.sessions() as db:

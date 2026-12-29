@@ -40,12 +40,48 @@ def _manifest(request: ExtensionManifestRequest) -> dict:
         for item in request.operations
     ):
         raise HTTPException(status_code=400, detail="Operations must be unique bounded protocol identifiers.")
+    if request.kind in {"provider", "external_agent"}:
+        metadata = request.metadata
+        if not isinstance(metadata.get("entrypoint"), str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]{0,127}", metadata["entrypoint"],
+        ):
+            raise HTTPException(status_code=400, detail="Provider extension metadata requires a Python class entrypoint.")
+        generic = metadata.get("generic_operations", [])
+        requirements = metadata.get("operation_capability_requirements", {})
+        if (not isinstance(generic, list) or len(generic) > 80
+                or any(not isinstance(item, str) or item not in request.operations for item in generic)
+                or len(set(generic)) != len(generic)):
+            raise HTTPException(status_code=400, detail="Generic operations must be unique manifest operation names.")
+        if (not isinstance(requirements, dict) or len(requirements) > 80
+                or any(key not in request.operations or (value is not None and not isinstance(value, str))
+                       for key, value in requirements.items())):
+            raise HTTPException(status_code=400, detail="Operation capability requirements are invalid.")
+        scope = metadata.get("execution_scope", "external")
+        if not isinstance(scope, str) or scope not in {"local", "external"}:
+            raise HTTPException(status_code=400, detail="Provider execution_scope must be local or external.")
+        if "managed_connection" in metadata and not isinstance(metadata["managed_connection"], bool):
+            raise HTTPException(status_code=400, detail="managed_connection must be boolean.")
+        constructor = metadata.get("constructor_kwargs", {})
+        if not isinstance(constructor, dict):
+            raise HTTPException(status_code=400, detail="constructor_kwargs must be a JSON object.")
     try:
         encoded = json.dumps(request.metadata, allow_nan=False, ensure_ascii=False)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, RecursionError) as error:
         raise HTTPException(status_code=400, detail="Extension metadata must be finite JSON.") from error
     if len(encoded.encode("utf-8")) > 16_384:
         raise HTTPException(status_code=400, detail="Extension metadata exceeds 16 KB.")
+
+    def validate_metadata_depth(value, depth=0):
+        if depth > 64:
+            raise HTTPException(status_code=400, detail="Extension metadata exceeds the 64-level nesting limit.")
+        if isinstance(value, dict):
+            for item in value.values():
+                validate_metadata_depth(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                validate_metadata_depth(item, depth + 1)
+
+    validate_metadata_depth(request.metadata)
     if request.kind == "runtime":
         metadata = request.metadata
         name = metadata.get("language")

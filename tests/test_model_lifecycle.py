@@ -482,16 +482,32 @@ def test_lifecycle_marks_revoked_extension_blocked_without_probing(monkeypatch):
     manifest = {"state": "trusted", "kind": "provider", "package_sha256": digest,
                 "provider_name": RevocableLifecycleAdapter.provider_name,
                 "protocol": RevocableLifecycleAdapter.provider_protocol,
-                "operations": ["generation"]}
+                "operations": ["generation"],
+                "metadata": {"entrypoint": "RevocableLifecycleAdapter", "execution_scope": "local"}}
 
     class ExtensionRepository:
         def get(self, extension_id):
             return dict(manifest)
 
+        def for_provider(self, provider_name):
+            return [dict(manifest)] if provider_name == manifest["provider_name"] else []
+
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", ExtensionRepository())
+    sandbox_module = importlib.import_module("app.providers.extension_sandbox")
+
+    class CountingSandbox:
+        calls = 0
+
+        async def invoke(self, **kwargs):
+            self.calls += 1
+            return True
+
+    sandbox = CountingSandbox()
+    monkeypatch.setattr(sandbox_module, "TrustedExtensionSandbox", lambda: sandbox)
     manager = ProviderManager()
-    provider = RevocableLifecycleAdapter()
-    manager.register_trusted_extension("lifecycle-private-extension", provider, str(source_path))
+    active = manager.register_trusted_extension("lifecycle-private-extension", str(source_path))
+    provider = manager.get_provider(active["provider"])
+    assert provider is not None and provider._nads_isolated_extension is True
     manager._availability[provider.provider_name] = (time.monotonic(), True)
     manifest["state"] = "revoked"
     model = ModelRecord(
@@ -522,7 +538,7 @@ def test_lifecycle_marks_revoked_extension_blocked_without_probing(monkeypatch):
     assert payload["provider_trust"]["state"] == "blocked"
     assert payload["execution_readiness"]["state"] == "trusted_extension_blocked"
     assert payload["connectivity"]["state"] == "available"  # stale health remains a separate dimension
-    assert provider.availability_calls == 0
+    assert sandbox.calls == 0
 
 
 def test_lifecycle_reports_current_local_resource_block_without_provider_probe(monkeypatch):

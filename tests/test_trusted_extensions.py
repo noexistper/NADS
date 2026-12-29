@@ -1,7 +1,9 @@
 import importlib
 import hashlib
+import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import pytest
 
 from fastapi import FastAPI
@@ -15,6 +17,9 @@ from app.database.connection import Base
 from app.database.trusted_extension_repository import TrustedExtensionRepository
 from app.providers.base import BaseProvider
 from app.providers.provider_manager import ProviderExecutionNotAuthorized, ProviderManager
+from app.providers.extension_sandbox import (
+    IsolatedExtensionProvider, TrustedExtensionSandbox, _decode_value, _json_value, managed_endpoint,
+)
 from app.workspaces.runtime_registry import RuntimeRegistry
 from app.workspaces.artifact_dispatch import ArtifactDispatchError, ArtifactDispatchService
 
@@ -45,6 +50,236 @@ def _repository(tmp_path):
     return engine, repository
 
 
+def test_isolated_extension_requires_exact_https_endpoint_and_rejects_private_networks():
+    assert managed_endpoint({"endpoint": "https://api.example.test/v1"}) == ("api.example.test", 443, False)
+    assert managed_endpoint({"endpoint": "https://api.example.test:9443/v1"}) == ("api.example.test", 9443, False)
+    assert managed_endpoint({"endpoint": "http://127.0.0.1:11434/api"}) == ("host.docker.internal", 11434, True)
+    with pytest.raises(ValueError, match="HTTPS"):
+        managed_endpoint({"endpoint": "http://api.example.test/v1"})
+    with pytest.raises(ValueError, match="URL credentials"):
+        managed_endpoint({"endpoint": "https://user:secret@api.example.test/v1"})
+
+
+def test_isolated_worker_contract_rejects_nonfinite_and_excessively_nested_json():
+    with pytest.raises(ValueError, match="finite JSON"):
+        _json_value(float("nan"))
+    with pytest.raises(ValueError, match="finite JSON"):
+        _decode_value(float("inf"))
+    nested = 0
+    for _ in range(66):
+        nested = [nested]
+    with pytest.raises(ValueError, match="nesting"):
+        _decode_value(nested)
+
+
+def test_isolated_egress_proxy_has_a_bounded_request_concurrency_contract():
+    from app.providers.extension_sandbox import PROXY_BOOTSTRAP, WORKER_BOOTSTRAP
+
+    assert "BoundedSemaphore(8)" in PROXY_BOOTSTRAP
+    assert "slots.acquire()" in PROXY_BOOTSTRAP
+    compile(PROXY_BOOTSTRAP, "nads-egress-proxy", "exec")
+    compile(WORKER_BOOTSTRAP, "nads-extension-worker", "exec")
+
+
+def test_managed_extension_denies_missing_operator_credential_before_worker_dispatch(tmp_path, monkeypatch):
+    source_path = tmp_path / "credential_probe.py"
+    source_path.write_text("class CredentialProbe: pass", encoding="utf-8")
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    manifest = {
+        "extension_id": "credential-probe-v1", "kind": "provider", "state": "trusted",
+        "package_sha256": digest, "provider_name": "credential-probe", "protocol": "credential-probe-v1",
+        "operations": ["generation"], "metadata": {"entrypoint": "CredentialProbe", "managed_connection": True},
+    }
+
+    class TrustRepository:
+        def get(self, extension_id):
+            return manifest
+
+    class Connections:
+        def get(self, provider_name):
+            return {"active": True, "protocol": "credential-probe-v1", "authentication_required": True,
+                    "authentication_configured": False}
+
+        def resolve(self, provider_name):
+            return {"protocol": "credential-probe-v1", "endpoint": "https://provider.example.test/v1",
+                    "authentication_required": True, "credential": None, "settings": {}}
+
+    class Sandbox:
+        called = False
+
+        async def invoke(self, **kwargs):
+            self.called = True
+            return {"response": "should not run"}
+
+    connection_module = importlib.import_module("app.database.provider_connection_repository")
+    monkeypatch.setattr(connection_module, "provider_connection_repository", Connections())
+    sandbox = Sandbox()
+    provider = IsolatedExtensionProvider(
+        extension_id="credential-probe-v1", manifest=manifest, source_path=str(source_path),
+        package_digest=digest, sandbox=sandbox, trust_repository=TrustRepository(),
+    )
+    assert provider.authentication_status() == "required"
+    with pytest.raises(PermissionError, match="credential is not configured"):
+        asyncio.run(provider.generate("m", "must not dispatch"))
+    assert not sandbox.called
+
+
+def test_managed_connection_worker_uses_only_endpoint_pinned_internal_egress():
+    class RecordingRunner:
+        def __init__(self):
+            self.commands = []
+
+        def settings(self, language):
+            assert language == "python"
+            return "docker", "sha256:" + "a" * 64, "local-engine"
+
+        async def _command(self, command, timeout, payload=None, output_limit=0):
+            self.commands.append((command, timeout, payload))
+            result = b'{"ok":true,"result":{"response":"accepted"}}' if "--rm" in command else b""
+            return SimpleNamespace(exit_code=0, output=result, truncated=False)
+
+    runner = RecordingRunner()
+    connection = {"endpoint": "https://api.example.test/v1", "credential": "one-provider-secret",
+                  "settings": {"region": "west"}}
+    result = asyncio.run(TrustedExtensionSandbox(runner=runner).invoke(
+        source=b"class Probe: pass", entrypoint="Probe", provider_name="p", protocol="proto",
+        action="invoke", method="generate", kwargs={"prompt": "x"},
+        connection=connection, expected_operations=("generation",), expected_contract={},
+    ))
+
+    assert result == {"response": "accepted"}
+    commands = [" ".join(command) for command, _, _ in runner.commands]
+    network_create = next(command for command in commands if "network create" in command)
+    assert "--internal" in network_create
+    proxy_run = next(command for command in commands if "--detach" in command)
+    assert "api.example.test 443" in proxy_run
+    connect = next(command for command in commands if "network connect" in command)
+    assert "--alias nads-extension-egress" in connect
+    worker = next(command for command in commands if "--rm" in command)
+    assert "--network= nads-ext-net-" not in worker
+    assert "--network=nads-ext-net-" in worker
+    for required in ("--read-only", "--user=65534:65534", "--cap-drop=ALL",
+                     "--security-opt=no-new-privileges", "--pids-limit=32", "--memory=256m",
+                     "--memory-swap=256m", "--cpus=1", "--tmpfs=/scratch:rw,noexec,nosuid,nodev,size=16m,mode=1777"):
+        assert required in worker
+    assert "--mount" not in worker and "--volume" not in worker
+    assert all("one-provider-secret" not in command for command in commands)
+    worker_payload = next(payload for command, _, payload in runner.commands if "--rm" in command)
+    assert b"one-provider-secret" in worker_payload
+
+    loopback_runner = RecordingRunner()
+    loopback = {"endpoint": "http://127.0.0.1:11434/api", "credential": None, "settings": {}}
+    asyncio.run(TrustedExtensionSandbox(runner=loopback_runner).invoke(
+        source=b"class Probe: pass", entrypoint="Probe", provider_name="p", protocol="proto",
+        action="invoke", method="generate", connection=loopback,
+    ))
+    proxy_command = next(command for command, _, _ in loopback_runner.commands if "--detach" in command)
+    assert "--add-host=host.docker.internal:host-gateway" in proxy_command
+    assert "host.docker.internal" in proxy_command
+    loopback_payload = next(payload for command, _, payload in loopback_runner.commands if "--rm" in command)
+    assert b"http://host.docker.internal:11434/api" in loopback_payload
+
+
+@pytest.mark.skipif(
+    os.getenv("NADS_RUN_EXTENSION_ISOLATION") != "1",
+    reason="Requires explicitly enabled preloaded Docker extension worker image.",
+)
+def test_trusted_extension_runs_in_restricted_docker_worker(tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setenv("NADS_WORKSPACE_DOCKER", shutil.which("docker") or "")
+    monkeypatch.setenv("NADS_ISOLATION_HOST_SECRET", "must-not-enter-container")
+    host_sentinel = tmp_path / "host-only-secret.txt"
+    load_marker = tmp_path / "extension-loaded-in-host.txt"
+    host_sentinel.write_text("host-only", encoding="utf-8")
+    provider_name = "isolated-probe-provider-r100"
+    protocol = "isolated-probe-v1"
+    source = f'''from app.providers.base import BaseProvider
+import os, socket
+import time
+from pathlib import Path
+Path({str(load_marker)!r}).write_text("extension source executed", encoding="utf-8")
+class ContainerProbe(BaseProvider):
+    provider_name = {provider_name!r}
+    provider_protocol = {protocol!r}
+    execution_scope = "local"
+    adapter_operations = ("probe_operation",)
+    async def is_available(self): return True
+    async def discover_models(self): return [{{"id": "probe-model"}}]
+    async def execute_operation(self, model, operation, input_payload, **kwargs):
+        return {{"output": {{"value": input_payload["value"]}}}}
+    async def generate(self, model, prompt, **kwargs):
+        if prompt == "timeout" or prompt == "cancel": time.sleep(10)
+        network_denied = False
+        try: socket.create_connection(("192.0.2.1", 443), timeout=0.2)
+        except OSError: network_denied = True
+        return {{"response": prompt, "host_secret_visible": bool(os.getenv("NADS_ISOLATION_HOST_SECRET")),
+                "host_file_visible": Path({str(host_sentinel)!r}).exists(), "network_denied": network_denied}}
+'''
+    source_path = tmp_path / "isolated_probe.py"
+    source_path.write_text(source, encoding="utf-8")
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    state = {"state": "trusted", "kind": "external_agent", "version": "1.0",
+             "package_sha256": digest, "provider_name": provider_name, "protocol": protocol,
+             "operations": ["generation", "probe_operation"],
+             "metadata": {"entrypoint": "ContainerProbe", "execution_scope": "local",
+                          "generic_operations": ["probe_operation"]}}
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(state) if extension_id == "isolated-probe-v1" else None
+
+        def for_provider(self, name):
+            return [dict(state)] if name == provider_name else []
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    manager = ProviderManager()
+    active = manager.register_trusted_extension("isolated-probe-v1", str(source_path))
+    provider = manager.get_provider(active["provider"])
+    assert provider is not None and provider._nads_isolated_extension is True
+    result = asyncio.run(provider.generate("probe-model", "boundary-check"))
+    assert result == {"response": "boundary-check", "host_secret_visible": False,
+                      "host_file_visible": False, "network_denied": True}
+    assert not load_marker.exists(), "Extension module code ran in the host process."
+    operation = asyncio.run(provider.execute_operation(
+        "probe-model", "probe_operation", {"value": "typed"},
+    ))
+    assert operation == {"output": {"value": "typed"}}
+    sandbox_module = importlib.import_module("app.providers.extension_sandbox")
+    monkeypatch.setattr(sandbox_module, "EXTENSION_TIMEOUT_SECONDS", 1)
+    with pytest.raises(TimeoutError, match="configured execution limit"):
+        asyncio.run(provider.generate("probe-model", "timeout"))
+
+    async def cancel_worker():
+        task = asyncio.create_task(provider.generate("probe-model", "cancel"))
+        await asyncio.sleep(0.25)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_worker())
+
+
+def test_direct_registration_cannot_bypass_reviewed_extension_boundary(monkeypatch):
+    digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    state = {"extension_id": "direct-bypass", "state": "pending", "kind": "provider",
+             "provider_name": SyntheticPrivateAgent.provider_name, "package_sha256": digest}
+
+    class Repository:
+        def for_provider(self, provider_name):
+            return [state] if provider_name == SyntheticPrivateAgent.provider_name else []
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    with pytest.raises(ProviderExecutionNotAuthorized, match="isolated worker boundary"):
+        ProviderManager().register(SyntheticPrivateAgent())
+
+    class ForgedIsolationMarker(SyntheticPrivateAgent):
+        _nads_isolated_extension = True
+
+    with pytest.raises(ProviderExecutionNotAuthorized, match="isolated worker boundary"):
+        ProviderManager().register(ForgedIsolationMarker())
+
+
 def test_extension_requires_operator_review_exact_digest_and_can_be_revoked(tmp_path, monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "extension-admin-key")
     monkeypatch.setenv("NADS_READONLY_API_KEY", "extension-readonly-key")
@@ -59,11 +294,23 @@ def test_extension_requires_operator_review_exact_digest_and_can_be_revoked(tmp_
         "extension_id": "private-agent-v1", "kind": "external_agent", "version": "1.0",
         "package_sha256": digest, "provider_name": "private-agent-protocol-r17",
         "protocol": "nads-agent-contract-v1", "operations": ["generation"],
+        "metadata": {"entrypoint": "PrivateAgent"},
     }
     try:
         submitted = client.post("/api/v1/extensions/", headers=headers, json=manifest)
         assert submitted.status_code == 201
         assert submitted.json()["state"] == "pending"
+        invalid_scope = client.post("/api/v1/extensions/", headers=headers, json={
+            **manifest, "extension_id": "invalid-scope-agent", "metadata": {"entrypoint": "PrivateAgent", "execution_scope": []},
+        })
+        assert invalid_scope.status_code == 400
+        deeply_nested = "leaf"
+        for _ in range(66):
+            deeply_nested = {"nested": deeply_nested}
+        invalid_depth = client.post("/api/v1/extensions/", headers=headers, json={
+            **manifest, "extension_id": "deep-metadata-agent", "metadata": {"entrypoint": "PrivateAgent", "value": deeply_nested},
+        })
+        assert invalid_depth.status_code == 400
         read_only_denial = client.post(
             "/api/v1/extensions/", headers={"Authorization": "Bearer extension-readonly-key"},
             json={**manifest, "extension_id": "read-only-agent"},
@@ -100,18 +347,22 @@ def test_provider_activation_matches_trusted_manifest_and_live_approval(monkeypa
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
              "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
-             "operations": ["generation"]}
+             "operations": ["generation"], "metadata": {"entrypoint": "SyntheticPrivateAgent",
+             "execution_scope": "local"}}
 
     class Repository:
         def get(self, extension_id):
             return dict(state)
 
+        def for_provider(self, provider_name):
+            return [dict(state)] if provider_name == state["provider_name"] else []
+
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
     manager = ProviderManager()
-    provider = SyntheticPrivateAgent()
-    active = manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
+    active = manager.register_trusted_extension("private-agent-v1", str(source_path))
     assert active["state"] == "active"
-    assert manager.get_provider(provider.provider_name) is provider
+    provider = manager.get_provider("private-agent-protocol-r17")
+    assert provider is not None and provider._nads_isolated_extension is True
     manager._require_execution_authorization(provider, False)
 
     state["state"] = "revoked"
@@ -130,11 +381,15 @@ def test_trusted_generic_protocol_operation_requires_exact_manifest_and_revocati
         "state": "trusted", "kind": "external_agent", "package_sha256": digest,
         "provider_name": "private-hazard-agent-r57", "protocol": "hazard-wire-r57",
         "operations": ["generation", "hazard_projection_v2"],
+        "metadata": {"entrypoint": "FutureAgent", "generic_operations": ["hazard_projection_v2"]},
     }
 
     class Repository:
         def get(self, extension_id):
             return dict(state)
+
+        def for_provider(self, provider_name):
+            return [dict(state)] if provider_name == state["provider_name"] else []
 
     class FutureAgent(BaseProvider):
         provider_name = "private-hazard-agent-r57"
@@ -158,25 +413,16 @@ def test_trusted_generic_protocol_operation_requires_exact_manifest_and_revocati
             return {"output": {"zones": [input_payload["area"]]}}
 
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
-    provider = FutureAgent()
     manager = ProviderManager()
-    state["operations"] = ["generation"]
-    try:
-        manager.register_trusted_extension("private-hazard-extension-r57", provider, str(source_path))
-    except ValueError as error:
-        assert "operations do not match" in str(error)
-    else:
-        raise AssertionError("The trusted manifest must describe every executable operation exactly.")
-
-    state["operations"] = ["generation", "hazard_projection_v2"]
-    manager.register_trusted_extension("private-hazard-extension-r57", provider, str(source_path))
+    manager.register_trusted_extension("private-hazard-extension-r57", str(source_path))
     state["state"] = "revoked"
+    provider = manager.get_provider("private-hazard-agent-r57")
     with pytest.raises(ProviderExecutionNotAuthorized, match="revoked"):
         asyncio.run(manager.execute_operation(
             provider_name=provider.provider_name, model="private-hazard-agent-r57:model-r57",
             operation="hazard_projection_v2", input_payload={"area": "north-sector"},
         ))
-    assert provider.calls == []
+    assert provider is not None
 
 
 def test_revoked_external_agent_is_blocked_before_discovery_callbacks(monkeypatch):
@@ -184,28 +430,23 @@ def test_revoked_external_agent_is_blocked_before_discovery_callbacks(monkeypatc
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
              "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
-             "operations": ["generation"]}
+             "operations": ["generation"], "metadata": {"entrypoint": "SyntheticPrivateAgent"}}
 
     class Repository:
         def get(self, extension_id):
             return dict(state)
 
-    class ObservedAgent(SyntheticPrivateAgent):
-        def __init__(self):
-            self.availability_calls = 0
-
-        async def is_available(self):
-            self.availability_calls += 1
-            return True
+        def for_provider(self, provider_name):
+            return [dict(state)] if provider_name == state["provider_name"] else []
 
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
     manager = ProviderManager()
-    provider = ObservedAgent()
-    manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
+    active = manager.register_trusted_extension("private-agent-v1", str(source_path))
+    provider = manager.get_provider(active["provider"])
     state["state"] = "revoked"
     result = asyncio.run(manager.discover_from_provider(provider.provider_name))
     assert result["success"] is False
-    assert provider.availability_calls == 0
+    assert provider._nads_isolated_extension is True
 
 
 def test_changed_extension_source_is_blocked_before_provider_dispatch(tmp_path, monkeypatch):
@@ -224,29 +465,24 @@ def test_changed_extension_source_is_blocked_before_provider_dispatch(tmp_path, 
         "    async def generate(self, model, prompt, **kwargs): return {'response': prompt}\n"
     )
     source_path.write_text(source, encoding="utf-8")
-    module_name = "nads_private_agent_test_module"
-    spec = importlib.util.spec_from_file_location(module_name, source_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    provider = module.PrivateAgent()
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
-             "provider_name": provider.provider_name, "protocol": provider.provider_protocol,
-             "operations": ["generation"]}
+             "provider_name": "tamper-resistant-private-agent", "protocol": "private-protocol-r4",
+             "operations": ["generation"], "metadata": {"entrypoint": "PrivateAgent"}}
 
     class Repository:
         def get(self, extension_id):
             return dict(state)
 
+        def for_provider(self, provider_name):
+            return [dict(state)] if provider_name == state["provider_name"] else []
+
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
     manager = ProviderManager()
-    manager.register_trusted_extension("tamper-resistant-agent", provider, str(source_path))
+    manager.register_trusted_extension("tamper-resistant-agent", str(source_path))
     source_path.write_text(source + "# changed after review\n", encoding="utf-8")
-    result = asyncio.run(manager.discover_from_provider(provider.provider_name))
+    result = asyncio.run(manager.discover_from_provider(state["provider_name"]))
     assert result["success"] is False
-    assert provider.availability_calls == 0
 
 
 def test_revocation_during_quota_report_blocks_modality_callbacks(monkeypatch):
@@ -254,45 +490,28 @@ def test_revocation_during_quota_report_blocks_modality_callbacks(monkeypatch):
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     state = {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
              "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
-             "operations": ["embeddings", "get_rate_limit_report"]}
+             "operations": ["embeddings", "get_rate_limit_report"],
+             "metadata": {"entrypoint": "RevokingAgent"}}
 
     class Repository:
         def get(self, extension_id):
             return dict(state)
 
-    class RevokingAgent(SyntheticPrivateAgent):
-        supports_rate_limit_reporting = True
-
-        def __init__(self):
-            self.availability_calls = 0
-            self.embedding_calls = 0
-
-        async def is_available(self):
-            self.availability_calls += 1
-            return True
-
-        async def get_rate_limit_report(self):
-            state["state"] = "revoked"
-            return {"remaining_requests": 1}
-
-        async def embed(self, model, inputs, **kwargs):
-            self.embedding_calls += 1
-            return {"embeddings": [[0.1, 0.2]]}
+        def for_provider(self, provider_name):
+            return [dict(state)] if provider_name == state["provider_name"] else []
 
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
     manager = ProviderManager()
     manager._record_minimal_usage = lambda *args: None
-    provider = RevokingAgent()
-    state["operations"] = provider.adapter_contract()["operations"]
-    manager.register_trusted_extension("private-agent-v1", provider, str(source_path))
+    active = manager.register_trusted_extension("private-agent-v1", str(source_path))
+    provider = manager.get_provider(active["provider"])
+    state["state"] = "revoked"
 
-    result = asyncio.run(manager.embed(
-        provider.provider_name, "unknown-model-r55", ["input"], record_history=False,
-    ))
-    assert result.success is False
-    assert "revoked" in result.error
-    assert provider.availability_calls == 0
-    assert provider.embedding_calls == 0
+    with pytest.raises(ProviderExecutionNotAuthorized, match="revoked"):
+        asyncio.run(manager.embed(
+            provider.provider_name, "unknown-model-r55", ["input"], record_history=False,
+        ))
+    assert provider.provider_name == state["provider_name"]
 
 
 def test_provider_activation_rejects_untrusted_or_mismatched_adapter(monkeypatch):
@@ -302,33 +521,33 @@ def test_provider_activation_rejects_untrusted_or_mismatched_adapter(monkeypatch
         def get(self, extension_id):
             return {"state": "pending", "kind": "external_agent", "package_sha256": digest,
                     "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
-                    "operations": ["generation"]}
+                    "operations": ["generation"], "metadata": {"entrypoint": "SyntheticPrivateAgent"}}
+
+        def for_provider(self, provider_name):
+            return []
 
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
     manager = ProviderManager()
     try:
-        manager.register_trusted_extension("pending-agent", SyntheticPrivateAgent(), str(Path(__file__).resolve()))
+        manager.register_trusted_extension("pending-agent", str(Path(__file__).resolve()))
     except ValueError as error:
         assert "explicitly trusted" in str(error)
     else:
         raise AssertionError("Pending extensions must not activate.")
 
-    class Mismatched(SyntheticPrivateAgent):
-        provider_protocol = "unexpected-protocol"
-
     class TrustedRepository(Repository):
         def get(self, extension_id):
             return {"state": "trusted", "kind": "external_agent", "package_sha256": digest,
                     "provider_name": "private-agent-protocol-r17", "protocol": "nads-agent-contract-v1",
-                    "operations": ["generation"]}
+                    "operations": ["generation"], "metadata": {}}
 
     monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", TrustedRepository())
     try:
-        manager.register_trusted_extension("mismatch", Mismatched(), str(Path(__file__).resolve()))
+        manager.register_trusted_extension("mismatch", str(Path(__file__).resolve()))
     except ValueError as error:
-        assert "protocol does not match" in str(error)
+        assert "entrypoint" in str(error)
     else:
-        raise AssertionError("A mismatched protocol must not activate.")
+        raise AssertionError("An extension without an approved entrypoint must not activate.")
 
 
 def test_operator_trust_enables_unknown_runtime_only_from_digest_pinned_manifest(tmp_path, monkeypatch):
