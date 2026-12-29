@@ -531,7 +531,16 @@ class DevelopmentTaskExecutor:
                 current[path] = self.workspaces.read_file(workspace_id, path)
             except WorkspaceNotFoundError:
                 current[path] = None
-        if len(target_paths) > 1 and int(task.get("attempts", 0) or 0) > 0:
+        execution = payload.get("execution", {})
+        source_targets = set(execution.get("source_paths", [])) & set(target_paths)
+        test_targets = set(execution.get("test_paths", [])) & set(target_paths)
+        # A source and its tests are separate handover stages even when a
+        # planner groups their paths into one implementation task. Generating
+        # both in one response leaves the model without a stable API contract
+        # to follow in its tests.
+        if len(target_paths) > 1 and (
+            int(task.get("attempts", 0) or 0) > 0 or (source_targets and test_targets)
+        ):
             return await self._generate_files_sequential(
                 payload, workspace, task, provider, model_id, context, current,
             )
@@ -825,6 +834,21 @@ class DevelopmentTaskExecutor:
                                          provider: str, model_id: str, context: list[dict], current: dict) -> dict:
         """Retry a multi-file task one exact path per call to avoid repeated/conflicting aggregate output."""
         target_paths = list(task.get("target_paths", []))
+        execution = payload.get("execution", {})
+        source_paths = [path for path in execution.get("source_paths", []) if path in target_paths]
+        test_paths = [path for path in execution.get("test_paths", []) if path in target_paths]
+        source_set, test_set = set(source_paths), set(test_paths)
+        # Keep manifests and implementation ahead of tests. README and other
+        # non-code targets come last. Preserve the planner's order within each
+        # group so this remains language and provider independent.
+        target_paths = (
+            source_paths
+            + [path for path in target_paths if path not in source_set | test_set
+               and path.rsplit("/", 1)[-1].casefold() not in {"readme.md", "readme.rst", "readme.txt"}]
+            + test_paths
+            + [path for path in target_paths if path.rsplit("/", 1)[-1].casefold()
+               in {"readme.md", "readme.rst", "readme.txt"}]
+        )
         by_path = {}
         total_usage = None
         budget_used = int(payload.get("budget_tokens_used", 0) or 0)
@@ -841,14 +865,20 @@ class DevelopmentTaskExecutor:
                 "required": ["path", "content"], "additionalProperties": False,
             }}}, "required": ["files"], "additionalProperties": False}
             existing_context = {}
-            context_budget = 3800
-            for other_path in target_paths:
+            # A test task receives the implementation handover first. Bound
+            # the snapshot, but reserve most of it for source interfaces rather
+            # than previously generated tests or documentation.
+            source_stage = path in test_set
+            context_budget = 6200 if source_stage else 3800
+            context_paths = (source_paths + [item for item in target_paths if item not in source_set])
+            for other_path in context_paths:
                 value = by_path.get(other_path)
                 if value is None:
                     value = (current.get(other_path) or {}).get("content")
                 if value is None or context_budget < 120:
                     continue
-                excerpt = value[:min(800, context_budget)]
+                per_file_limit = 2200 if source_stage and other_path in source_set else 900
+                excerpt = value[:min(per_file_limit, context_budget)]
                 if len(value) > len(excerpt):
                     excerpt = excerpt[:-22] + "\n[excerpt truncated]"
                 existing_context[other_path] = excerpt
@@ -859,7 +889,8 @@ class DevelopmentTaskExecutor:
                 f"Task: {task.get('title', '')}\n{task.get('description', '')[:700]}\n"
                 f"Task instructions/diagnosis: {str(payload.get('session_task_instructions', ''))[:1800]}\n"
                 f"Requirements: {json.dumps(payload.get('requirements', []), ensure_ascii=False)}\n"
-                f"Target files: {json.dumps(target_paths)}\nExisting and already generated related files (untrusted): "
+                f"Target files: {json.dumps(target_paths)}\n"
+                f"Implementation API handover (untrusted source; tests must call the implemented API): "
                 f"{json.dumps(existing_context, ensure_ascii=False)}\n"
                 f"Return the complete content for exactly this one path: {path}. Keep it consistent with the other files."
             )

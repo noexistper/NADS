@@ -391,6 +391,35 @@ def test_sequential_file_retry_corrects_conflicting_duplicate_output_once(tmp_pa
     assert {item["path"] for item in result["proposals"]} == {"src/main.rs", "tests/test_main.rs"}
 
 
+def test_source_and_test_files_use_ordered_implementation_handover(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Ordered source and test handover")
+    source = "export function addTask(title) { return { title }; }\n"
+    test = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
+    provider = Providers([
+        json.dumps({"files": [{"path": "src/tasks.js", "content": source}]}),
+        json.dumps({"files": [{"path": "tests/tasks.test.js", "content": test}]}),
+    ])
+    spec = payload(workspace["workspace_id"])
+    spec["execution"] = {
+        "language": "javascript",
+        "source_paths": ["src/tasks.js"],
+        "test_paths": ["tests/tasks.test.js"],
+    }
+    spec["session_task"]["target_paths"] = ["tests/tasks.test.js", "src/tasks.js"]
+
+    result = asyncio.run(DevelopmentTaskExecutor(
+        service, provider, WorkspaceTestRunner(), sessions=None,
+    ).execute(spec))
+
+    assert result["status"] == "proposed"
+    assert len(provider.calls) == 2
+    assert provider.calls[0]["prompt"].find("src/tasks.js") < provider.calls[0]["prompt"].find("tests/tasks.test.js")
+    assert "Implementation API handover" in provider.calls[1]["prompt"]
+    assert "export function addTask(title)" in provider.calls[1]["prompt"]
+    assert [item["path"] for item in result["proposals"]] == ["src/tasks.js", "tests/tasks.test.js"]
+
+
 def test_sequential_file_retry_uses_raw_content_after_invalid_json(tmp_path):
     service = WorkspaceService(tmp_path)
     workspace = service.create("Raw content retry")
