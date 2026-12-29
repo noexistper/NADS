@@ -710,4 +710,3 @@ class TrustedExtensionSandbox:
                         await self.runner._command(cli + ["network", "rm", internal], timeout=10)
                 finally:
                     shutil.rmtree(docker_config, ignore_errors=True)
-
