@@ -4,7 +4,7 @@ NADS (NoExiOS Autonomous Development System) is a local-first, general-purpose A
 
 ## Current status
 
-Version 1.0 completion is **98.000%** and the release is not complete. The latest deterministic regression recorded 559 passed and 10 expected environment-dependent skips. Docker 29.10.2 and Ollama are reachable; the preloaded isolation/runtime/egress suite previously passed 34 tests, and the installed `qwen3.5:9b` local queue/generation/isolated-test/repair integration passed. Full multi-runtime delivery remains blocked by the configured GPU reserve on this host, and trusted provider/external-agent execution isolation remains open. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for scored criteria and exact acceptance commands.
+Version 1.0 completion is **98.000%** and the release is not complete. The latest deterministic regression recorded 559 passed and 10 expected environment-dependent skips. Docker 29.10.2 and Ollama are reachable; the preloaded isolation/runtime/egress suite previously passed 34 tests, and the installed `qwen3.5:9b` local queue/generation/isolated-test/repair integration passed. The four-language live delivery harness ran with the GPU reserve met but failed all four generated-project cases; trusted provider/external-agent execution isolation also remains open. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for scored criteria and exact acceptance commands.
 
 ## Run locally on Windows
 

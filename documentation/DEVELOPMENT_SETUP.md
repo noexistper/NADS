@@ -2,7 +2,7 @@
 
 ## Version 1.0 acceptance status
 
-The latest deterministic regression passed **559 tests** with **10 expected opt-in skips**. Docker Engine and Ollama are reachable. The installed `qwen3.5:9b` passed a local queue/generation/isolated-test/repair smoke with one inference at a time. Full cross-runtime delivery requires a task context of at least 3072 tokens and at least 512 MB free VRAM under the unchanged resource reserve; this host reported 475 MB free and the scheduler correctly denied execution. Do not lower the reserve to force acceptance. The exact fail-closed PowerShell commands are in `PROJECT_PROGRESS.md`; they check the installed model and use only preloaded Docker images.
+The latest deterministic regression passed **559 tests** with **10 expected opt-in skips**. Docker Engine and Ollama are reachable. The installed `qwen3.5:9b` passed a local queue/generation/isolated-test/repair smoke with one inference at a time. The four-language delivery harness ran at 3072 context with 1,574 MB free VRAM while the model was loaded, above the unchanged reserve, but all four generated-project cases failed during test/repair/requirement validation. Do not lower the reserve or alter acceptance to force a pass. The exact fail-closed PowerShell commands are in `PROJECT_PROGRESS.md`; they check the installed model and use only preloaded Docker images.
 
 ## Isolated local data locations
 
