@@ -1,6 +1,10 @@
 # NADS Project Handover
 
-## Latest continuation: durable typed collaboration and role recovery
+## Current release state and remaining execution limits
+
+Latest full regression: **555 passed, 10 expected skips**; weighted completion: **96.125%**. The working tree is clean at `107c8ce`. Docker Engine and local Ollama are unavailable. The fresh provider-connection dashboard browser acceptance could not run: automatic command review rejected the headless Edge remote-debugging launch and returned only “blocked by policy.” No bypass was attempted. Remaining weighted scope is trusted extension isolation/provider-report coverage, one lifecycle snapshot criterion, the cross-workflow ownership matrix, and broad cross-runtime acceptance. The browser command rejection prevents the requested dashboard acceptance evidence; lack of Docker/Ollama prevents current live runtime verification.
+
+## Previous continuation: durable typed collaboration and role recovery
 
 Implementation checkpoint `ef6e7a2`. Durable collaboration runs now persist the role dependency graph. Typed role operations execute through the central provider manager; dependent roles receive bounded persisted JSON outputs from completed prerequisites, and resume after a SQLite close/reopen reuses completed work without replay. Caller input cannot set internal task or dependency fields. The focused orchestration and additive-migration tests passed **31**; full regression passed **553**, with **10 expected environment skips**. Weighted completion at that checkpoint was **95.625%**, leaving **4.375%**. Docker Engine and local Ollama remain unavailable; live acceptance is not claimed.
 
