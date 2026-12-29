@@ -623,6 +623,27 @@ async def get_model_lifecycle(
     return snapshot
 
 
+@router.post("/{model_id:path}/lifecycle/health-check", dependencies=[Depends(require_operator)])
+async def check_model_lifecycle_health(
+    model_id: str,
+    project_id: str | None = Query(default=None, min_length=1, max_length=512),
+    requested_operation: str | None = Query(default=None, alias="operation", min_length=1, max_length=100),
+    actor: str = Depends(require_operator),
+):
+    """Explicitly probe one registered provider, then persist the owner's resulting snapshot."""
+    stored = model_repository.get(model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    provider_name = stored.get("provider")
+    if not provider_name or provider_manager.get_provider(provider_name) is None:
+        raise HTTPException(status_code=409, detail="No execution adapter is registered for this model.")
+    health = await provider_manager.check_provider(provider_name)
+    snapshot = await get_model_lifecycle(
+        model_id, project_id, requested_operation, actor,
+    )
+    return {"health_check": health, "lifecycle": snapshot}
+
+
 @router.get("/{model_id:path}/lifecycle/history")
 def get_model_lifecycle_history(
     model_id: str,

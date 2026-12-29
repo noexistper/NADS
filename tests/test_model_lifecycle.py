@@ -125,6 +125,71 @@ def test_lifecycle_snapshot_separates_cached_provider_state_without_probing(monk
     assert result["history"] == {"event_id": 1, "changed": True}
 
 
+def test_explicit_model_health_check_probes_and_records_owner_scoped_snapshot(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "lifecycle-health-admin")
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "lifecycle-health-operator")
+    model = ModelRecord(
+        model_id="private-runtime:health-target-v9", name="Health Target",
+        provider="private-runtime", provider_type="private-protocol", status=ModelStatus.AVAILABLE,
+    )
+    owner = "credential_" + hashlib.sha256(b"lifecycle-health-operator").hexdigest()
+    observations = []
+
+    class FakeRepository:
+        def get(self, model_id):
+            return model.model_dump(mode="json") if model_id == model.model_id else None
+
+    class FakeLifecycleRepository:
+        def record_observation(self, model_id, snapshot, principal_id=None):
+            observations.append((model_id, principal_id, snapshot["connectivity"]))
+            return {"event_id": len(observations), "changed": True}
+
+    class HealthAdapter(RevocableLifecycleAdapter):
+        provider_name = "private-runtime"
+        provider_protocol = "private-protocol"
+        execution_scope = "external"
+
+        def authentication_status(self):
+            return "configured"
+
+        def availability_scope(self):
+            return "provider_endpoint_probe"
+
+        def adapter_contract(self):
+            return {"contract_version": "1", "protocol": self.provider_protocol, "operations": ["generation"]}
+
+    manager = ProviderManager()
+    adapter = HealthAdapter()
+    manager.register(adapter)
+    monkeypatch.setattr(models_api, "model_repository", FakeRepository())
+    monkeypatch.setattr(models_api, "model_lifecycle_repository", FakeLifecycleRepository())
+    monkeypatch.setattr(models_api, "provider_manager", manager)
+    app = FastAPI()
+    app.include_router(models_api.router)
+
+    with TestClient(app) as client:
+        passive = client.get(
+            f"/api/v1/models/{model.model_id}/lifecycle",
+            headers={"Authorization": "Bearer lifecycle-health-operator"},
+        )
+        assert passive.status_code == 200
+        assert passive.json()["connectivity"]["state"] == "unknown"
+        assert adapter.availability_calls == 0
+
+        checked = client.post(
+            f"/api/v1/models/{model.model_id}/lifecycle/health-check",
+            headers={"Authorization": "Bearer lifecycle-health-operator"},
+        )
+    assert checked.status_code == 200
+    payload = checked.json()
+    assert payload["health_check"]["available"] is True
+    assert payload["health_check"]["connectivity"]["observed_at"]
+    assert payload["lifecycle"]["connectivity"]["state"] == "available"
+    assert adapter.availability_calls == 1
+    assert observations[-1][0] == model.model_id
+    assert observations[-1][1] == owner
+
+
 def test_lifecycle_reports_missing_adapter_as_not_execution_ready(monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "lifecycle-test-key")
     model = ModelRecord(
