@@ -4,7 +4,11 @@
 
 The current implementation persists collaboration role dependencies and typed outputs so dependent roles can resume across a database restart without repeating successful provider operations. The operation call remains subject to ProviderManager authorization and schema validation; internal dependency fields are reserved from user input. Focused orchestration/migration tests: **31 passed**; full regression: **554 passed, 10 expected skips**. Weighted completion at the collaboration checkpoint was **95.625%**.
 
-## Latest continuation: explicit lifecycle health observation
+## Latest continuation: collaboration history owner isolation
+
+Collaboration history list and detail reads now hide foreign-owned and ownerless runs from non-admin credentials. Admins retain legacy recovery visibility. Focused orchestration/migration tests passed **32**; full regression passed **555**, with **10 expected skips**. Weighted completion remains **96.125%** because ownership acceptance spans other workflows.
+
+## Previous continuation: explicit lifecycle health observation
 
 Passive lifecycle reads remain non-invasive. An operator can explicitly probe one model provider, receive the timestamped health result and persist a caller-scoped lifecycle snapshot. The lifecycle suite passed **16**; full regression passed **554**, with **10 expected skips**. Weighted completion is **96.125%**.
 

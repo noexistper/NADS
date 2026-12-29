@@ -548,6 +548,6 @@ def get_collaboration(run_id: str, role: str = Depends(require_api_key)):
         raise HTTPException(status_code=404, detail="Collaboration run not found.")
     owner_lookup = getattr(collaboration_repository, "owner_id", None)
     owner_id = owner_lookup(run_id) if callable(owner_lookup) else None
-    if owner_id is not None and role != "admin" and owner_id != get_current_principal_id():
+    if role != "admin" and owner_id != get_current_principal_id():
         raise HTTPException(status_code=404, detail="Collaboration run not found.")
     return run

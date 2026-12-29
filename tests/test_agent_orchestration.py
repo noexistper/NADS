@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from datetime import datetime, timezone
 import pytest
 
@@ -1058,6 +1059,37 @@ def test_collaboration_api_persists_integrated_run_for_history_routes(monkeypatc
     assert len(retrieved.json()["results"]) == 2
     assert len(provider_manager.calls) == 3
     assert all(call["record_history"] is False for call in provider_manager.calls)
+    database_engine.dispose()
+
+
+def test_collaboration_history_hides_ownerless_and_foreign_runs_from_users(monkeypatch):
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "collaboration-owner-operator")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "collaboration-owner-reader")
+    database_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=database_engine)
+    repository = CollaborationRepository(
+        session_factory=sessionmaker(bind=database_engine, expire_on_commit=False),
+        initializer=lambda: None,
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    common = {"status": "completed", "task": "Private run", "agent_count": 2,
+              "agents": [], "results": [], "started_at": now}
+    operator_owner = "credential_" + hashlib.sha256(b"collaboration-owner-operator").hexdigest()
+    other_owner = "credential_" + hashlib.sha256(b"another-owner").hexdigest()
+    repository.create({**common, "run_id": "owner-run", "owner_id": operator_owner})
+    repository.create({**common, "run_id": "foreign-run", "owner_id": other_owner})
+    repository.create({**common, "run_id": "legacy-ownerless-run"})
+    monkeypatch.setattr(agents_api, "collaboration_repository", repository)
+    client = create_client()
+
+    operator_headers = {"Authorization": "Bearer collaboration-owner-operator"}
+    reader_headers = {"Authorization": "Bearer collaboration-owner-reader"}
+    listed = client.get("/api/v1/agents/collaborations", headers=operator_headers)
+    assert [item["run_id"] for item in listed.json()["collaborations"]] == ["owner-run"]
+    assert client.get("/api/v1/agents/collaborations/owner-run", headers=operator_headers).status_code == 200
+    assert client.get("/api/v1/agents/collaborations/foreign-run", headers=operator_headers).status_code == 404
+    assert client.get("/api/v1/agents/collaborations/legacy-ownerless-run", headers=operator_headers).status_code == 404
+    assert client.get("/api/v1/agents/collaborations", headers=reader_headers).json()["collaborations"] == []
     database_engine.dispose()
 
 

@@ -4,7 +4,11 @@
 
 Implementation checkpoint `ef6e7a2`. Durable collaboration runs now persist the role dependency graph. Typed role operations execute through the central provider manager; dependent roles receive bounded persisted JSON outputs from completed prerequisites, and resume after a SQLite close/reopen reuses completed work without replay. Caller input cannot set internal task or dependency fields. The focused orchestration and additive-migration tests passed **31**; full regression passed **553**, with **10 expected environment skips**. Weighted completion at that checkpoint was **95.625%**, leaving **4.375%**. Docker Engine and local Ollama remain unavailable; live acceptance is not claimed.
 
-## Latest continuation: explicit lifecycle health observation
+## Latest continuation: collaboration history owner isolation
+
+Non-admin collaboration history now filters to the exact credential owner. Legacy ownerless runs are hidden from non-admin list and detail routes while remaining available to admin recovery. Tests cover owned, foreign, and ownerless run access. Focused orchestration/migration tests: **32 passed**; full regression: **555 passed, 10 expected skips**. The weighted completion remains **96.125%** because the all-workflow ownership matrix remains incomplete.
+
+## Previous continuation: explicit lifecycle health observation
 
 Operators can trigger a model-scoped provider health probe while passive lifecycle GETs remain non-invasive. The fresh result is timestamped and a lifecycle snapshot is stored under the caller credential identity. `tests/test_model_lifecycle.py` passed **16**. Weighted completion is **96.125%**, leaving **3.875%**. The full regression passed **554**, with **10 expected skips**.
 

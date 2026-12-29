@@ -95,9 +95,7 @@ class CollaborationRepository:
         if status is not None:
             statement = statement.where(CollaborationRun.status == status)
         if owner_id is not None:
-            statement = statement.where(
-                (CollaborationRun.owner_id == owner_id) | (CollaborationRun.owner_id.is_(None))
-            )
+            statement = statement.where(CollaborationRun.owner_id == owner_id)
         statement = statement.order_by(
             desc(CollaborationRun.started_at)
         ).offset(offset).limit(limit)
