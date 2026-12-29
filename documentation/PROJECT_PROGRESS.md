@@ -4,7 +4,7 @@ Updated: 2026-12-29
 
 ## Overall completion
 
-Weighted release completion is **96.125%**, leaving **3.875%**. Previous completion was **95.625%**. Provider-neutral operations support registered open-vocabulary dispatch and bounded JSON input/output schemas; schema-invalid output is not marked successful. The operator-managed connection registry supports arbitrary protocol-neutral identities, endpoints and bounded settings, with credentials resolved only from process environment. Unknown/mismatched adapters, unknown/missing authentication and adapters that do not consume managed connections remain non-executable. Capability evidence now persists source, observation time and optional expiry. Expired evidence becomes unknown and is denied by lifecycle, allocation, artifact and provider-operation gates; old unexpired legacy evidence remains compatible. Durable artifact acceptance now uses distinct providers and unlike open capabilities across fan-out, reassignment and join, validates each stage's output contract, and reuses finished stages after failure. Implementation checkpoints: `dfcabef`, `fadc795`, `651bc4b`, `81aaba8`, `ef6e7a2` (durable typed collaboration), `0f6cbe4` (explicit lifecycle health), and `3647e58` (cross-workflow owner isolation). Full regression: **556 passed, 10 expected skips**; capability/model/provider/artifact targeted set: **118 passed**; heterogeneous queued artifact handover: **1 passed**; JavaScript syntax and `git diff --check` passed. Docker Engine and local Ollama are currently unavailable, so live runtime/egress and local-inference acceptance could not be refreshed. Fresh browser acceptance of the provider-connection editor was attempted, but automatic command review blocked launching Edge with remote debugging (response: “blocked by policy”); no bypass was attempted. No paid call, image/package download, deployment or production-data mutation occurred.
+Weighted release completion is **96.125%**, leaving **3.875%**. Previous completion was **95.625%**. Provider-neutral operations support registered open-vocabulary dispatch and bounded JSON input/output schemas; schema-invalid output is not marked successful. The operator-managed connection registry supports arbitrary protocol-neutral identities, endpoints and bounded settings, with credentials resolved only from process environment. Unknown/mismatched adapters, unknown/missing authentication and adapters that do not consume managed connections remain non-executable. Capability evidence now persists source, observation time and optional expiry. Expired evidence becomes unknown and is denied by lifecycle, allocation, artifact and provider-operation gates; old unexpired legacy evidence remains compatible. Durable artifact acceptance now uses distinct providers and unlike open capabilities across fan-out, reassignment and join, validates each stage's output contract, and reuses finished stages after failure. Implementation checkpoints: `dfcabef`, `fadc795`, `651bc4b`, `81aaba8`, `ef6e7a2` (durable typed collaboration), `0f6cbe4` (explicit lifecycle health), and `3647e58` (cross-workflow owner isolation). Full regression: **556 passed, 10 expected skips**; capability/model/provider/artifact targeted set: **118 passed**; heterogeneous queued artifact handover: **1 passed**; JavaScript syntax and `git diff --check` passed. Docker Engine 29.10.2 is reachable; the preloaded isolation/runtime/egress suite passed **34 tests** without downloading images or packages. Local Ollama remains unavailable, so local inference acceptance could not be refreshed. Fresh browser acceptance of the provider-connection editor was attempted, but automatic command review blocked launching Edge with remote debugging (response: blocked by policy); no bypass was attempted. No paid call, image/package download, deployment or production-data mutation occurred.
 
 The prior genuine TypeScript natural-language delivery acceptance remains valid evidence for that runtime only: local `qwen3.5:9b`, 4096-token context, one inference at a time, temporary workspace, completed requirements-to-delivery lifecycle and four recorded proposal approval interventions; no manual project implementation was supplied. It does not close universal language acceptance.
 
@@ -44,6 +44,51 @@ The fixed-weight checklist above is the source of truth. Work proceeds through t
 | 3. Persistence/security controls (three criteria at 75%) | Complete ownership and isolation matrix for inventory, history, artifacts and every workflow; verify migrations and approval boundaries across restarts. | Managed principals/projects and existing additive database migration system. | Cross-owner and stale-credential tests deny reads/writes, revoked adapters and lost approval deny execution, artifacts remain scoped and tamper-evident, and supported schemas upgrade with all old records preserved. |
 | 4. Acceptance and delivery (75%) | Complete the broad platform-level integration evidence for cross-runtime workflows and recovery. | Stable orchestration, runtime and provider acceptance harnesses. | Deterministic end-to-end runs cover queue, allocation, handover, repair/escalation, delivery and restart; optional local inference is single-job, temporary-workspace and requirement-validated; no paid calls or downloads. |
 
+## Current manual and live acceptance instructions
+
+The provider-connection dashboard editor still needs a permitted browser acceptance. Use the app as an operator and test an unknown provider identity so no provider callback or external endpoint is invoked:
+
+1. Open `http://127.0.0.1:8000/`, connect with an operator API key, and open **Provider connection registry**.
+2. Save identity `manual-route-demo`, display name `Manual Route Demo`, protocol `manual-route-v1`, endpoint `https://route.invalid/v1`, authentication environment reference `MANUAL_ROUTE_TOKEN`, and settings `{ "region": "manual-acceptance" }`. Do not set a credential value.
+3. Verify the list reports `adapter_missing` and “Saved settings do not enable execution.” Verify the credential reference is not presented as a credential value.
+4. Select **Refresh**. Verify the result says `probed: false` and `executable: false` because there is no registered adapter.
+5. Select **Retire** and confirm. Verify state `retired`. Select **Edit**, save the same values, and verify reactivation to `adapter_missing`.
+
+The local Docker suite passed here with the preloaded digests. To repeat it from the repository root in PowerShell:
+
+```powershell
+$env:NADS_RUN_DOCKER_SMOKE = "1"
+$env:NADS_WORKSPACE_DOCKER = (Get-Command docker).Source
+$env:NADS_WORKSPACE_TEST_IMAGE = "sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+$env:NADS_WORKSPACE_NODE_IMAGE = "sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
+$env:NADS_WORKSPACE_RUST_IMAGE = "sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d"
+.\backend\venv\Scripts\python.exe -m pytest -q tests/test_dependencies.py tests/test_workspace_test_runner.py
+```
+
+No pull is needed; the test runner uses `--pull=never`. The enabled run passed **34 tests** here.
+
+Local Ollama is not reachable here. Before running inference, confirm the already-installed model exists; the commands below fail closed if it is absent and do not pull it:
+
+```powershell
+$tags = Invoke-RestMethod http://127.0.0.1:11434/api/tags -TimeoutSec 3
+if (-not ($tags.models.name -contains "qwen3.5:9b")) { throw "qwen3.5:9b is not installed; do not pull it for acceptance." }
+$env:NADS_RUN_LOCAL_INTEGRATION = "1"
+$env:NADS_OLLAMA_NUM_CTX = "2048"
+.\backend\venv\Scripts\python.exe -m pytest -q tests/test_live_runtime.py
+```
+
+For the four-language local natural-language delivery acceptance, first run the same installed-model guard, then:
+
+```powershell
+$env:NADS_RUN_LOCAL_ACCEPTANCE = "1"
+$env:NADS_OLLAMA_NUM_CTX = "4096"
+$env:NADS_AGENT_WORKER_CONCURRENCY = "1"
+$env:NADS_OLLAMA_MAX_CONCURRENT = "1"
+$env:NADS_WORKSPACE_MAX_CONCURRENT = "1"
+.\backend\venv\Scripts\python.exe -m pytest -q tests/test_live_development_acceptance.py
+```
+
+These acceptance commands use local Ollama and existing Docker images only; do not set paid-execution authorization or enable dependency acquisition.
 ## Prior provider-reporting and lifecycle checkpoint
 
 Provider usage entered resource monitoring at `d685eb9`, following operation-specific lifecycle readiness and dynamic discovery summary (`c369b46`, `1c62880`). The historical lifecycle/provider target passed **55**, discovery/lifecycle/provider target **60**, and full regression **490 passed, 10 expected skips**. At that earlier point the resource component moved from 87.5% to 93.75%, and total from 85.750% to 86.250%. Latest weighted values are at the top of this document.
@@ -235,11 +280,11 @@ Text and declared JSON artifact dispatch, trusted custom adapter registration, d
 - New workspace, agent-job, collaboration, benchmark, lifecycle and financial records have credential-scoped ownership and API checks. Legacy ownerless collaboration, agent-job and benchmark records remain available to admins and are hidden from non-admin history lists and detail routes; benchmark compare/trend and job list queries use exact ownership. Persisted privacy-policy timelines and human account provisioning remain outside current credential identity; data sharing is an explicit per-request approval.
 - Provider dispatch, usage, resource, pricing and cancellation interfaces are extensible, but aggregate provider reports and rate limits are implemented only where an adapter truthfully supports them. Provider-specific report behavior and live feature execution have not been verified for every registered provider.
 - Content-free metering covers `record_history=false` calls without request/response data. Metering and execution history have no automatic retention/pruning policy yet; dashboard summaries expose a bounded window and flag truncation.
-- Dashboard registry, recommendation, project task, job and financial controls have headless Edge evidence. The recently added provider connection editor has API, markup and JavaScript coverage but has not had a fresh real-browser acceptance run; automatic review blocked the Edge remote-debugging command. Docker/runtime/restricted-egress history passed **34 tests** and a separate five-check run; those services are currently unavailable. Local Ollama workflow integration previously passed **1 test**. The bounded TypeScript delivery remains valid evidence for TypeScript only; universal cross-runtime delivery remains incomplete. No paid calls, downloads or deployments occurred.
+- Dashboard registry, recommendation, project task, job and financial controls have headless Edge evidence. The recently added provider connection editor has API, markup and JavaScript coverage but has not had a fresh real-browser acceptance run; automatic review blocked the Edge remote-debugging command. Docker/runtime/restricted-egress passed **34 tests** in the latest enabled local run; Docker Engine 29.10.2 is currently reachable. Local Ollama workflow integration previously passed **1 test**. The bounded TypeScript delivery remains valid evidence for TypeScript only; universal cross-runtime delivery remains incomplete. No paid calls, downloads or deployments occurred.
 
 ## Production readiness
 
-**Not production-ready.** The remaining weighted criteria cover trusted extension isolation and provider reports, lifecycle health evidence, broad collaboration/recovery, ownership/security acceptance, and final cross-runtime delivery. Live Docker and Ollama services are unavailable at this checkpoint, so the latest runtime evidence is historical. Human account provisioning is not part of the credential-scoped Version 1.0 identity model. These limits are reflected in the weighted score above.
+**Not production-ready.** The remaining weighted criteria cover trusted extension isolation and provider reports, independent lifecycle snapshot dimensions, the full ownership/security matrix, and general-purpose local/live delivery acceptance. Docker isolation/runtime/egress passed 34 checks on the current engine; Ollama is unreachable, and the new provider-connection editor still lacks browser acceptance. Human account provisioning is not part of the credential-scoped Version 1.0 identity model. These limits are reflected in the weighted score above.
 
 
 ## Operation-specific lifecycle readiness implementation

@@ -4,7 +4,11 @@
 
 The current implementation persists collaboration role dependencies and typed outputs so dependent roles can resume across a database restart without repeating successful provider operations. The operation call remains subject to ProviderManager authorization and schema validation; internal dependency fields are reserved from user input. Focused orchestration/migration tests: **31 passed**; full regression: **554 passed, 10 expected skips**. Weighted completion at the collaboration checkpoint was **95.625%**.
 
-## Latest continuation: cross-workflow owner isolation
+## Latest continuation: final Docker and owner-isolation checks
+
+Exact-owner enforcement now covers collaboration, agent-job and benchmark histories. The 34-test preloaded Docker isolation/runtime/egress selection passed on Docker 29.10.2; Ollama remains unreachable. Full regression: **556 passed, 10 expected skips**. Weighted completion remains **96.125%** pending extension isolation/reporting, independent snapshot dimensions, the full security matrix and local inference acceptance. Manual dashboard steps and fail-closed local Ollama PowerShell commands are in `PROJECT_PROGRESS.md`.
+
+## Previous continuation: cross-workflow owner isolation
 
 Collaboration, agent-job and benchmark history APIs now deny ownerless legacy rows to non-admins; list and detail checks are exact-owner scoped. Benchmark compare/trend and agent-job list are also filtered by credential owner. Focused set: **86 passed**; full regression: **556 passed, 10 expected skips**. Weighted completion remains **96.125%** pending the full inventory/artifact ownership matrix.
 
