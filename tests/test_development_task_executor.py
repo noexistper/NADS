@@ -449,7 +449,59 @@ def test_source_and_test_files_use_ordered_implementation_handover(tmp_path):
     assert "export function addTask(title)" in provider.calls[1]["prompt"]
     assert "return { id, completed: true }" in provider.calls[1]["prompt"]
     assert "Do not invent return-value or exact exception-message contracts" in provider.calls[1]["prompt"]
+    assert "uses ES modules" in provider.calls[1]["prompt"]
+    assert "do not use require() or require.cache" in provider.calls[1]["prompt"]
     assert [item["path"] for item in result["proposals"]] == ["src/tasks.js", "tests/tasks.test.js"]
+
+
+def test_test_handover_requires_commonjs_contract_when_source_uses_commonjs(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("CommonJS implementation handover")
+    source = "const storage = require('./storage');\nmodule.exports = { list: storage.list };\n"
+    test = "const { test } = require('node:test');\n"
+    provider = Providers([
+        json.dumps({"files": [{"path": "src/tasks.js", "content": source}]}),
+        json.dumps({"files": [{"path": "tests/tasks.test.js", "content": test}]}),
+    ])
+    spec = payload(workspace["workspace_id"])
+    spec["execution"] = {
+        "language": "javascript",
+        "source_paths": ["src/tasks.js"],
+        "test_paths": ["tests/tasks.test.js"],
+    }
+    spec["session_task"]["target_paths"] = ["tests/tasks.test.js", "src/tasks.js"]
+
+    result = asyncio.run(DevelopmentTaskExecutor(
+        service, provider, WorkspaceTestRunner(), sessions=None,
+    ).execute(spec))
+
+    assert result["status"] == "proposed"
+    prompt = provider.calls[1]["prompt"]
+    assert "uses CommonJS" in prompt
+    assert "Keep this test file CommonJS too" in prompt
+    assert "do not use ES import syntax or require.cache" in prompt
+
+
+def test_output_budget_accounts_for_actual_provider_prompt_size(monkeypatch):
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "4096")
+    payload = {"allocation": {"context_length": 4096, "estimated_context": 1400}}
+
+    budget = DevelopmentTaskExecutor._output_budget(
+        payload, 1800, estimated_input_tokens=3100,
+    )
+
+    assert budget == 596
+
+
+def test_output_budget_rejects_a_prompt_that_leaves_no_safe_generation_room(monkeypatch):
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "4096")
+    payload = {"allocation": {"context_length": 4096, "estimated_context": 1400}}
+
+    budget = DevelopmentTaskExecutor._output_budget(
+        payload, 1800, estimated_input_tokens=3600,
+    )
+
+    assert budget < 128
 
 
 def test_large_source_handover_keeps_both_ends_within_budget():
