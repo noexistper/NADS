@@ -608,7 +608,7 @@ class ProviderManager:
             model_record = model_registry.get(model)
             if (model_record is None or model_record.provider.casefold() != provider_name.casefold()
                     or model_record.capabilities.model_dump().get(capability) is not True
-                    or model_record.capability_evidence.get(capability) not in {"declared", "verified"}):
+                    or model_record.capability_evidence_status(capability, default="unknown") not in {"declared", "verified"}):
                 raise ValueError("Registered model lacks current declared evidence for the requested operation.")
 
         self.authorize_scope(provider, model, budget_scope_id)

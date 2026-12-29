@@ -174,8 +174,8 @@ class ModelAllocator:
                     missing.append(capability)
                     continue
 
-                evidence = model.capability_evidence.get(capability)
-                if confirmed[capability] is not True or evidence == "inferred":
+                evidence = model.capability_evidence_status(capability, default="declared")
+                if confirmed[capability] is not True or evidence not in {"declared", "verified"}:
                     # Inferred tags describe a possibility, not a
                     # provider-declared or runtime-verified capability.
                     missing.append(capability)

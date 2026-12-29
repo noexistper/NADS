@@ -652,7 +652,13 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
                 format="application/json", media_type="application/json",
                 supports_artifact_reference=True,
             )],
-            output_contracts=[IOFormatContract(format="application/json", media_type="application/json")],
+            output_contracts=[IOFormatContract(
+                format="application/json", media_type="application/json",
+                schema_definition={
+                    "type": "object", "required": ["delivered"],
+                    "properties": {"delivered": {"type": "boolean"}},
+                },
+            )],
         ),
     ) for index, model_id in enumerate(model_ids)}
 

@@ -397,6 +397,24 @@ def test_provider_manager_runs_declared_generic_operation_through_gates(monkeypa
                 record_history=False,
             ))
         assert provider.operation_calls == []
+        from datetime import datetime, timedelta, timezone
+        model_registry.register(ModelRecord(
+            model_id=model.model_id, name=model.name, provider=provider.provider_name,
+            provider_type="private-runtime", status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(terrain_forecasting=True),
+            capability_evidence={"terrain_forecasting": "verified"},
+            capability_evidence_details={"terrain_forecasting": {
+                "source": "expired-review", "observed_at": datetime.now(timezone.utc) - timedelta(days=3),
+                "expires_at": datetime.now(timezone.utc) - timedelta(seconds=1),
+            }},
+        ))
+        with pytest.raises(ValueError, match="lacks current declared evidence"):
+            asyncio.run(manager.execute_operation(
+                provider_name=provider.provider_name, model=model.model_id,
+                operation="terrain_forecasting", input_payload={"start": "lake"},
+                record_history=False,
+            ))
+        assert provider.operation_calls == []
         model_registry.register(model)
         result = asyncio.run(manager.execute_operation(
             provider_name=provider.provider_name, model=model.model_id,

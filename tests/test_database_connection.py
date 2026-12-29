@@ -91,6 +91,9 @@ def test_model_schema_upgrade_only_adds_missing_nullable_columns():
             connection.exec_driver_sql(
                 "CREATE TABLE models (id INTEGER PRIMARY KEY, model_id TEXT)"
             )
+            connection.exec_driver_sql(
+                "INSERT INTO models (id, model_id) VALUES (1, 'legacy:retained-model')"
+            )
 
         upgrade_model_record_schema(engine)
         upgrade_model_record_schema(engine)
@@ -104,6 +107,11 @@ def test_model_schema_upgrade_only_adds_missing_nullable_columns():
         assert "api_endpoint" in columns
         assert "cost_per_million_input_tokens" in columns
         assert "cost_per_million_output_tokens" in columns
+        assert "capability_evidence_metadata" in columns
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT model_id, capability_evidence_metadata FROM models WHERE id=1"
+            ).one() == ("legacy:retained-model", "{}")
         assert columns["api_endpoint"]["nullable"] is True
         assert columns["cost_per_million_input_tokens"]["nullable"] is True
         assert columns["cost_per_million_output_tokens"]["nullable"] is True

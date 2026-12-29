@@ -707,7 +707,7 @@ class ArtifactDispatchService:
             raise ArtifactDispatchError("Model provider has no registered execution adapter.")
         if output_kind == "embedding":
             if (input_kinds != ["text"] or not model.capabilities.embeddings
-                    or model.capability_evidence.get("embeddings", "declared") not in {"declared", "verified"}
+                    or model.capability_evidence_status("embeddings") not in {"declared", "verified"}
                     or "embeddings" not in provider.adapter_contract().get("operations", [])):
                 raise ArtifactDispatchError("Embedding generation requires one text input and declared embedding support.")
         if "video" in input_kinds:
@@ -719,7 +719,7 @@ class ArtifactDispatchService:
             if output_kind == "audio" and (output_format not in SPEECH_FORMATS or not voice or not voice.strip()):
                 raise ArtifactDispatchError("Speech generation requires a supported output format and explicit voice.")
             if (not getattr(model.capabilities, operation, False)
-                    or model.capability_evidence.get(operation, "declared") not in {"declared", "verified"}
+                    or model.capability_evidence_status(operation) not in {"declared", "verified"}
                     or operation not in provider.adapter_contract().get("operations", [])):
                 raise ArtifactDispatchError(f"Model and provider must declare {operation}.")
         elif voice is not None:
@@ -727,12 +727,12 @@ class ArtifactDispatchService:
         if "audio" in input_kinds:
             if input_kinds != ["audio"] or output_kind != "text":
                 raise ArtifactDispatchError("Audio transcription requires a single audio input and text output.")
-            if not model.capabilities.audio or model.capability_evidence.get("audio", "declared") not in {"declared", "verified"}:
+            if not model.capabilities.audio or model.capability_evidence_status("audio") not in {"declared", "verified"}:
                 raise ArtifactDispatchError("Audio transcription requires a declared or verified audio capability.")
             if "audio_transcription" not in provider.adapter_contract().get("operations", []):
                 raise ArtifactDispatchError("Model provider adapter does not implement audio transcription.")
         if "image" in input_kinds:
-            if not model.capabilities.vision or model.capability_evidence.get("vision", "declared") not in {"declared", "verified"}:
+            if not model.capabilities.vision or model.capability_evidence_status("vision") not in {"declared", "verified"}:
                 raise ArtifactDispatchError("Image input requires a declared or verified vision capability.")
             if not provider.adapter_contract().get("image_input"):
                 raise ArtifactDispatchError("Model provider adapter does not implement image input.")

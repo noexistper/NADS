@@ -126,7 +126,6 @@ class ModelEvaluator:
     ) -> dict[str, Any]:
 
         registered = model.capabilities.model_dump()
-        declared_evidence = model.capability_evidence or {}
         tags = self._normalise_tags(model)
 
         evaluated = {}
@@ -145,15 +144,17 @@ class ModelEvaluator:
 
             registered_value = registered.get(capability, False)
 
-            source_status = str(
-                declared_evidence.get(capability, "")
-            ).strip().lower()
+            source_status = model.capability_evidence_status(capability, default="unknown")
 
             matching_tags = sorted(
                 tags.intersection(recognised_tags)
             )
 
-            if registered_value is True and source_status == "verified":
+            if registered_value is True and source_status == "expired":
+                status = "unknown"
+                source = "expired_capability_evidence"
+
+            elif registered_value is True and source_status == "verified":
 
                 status = "verified"
                 source = "provider_or_runtime_verification"
@@ -194,10 +195,13 @@ class ModelEvaluator:
         for capability, registered_value in registered.items():
             if capability in self.CAPABILITY_TAGS:
                 continue
-            source_status = str(declared_evidence.get(capability, "")).strip().lower()
-            if registered_value is True and source_status == "verified":
+            source_status = model.capability_evidence_status(capability)
+            if registered_value is True and source_status == "expired":
+                status, source = "unknown", "expired_capability_evidence"
+                unknown.append(capability)
+            elif registered_value is True and source_status == "verified":
                 status, source = "verified", "provider_or_runtime_verification"
-            elif registered_value is True and source_status in {"", "declared"}:
+            elif registered_value is True and source_status == "declared":
                 status, source = "declared", "registered_provider_metadata"
             elif registered_value is True and source_status == "inferred":
                 status, source = "inferred", "registered_inference"

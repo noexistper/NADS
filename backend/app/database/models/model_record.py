@@ -89,6 +89,12 @@ class StoredModel(Base):
         nullable=False,
     )
 
+    capability_evidence_metadata: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="{}",
+    )
+
     tags: Mapped[str] = mapped_column(
         Text,
         nullable=False,

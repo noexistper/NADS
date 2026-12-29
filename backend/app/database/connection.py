@@ -266,6 +266,7 @@ def upgrade_model_record_schema(target_engine):
         "api_endpoint": "VARCHAR(2048)",
         "cost_per_million_input_tokens": "FLOAT",
         "cost_per_million_output_tokens": "FLOAT",
+        "capability_evidence_metadata": "TEXT NOT NULL DEFAULT '{}'",
     }
 
     with target_engine.begin() as connection:

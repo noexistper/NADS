@@ -1,5 +1,7 @@
 
 from enum import Enum
+from datetime import datetime, timezone
+import re
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -50,6 +52,29 @@ class ModelMetadata(BaseModel):
     output_contracts: list[IOFormatContract] = Field(default_factory=list)
 
 
+class CapabilityEvidenceDetail(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    source: str = Field(min_length=1, max_length=160)
+    observed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime | None = None
+
+    @field_validator("source")
+    @classmethod
+    def validate_source_label(cls, value):
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}", value):
+            raise ValueError("Capability evidence source must be a bounded provenance label.")
+        return value
+
+    @field_validator("observed_at", "expires_at")
+    @classmethod
+    def require_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Capability evidence timestamps must include a timezone.")
+        return value
+
+
 class ModelRecord(BaseModel):
     model_id: str
     name: str
@@ -79,6 +104,7 @@ class ModelRecord(BaseModel):
     capability_evidence: dict[str, str] = Field(
         default_factory=dict
     )
+    capability_evidence_details: dict[str, CapabilityEvidenceDetail] = Field(default_factory=dict)
 
     api_endpoint: Optional[str] = None
 
@@ -86,6 +112,18 @@ class ModelRecord(BaseModel):
     cost_per_million_output_tokens: Optional[float] = None
 
     tags: list[str] = Field(default_factory=list)
+
+    def capability_evidence_status(self, capability: str, default: str = "declared",
+                                   now: datetime | None = None) -> str:
+        status = self.capability_evidence.get(capability, default)
+        if status not in {"declared", "inferred", "verified"}:
+            return "unknown"
+        detail = self.capability_evidence_details.get(capability)
+        if detail is not None and detail.expires_at is not None:
+            moment = now or datetime.now(timezone.utc)
+            if moment >= detail.expires_at:
+                return "expired"
+        return status
 
 
 class CustomModelRegistration(BaseModel):

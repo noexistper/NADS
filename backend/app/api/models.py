@@ -1,8 +1,9 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from datetime import datetime, timezone
+import re
 from typing import Literal
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.providers.ollama import OllamaProvider
 from app.database.model_repository import model_repository
@@ -16,6 +17,7 @@ from app.providers import provider_manager
 from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.schemas.model import (
     CustomModelRegistration,
+    CapabilityEvidenceDetail,
     ModelRecord,
     ModelMetadata,
     ModelStatus,
@@ -37,6 +39,27 @@ class ModelPricingUpdateRequest(BaseModel):
     currency: Literal["USD"] = "USD"
     input_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
     output_cost_per_million_tokens: float | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class CapabilityEvidenceUpdateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    model_id: str = Field(min_length=1, max_length=512)
+    status: Literal["declared", "inferred"]
+    source: str = Field(min_length=1, max_length=160)
+    expires_at: datetime | None = None
+
+    @field_validator("source")
+    @classmethod
+    def trim_source(cls, value):
+        return value.strip()
+
+    @field_validator("expires_at")
+    @classmethod
+    def require_timezone(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Capability evidence expiry must include a timezone.")
+        return value
 
 
 class ModelSelectionPolicyUpdateRequest(BaseModel):
@@ -205,6 +228,11 @@ async def register_custom_model(request: CustomModelRegistration):
             for name, enabled in request.capabilities.model_dump().items()
             if enabled is True
         },
+        capability_evidence_details={
+            name: {"source": "operator_custom_model_registration", "observed_at": datetime.now(timezone.utc)}
+            for name, enabled in request.capabilities.model_dump().items()
+            if enabled is True
+        },
         metadata=ModelMetadata(
             input_formats=request.input_formats,
             output_formats=request.output_formats,
@@ -220,6 +248,47 @@ async def register_custom_model(request: CustomModelRegistration):
     model_registry.register(model)
 
     return model.model_dump(mode="json")
+
+
+@router.put("/capabilities/{capability}/evidence", dependencies=[Depends(require_operator)])
+def update_capability_evidence(capability: str, request: CapabilityEvidenceUpdateRequest):
+    model_id = request.model_id
+    capability = capability.strip().lower().replace("-", "_")
+    if not re.fullmatch(r"[a-z][a-z0-9_.]{0,79}", capability):
+        raise HTTPException(status_code=422, detail="Capability identity must be a bounded open-vocabulary label.")
+    stored = model_repository.get(model_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"Model not found: {model_id}")
+    try:
+        model = ModelRecord.model_validate(stored)
+    except Exception as error:
+        raise HTTPException(status_code=409, detail="Stored model record is invalid.") from error
+    previous = {
+        "enabled": model.capabilities.model_dump().get(capability, False),
+        "evidence": model.capability_evidence.get(capability),
+        "details": model.capability_evidence_details.get(capability),
+    }
+    setattr(model.capabilities, capability, True)
+    model.capability_evidence[capability] = request.status
+    model.capability_evidence_details[capability] = CapabilityEvidenceDetail(
+        source=request.source.strip(),
+        observed_at=datetime.now(timezone.utc),
+        expires_at=request.expires_at,
+    )
+    model_repository.save_many([model])
+    model_registry.register(model)
+    model_change_repository.save_many([{
+        "model_id": model.model_id, "provider": model.provider,
+        "change_type": "capability_evidence_updated",
+        "previous_value": str(previous),
+        "new_value": f"{request.status}; source={request.source.strip()}; expires_at={request.expires_at}",
+        "description": "Operator updated open-vocabulary capability evidence and its expiry boundary.",
+    }])
+    return {
+        "model_id": model.model_id, "capability": capability,
+        "enabled": True, "evidence": model.capability_evidence_status(capability),
+        "details": model.capability_evidence_details[capability].model_dump(mode="json"),
+    }
 
 
 @router.get("/custom/retired", dependencies=[Depends(require_operator)])
@@ -404,13 +473,13 @@ async def get_model_lifecycle(
             state = "provider_support_only_model_evidence_unknown"
         elif not getattr(model.capabilities, capability, False):
             state = "model_capability_unavailable"
-        elif model.capability_evidence.get(capability, "declared") not in {"declared", "verified"}:
+        elif model.capability_evidence_status(capability) not in {"declared", "verified"}:
             state = "model_capability_unverified"
         else:
             state = "model_capability_confirmed"
         operation_readiness[supported_operation] = {
             "state": state, "required_capability": capability,
-            "capability_evidence": model.capability_evidence.get(capability) if capability else None,
+            "capability_evidence": model.capability_evidence_status(capability) if capability else None,
         }
     requested_operation_readiness = None
     if requested_operation is not None:
@@ -430,14 +499,14 @@ async def get_model_lifecycle(
                 operation_state = "provider_supported_model_capability_not_required"
             elif not bool(getattr(model.capabilities, required_capability, False)):
                 operation_state = "model_capability_unavailable"
-            elif model.capability_evidence.get(required_capability, "declared") not in {"declared", "verified"}:
+            elif model.capability_evidence_status(required_capability) not in {"declared", "verified"}:
                 operation_state = "model_capability_unverified"
             else:
                 operation_state = "model_capability_confirmed"
             requested_operation_readiness = {
                 "operation": requested_operation, "state": operation_state,
                 "required_capability": required_capability,
-                "capability_evidence": model.capability_evidence.get(required_capability)
+                "capability_evidence": model.capability_evidence_status(required_capability)
                 if required_capability else None,
             }
     resource_state = {"state": "not_assessed", "reason": "Resource admission is evaluated when a task is scheduled."}

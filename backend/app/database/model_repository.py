@@ -72,6 +72,7 @@ class ModelRepository:
                     "metadata_json": json.dumps(data["metadata"]),
                     "provider_metadata": json.dumps(data["provider_metadata"]),
                     "capability_evidence": json.dumps(data["capability_evidence"]),
+                    "capability_evidence_metadata": json.dumps(data["capability_evidence_details"]),
                     "tags": json.dumps(data["tags"]),
                     "api_endpoint": data["api_endpoint"],
                     "cost_per_million_input_tokens": data[
@@ -310,6 +311,7 @@ class ModelRepository:
             "metadata": json.loads(record.metadata_json),
             "provider_metadata": json.loads(record.provider_metadata),
             "capability_evidence": json.loads(record.capability_evidence),
+            "capability_evidence_details": json.loads(record.capability_evidence_metadata or "{}"),
             "tags": json.loads(record.tags),
             "api_endpoint": record.api_endpoint,
             "cost_per_million_input_tokens": (

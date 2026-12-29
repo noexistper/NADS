@@ -1,5 +1,6 @@
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from app.schemas.model import (
@@ -246,6 +247,10 @@ class UniversalModelNormalizer:
             metadata=metadata,
             provider_metadata=provider_metadata,
             capability_evidence=evidence,
+            capability_evidence_details={
+                name: {"source": "provider_discovery", "observed_at": datetime.now(timezone.utc)}
+                for name in evidence
+            },
             api_endpoint=item.get("api_endpoint"),
             cost_per_million_input_tokens=item.get(
                 "cost_per_million_input_tokens"

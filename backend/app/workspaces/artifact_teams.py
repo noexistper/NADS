@@ -120,7 +120,9 @@ async def recommend_team(goal, service, benchmarks):
             quality, delay = stats.get("average_score_percent"), stats.get("average_duration_ms")
             price = (model.cost_per_million_input_tokens, model.cost_per_million_output_tokens)
             cost = 0 if local else sum(price) if None not in price else None
-            evidence = {name: model.capability_evidence.get(name, "declared") for name in stage.capabilities}
+            evidence = {name: model.capability_evidence_status(name) for name in stage.capabilities}
+            if any(status not in {"declared", "verified"} for status in evidence.values()):
+                continue
             rank = (preferred.index(mid) if mid in preferred else len(preferred), availability is not True,
                     -quality if quality is not None else 1, -list(evidence.values()).count("verified"),
                     not resource.get("loaded"), cost is None, cost or 0, delay is None, delay or 0, mid)
