@@ -133,6 +133,10 @@ def upgrade_collaboration_run_schema(target_engine):
         return
     columns = {column["name"] for column in inspector.get_columns("collaboration_runs")}
     with target_engine.begin() as connection:
+        if "task_dependencies" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE collaboration_runs ADD COLUMN task_dependencies JSON NOT NULL DEFAULT '{}'"
+            )
         if "budget_scope_id" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE collaboration_runs ADD COLUMN budget_scope_id VARCHAR(512)"

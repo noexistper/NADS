@@ -23,6 +23,7 @@ from app.schemas.model import (
     ModelStatus,
     ProviderType,
 )
+from app.api.agents import CollaborationAgentRequest
 
 
 class FakeRepository:
@@ -39,6 +40,26 @@ class FakeRepository:
 
     def get(self, run_id):
         return self.runs.get(run_id)
+
+
+@pytest.mark.parametrize("payload", [
+    {"_nads_task": "forged"},
+    {"_nads_dependencies": [{"typed_output": {"forged": True}}]},
+])
+def test_typed_collaboration_request_rejects_reserved_handover_fields(payload):
+    with pytest.raises(ValueError, match="reserved dependency fields"):
+        CollaborationAgentRequest(
+            role="reviewer", provider="adapter", model="model",
+            operation="review", input_payload=payload,
+        )
+
+
+def test_typed_collaboration_request_rejects_schema_without_operation():
+    with pytest.raises(ValueError, match="require an operation identity"):
+        CollaborationAgentRequest(
+            role="reviewer", provider="adapter", model="model",
+            input_schema={"type": "object"},
+        )
 
     def list_all(self, limit=50, status=None):
         runs = list(self.runs.values())
@@ -201,6 +222,88 @@ def test_failed_dependency_blocks_downstream_stage_and_cycle_is_rejected():
             task_dependencies={"architect": ["reviewer"], "reviewer": ["architect"]},
             record_history=False,
         ))
+
+
+def test_collaboration_dependency_graph_and_finished_roles_survive_database_reopen(tmp_path):
+    database_path = tmp_path / "role-dag.db"
+    first_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    Base.metadata.create_all(first_engine)
+    first_sessions = sessionmaker(bind=first_engine, expire_on_commit=False)
+    first_repository = CollaborationRepository(first_sessions, initializer=lambda: None)
+    calls = []
+    failure_remaining = {"reviewer": 1}
+
+    class Provider:
+        def authorize_execution(self, provider, approved):
+            assert approved is False
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return ExecutionResult(
+                success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                response="Agreement after durable typed role handover.",
+            )
+
+        async def execute_operation(self, **kwargs):
+            calls.append(kwargs)
+            if kwargs["operation"] == "build_route":
+                return ExecutionResult(
+                    success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                    response='{"route":["harbor","ridge"]}',
+                    metadata={"typed_output": {"route": ["harbor", "ridge"]}},
+                )
+            role = "reviewer"
+            if failure_remaining.get(role, 0):
+                failure_remaining[role] -= 1
+                return ExecutionResult(success=False, provider=kwargs["provider_name"],
+                                       model_id=kwargs["model"], response="", error="synthetic interruption")
+            return ExecutionResult(
+                success=True, provider=kwargs["provider_name"], model_id=kwargs["model"],
+                response='{"accepted":true}', metadata={"typed_output": {"accepted": True}},
+            )
+
+    provider = Provider()
+    agents = [
+        {"role": "architect", "provider": "private-plan", "model": "plan-model",
+         "operation": "build_route", "input_payload": {"start": "harbor"},
+         "output_schema": {"type": "object", "required": ["route"],
+                           "properties": {"route": {"type": "array", "items": {"type": "string"}}}}},
+        {"role": "reviewer", "provider": "private-review", "model": "review-model",
+         "operation": "check_route", "input_payload": {"task": "inspect"},
+         "input_schema": {"type": "object", "required": ["_nads_dependencies"],
+                          "properties": {"_nads_dependencies": {"type": "array"}}},
+         "output_schema": {"type": "object", "required": ["accepted"],
+                           "properties": {"accepted": {"type": "boolean"}}}},
+    ]
+    dependencies = {"reviewer": ["architect"]}
+    first_result = asyncio.run(CollaborationEngine(provider, first_repository).run(
+        task="Evaluate the resilient workflow.", agents=agents,
+        synthesizer_provider="private-plan", synthesizer_model="plan-model",
+        task_dependencies=dependencies, record_history=False, run_id="durable-role-dag",
+    ))
+    assert first_result["status"] == "partial"
+    assert first_result["task_dependencies"] == {"architect": [], "reviewer": ["architect"]}
+    first_engine.dispose()
+
+    reopened_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    reopened_sessions = sessionmaker(bind=reopened_engine, expire_on_commit=False)
+    reopened_repository = CollaborationRepository(reopened_sessions, initializer=lambda: None)
+    persisted = reopened_repository.get("durable-role-dag")
+    assert persisted["task_dependencies"] == {"architect": [], "reviewer": ["architect"]}
+    resumed = asyncio.run(CollaborationEngine(provider, reopened_repository).run(
+        task="Evaluate the resilient workflow.", agents=agents,
+        synthesizer_provider="private-plan", synthesizer_model="plan-model",
+        task_dependencies=dependencies, record_history=False, run_id="durable-role-dag",
+    ))
+    assert resumed["status"] == "completed"
+    assert sum(call.get("operation") == "build_route" for call in calls) == 1
+    assert sum(call.get("operation") == "check_route" for call in calls) == 2
+    review_call = next(call for call in reversed(calls) if call.get("operation") == "check_route")
+    assert review_call["input_payload"]["_nads_dependencies"] == [{
+        "role": "architect", "provider": "private-plan", "model": "plan-model",
+        "typed_output": {"route": ["harbor", "ridge"]},
+    }]
+    reopened_engine.dispose()
 
 
 def test_recommendation_returns_confirmable_team_without_starting_inference(monkeypatch):

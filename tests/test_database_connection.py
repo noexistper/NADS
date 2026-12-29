@@ -141,13 +141,14 @@ def test_collaboration_project_and_owner_migration_is_additive_and_idempotent():
         upgrade_collaboration_run_schema(engine)
         with engine.connect() as connection:
             row = connection.exec_driver_sql(
-                "SELECT run_id, budget_scope_id, owner_id FROM collaboration_runs WHERE run_id = 'run-a'"
+                "SELECT run_id, budget_scope_id, owner_id, task_dependencies "
+                "FROM collaboration_runs WHERE run_id = 'run-a'"
             ).one()
-        assert row == ("run-a", None, None)
+        assert row == ("run-a", None, None, "{}")
         columns = {
             column["name"] for column in inspect(engine).get_columns("collaboration_runs")
         }
-        assert {"budget_scope_id", "owner_id"} <= columns
+        assert {"budget_scope_id", "owner_id", "task_dependencies"} <= columns
     finally:
         engine.dispose()
 

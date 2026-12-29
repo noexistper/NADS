@@ -36,6 +36,7 @@ class CollaborationRepository:
             owner_id=run.get("owner_id") or get_current_principal_id(),
             agent_count=run["agent_count"],
             agents=run["agents"],
+            task_dependencies=run.get("task_dependencies") or {},
             results=run.get("results", []),
             synthesis=run.get("synthesis"),
             started_at=run["started_at"],
@@ -49,7 +50,7 @@ class CollaborationRepository:
 
     def update(self, run_id: str, **updates: Any) -> dict[str, Any] | None:
         self._ensure_database()
-        allowed = {"status", "agents", "results", "synthesis", "completed_at"}
+        allowed = {"status", "agents", "task_dependencies", "results", "synthesis", "completed_at"}
         unknown = set(updates) - allowed
         if unknown:
             raise ValueError(f"Unsupported collaboration fields: {sorted(unknown)}")
@@ -134,6 +135,7 @@ class CollaborationRepository:
             "budget_scope_id": record.budget_scope_id,
             "agent_count": record.agent_count,
             "agents": record.agents,
+            "task_dependencies": record.task_dependencies or {},
             "results": record.results,
             "synthesis": record.synthesis,
             "started_at": record.started_at,

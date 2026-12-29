@@ -1,4 +1,5 @@
-from typing import Annotated, Literal
+import json
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
@@ -17,6 +18,7 @@ from app.providers.provider_manager import ProviderExecutionNotAuthorized
 from app.security.api_key import get_current_principal_id, require_api_key, require_operator
 from app.database.model_selection_policy_repository import model_selection_policy_repository
 from app.schemas.model import ModelRecord
+from app.workspaces.artifact_dispatch import ArtifactDispatchService
 
 
 AgentRole = Annotated[str, Field(min_length=1, max_length=100)]
@@ -36,6 +38,35 @@ class CollaborationAgentRequest(BaseModel):
     role: str = Field(min_length=1, max_length=100)
     provider: str = Field(min_length=1, max_length=100)
     model: str = Field(min_length=1, max_length=512)
+    operation: str | None = Field(default=None, min_length=1, max_length=100,
+                                  pattern=r"^[A-Za-z][A-Za-z0-9_.:-]*$")
+    input_payload: dict[str, Any] | None = None
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def validate_operation_contract(self):
+        if self.operation is None and any(
+            item is not None for item in (self.input_payload, self.input_schema, self.output_schema)
+        ):
+            raise ValueError("Typed operation input and schemas require an operation identity.")
+        if self.operation is not None and self.input_payload is None:
+            raise ValueError("A typed operation requires an input JSON object.")
+        if self.input_payload is not None:
+            if {"_nads_task", "_nads_dependencies"}.intersection(self.input_payload):
+                raise ValueError("Typed collaboration input cannot set reserved dependency fields.")
+            try:
+                size = len(json.dumps(self.input_payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            except (TypeError, ValueError, RecursionError) as error:
+                raise ValueError("Typed operation input must contain finite JSON data.") from error
+            if size > 1_000_000:
+                raise ValueError("Typed operation input exceeds the 1 MB limit.")
+        try:
+            ArtifactDispatchService._validate_json_schema_definition(self.input_schema, "Collaboration operation input")
+            ArtifactDispatchService._validate_json_schema_definition(self.output_schema, "Collaboration operation output")
+        except ValueError as error:
+            raise ValueError(str(error)) from error
+        return self
 
 
 class CollaborationRequest(BaseModel):
@@ -233,7 +264,7 @@ def prepare_collaboration(request: CollaborationRequest) -> dict:
                 status_code=422,
                 detail="agent_roles can only be supplied when agents are selected automatically.",
             )
-        agent_specs = [agent.model_dump() for agent in request.agents]
+        agent_specs = [agent.model_dump(exclude_none=True) for agent in request.agents]
 
     try:
         task_dependencies = CollaborationEngine._validate_dependencies(
