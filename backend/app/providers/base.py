@@ -53,7 +53,12 @@ class BaseProvider(ABC):
 
     def adapter_contract(self) -> dict[str, Any]:
         """Describe adapter interfaces without asserting model support."""
-        operations = set(self.adapter_operations)
+        generic_dispatch_implemented = (
+            getattr(type(self), "execute_operation", None)
+            is not getattr(BaseProvider, "execute_operation", None)
+        )
+        declared_generic_operations = set(self.adapter_operations)
+        operations = set(declared_generic_operations if generic_dispatch_implemented else ())
         feature_methods = {
             "image_input": ("generate", self.supports_image_input),
             "streaming": ("stream_generate", self.supports_streaming),
@@ -85,6 +90,8 @@ class BaseProvider(ABC):
             if implementation is not None and implementation is not base_implementation:
                 operations.add(operation)
         capability_requirements = {}
+        if declared_generic_operations and not generic_dispatch_implemented:
+            warnings.append("adapter_operations were declared but execute_operation is not implemented")
         for operation, capability in self.operation_capability_requirements.items():
             if (not isinstance(operation, str) or not operation or len(operation) > 100
                     or (capability is not None and (
@@ -101,6 +108,7 @@ class BaseProvider(ABC):
             "protocol": self.provider_protocol,
             "operations": sorted(operations),
             "operation_capability_requirements": capability_requirements,
+            "generic_operations": sorted(declared_generic_operations if generic_dispatch_implemented else ()),
             **feature_support,
             "contract_warnings": warnings,
         }
@@ -199,6 +207,18 @@ class BaseProvider(ABC):
         """Generate video from text when the provider supports that task."""
         raise NotImplementedError(
             f"Provider {self.provider_name} does not support video generation."
+        )
+
+    async def execute_operation(
+        self, model: str, operation: str, input_payload: dict[str, Any], **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Execute a provider-declared open-vocabulary JSON operation.
+
+        Custom operations are available only when the adapter declares the
+        operation in ``adapter_operations`` and overrides this method.
+        """
+        raise NotImplementedError(
+            f"Provider {self.provider_name} does not implement generic operation dispatch."
         )
 
     def get_provider_info(self) -> dict[str, Any]:

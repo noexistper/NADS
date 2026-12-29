@@ -63,6 +63,33 @@ class EmbeddingRequest(BaseModel):
     budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
 
 
+class ProviderOperationRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=512)
+    operation: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z][A-Za-z0-9_.:-]*$")
+    input_payload: dict[str, Any]
+    options: dict[str, Any] | None = None
+    max_output_tokens: int = Field(default=2048, ge=1, le=12000)
+    record_history: bool = True
+    paid_execution_authorized: bool = False
+    budget_scope_id: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def validate_payload_bounds(self):
+        for label, payload, maximum in (
+            ("input", self.input_payload, 1_000_000), ("options", self.options or {}, 65_536),
+        ):
+            try:
+                size = len(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            except (TypeError, ValueError, RecursionError) as error:
+                raise ValueError(f"Generic operation {label} must contain finite JSON data.") from error
+            if size > maximum:
+                raise ValueError(f"Generic operation {label} exceeds its {maximum}-byte limit.")
+        return self
+
+
 class ImageAnalysisRequest(BaseModel):
     model_config = {"str_strip_whitespace": True}
 
@@ -272,6 +299,30 @@ async def generate_execution(request: ExecutionRequest):
             status_code=404,
             detail=str(error),
         ) from error
+
+
+@router.post(
+    "/operation",
+    response_model=ExecutionResult,
+    dependencies=[Depends(require_operator)],
+)
+async def execute_provider_operation(request: ProviderOperationRequest):
+    try:
+        return await provider_manager.execute_operation(
+            provider_name=request.provider,
+            model=request.model,
+            operation=request.operation,
+            input_payload=request.input_payload,
+            options=request.options,
+            max_output_tokens=request.max_output_tokens,
+            record_history=request.record_history,
+            paid_execution_authorized=request.paid_execution_authorized,
+            **({"budget_scope_id": request.budget_scope_id} if request.budget_scope_id else {}),
+        )
+    except ProviderExecutionNotAuthorized as error:
+        raise HTTPException(status_code=error.http_status_code, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.post("/stream", dependencies=[Depends(require_operator)])

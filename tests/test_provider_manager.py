@@ -284,6 +284,9 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
         async def stream_generate(self, model, prompt, **kwargs):
             yield {"delta": "synthetic"}
 
+        async def execute_operation(self, model, operation, input_payload, **kwargs):
+            return {"output": {"trajectory": [input_payload["x"], input_payload["x"] + 1]}}
+
     adapter = SyntheticAdapter()
     contract = adapter.adapter_contract()
 
@@ -297,9 +300,143 @@ def test_adapter_contract_exposes_unlisted_protocol_operations_without_secrets()
         "generation": None, "trajectory_forecasting": "terrain_forecasting",
         "embeddings": "vector_encoding_v2",
     }
+    assert contract["generic_operations"] == ["trajectory_forecasting"]
     assert contract["contract_warnings"] == []
     assert "api_key" not in contract
     assert "token" not in contract
+
+
+def test_undeployable_open_operation_is_not_advertised_by_adapter_contract():
+    class DeclarationOnly(BaseProvider):
+        provider_name = "private-declaration-only"
+        provider_protocol = "future-wire-v9"
+        adapter_operations = ("hazard_projection_v9",)
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+    contract = DeclarationOnly().adapter_contract()
+    assert "hazard_projection_v9" not in contract["operations"]
+    assert contract["generic_operations"] == []
+    assert "execute_operation is not implemented" in contract["contract_warnings"][0]
+
+
+def test_provider_manager_runs_declared_generic_operation_through_gates(monkeypatch):
+    class OperationProvider(BaseProvider):
+        provider_name = "private-terrain-gateway-r37"
+        provider_protocol = "terrain-wire-r37"
+        adapter_operations = ("terrain_forecasting",)
+        operation_capability_requirements = {"generation": None, "terrain_forecasting": "terrain_forecasting"}
+
+        def __init__(self):
+            self.operation_calls = []
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+        async def execute_operation(self, model, operation, input_payload, **kwargs):
+            self.operation_calls.append(operation)
+            return {
+                "output": {"route": [input_payload["start"], "ridge", "shelter"]},
+                "usage": {"input_tokens": 17, "output_tokens": 6},
+                "provider_metadata": {"request_id": "route-17", "api_key": "hidden"},
+            }
+
+    provider = OperationProvider()
+    model = ModelRecord(
+        model_id="private-terrain-gateway-r37:model-a", name="Private Route Model",
+        provider=provider.provider_name, provider_type="private-runtime",
+        status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(terrain_forecasting=True),
+        capability_evidence={"terrain_forecasting": "verified"},
+    )
+    previous = model_registry.get(model.model_id)
+    model_registry.register(model)
+    manager = ProviderManager()
+    manager.register(provider)
+    monkeypatch.setattr(manager, "authorize_scope", lambda *args: None)
+    monkeypatch.setattr(manager, "_require_execution_authorization", lambda *args, **kwargs: None)
+    monkeypatch.setattr(manager, "_require_paid_policy", lambda *args: None)
+    async def allow_rate(*args):
+        return None
+    async def available(*args):
+        return True
+    async def begin(*args, **kwargs):
+        return "fake-admission"
+    monkeypatch.setattr(manager, "_admit_provider_rate_limit", allow_rate)
+    monkeypatch.setattr(manager, "_probe_availability", available)
+    monkeypatch.setattr(manager, "_begin_provider_call", begin)
+    monkeypatch.setattr(manager, "_end_provider_call", lambda admission: None)
+    monkeypatch.setattr(manager, "_reserve_paid_execution", lambda *args, **kwargs: None)
+    monkeypatch.setattr(manager, "_settle_paid_execution", lambda *args: None)
+    monkeypatch.setattr(manager, "_record_minimal_usage", lambda *args: None)
+    monkeypatch.setattr(manager, "_record_execution", lambda *args, **kwargs: None)
+    try:
+        model_registry.register(ModelRecord(
+            model_id=model.model_id, name=model.name, provider=provider.provider_name,
+            provider_type="private-runtime", status=ModelStatus.AVAILABLE,
+            capabilities=ModelCapabilities(terrain_forecasting=True),
+            capability_evidence={"terrain_forecasting": "inferred"},
+        ))
+        with pytest.raises(ValueError, match="lacks current declared evidence"):
+            asyncio.run(manager.execute_operation(
+                provider_name=provider.provider_name, model=model.model_id,
+                operation="terrain_forecasting", input_payload={"start": "lake"},
+                record_history=False,
+            ))
+        assert provider.operation_calls == []
+        model_registry.register(model)
+        result = asyncio.run(manager.execute_operation(
+            provider_name=provider.provider_name, model=model.model_id,
+            operation="terrain_forecasting", input_payload={"start": "lake"},
+            record_history=False,
+        ))
+    finally:
+        model_registry.remove(model.model_id)
+        if previous is not None:
+            model_registry.register(previous)
+
+    assert result.success is True
+    assert result.metadata["typed_output"] == {"route": ["lake", "ridge", "shelter"]}
+    assert result.usage.prompt_tokens == 17
+    assert result.usage.completion_tokens == 6
+    assert result.metadata["provider_metadata"]["request_id"] == "route-17"
+    assert result.metadata["provider_metadata"]["api_key"] == "[redacted]"
+    assert provider.operation_calls == ["terrain_forecasting"]
+
+
+def test_provider_manager_rejects_unsupported_generic_operation_before_adapter_calls(monkeypatch):
+    class NoOperationProvider(BaseProvider):
+        provider_name = "private-no-operation-r38"
+
+        async def is_available(self):
+            raise AssertionError("Unsupported operation must be rejected before availability probe.")
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": "unused"}
+
+    manager = ProviderManager()
+    manager.register(NoOperationProvider())
+    with pytest.raises(ValueError, match="does not implement declared generic operation"):
+        asyncio.run(manager.execute_operation(
+            provider_name="private-no-operation-r38", model="private:model-r38",
+            operation="unknown_future_operation", input_payload={"value": 1},
+        ))
 
 
 def test_adapter_contract_does_not_report_unimplemented_feature_claims():

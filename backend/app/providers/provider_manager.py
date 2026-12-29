@@ -553,6 +553,126 @@ class ProviderManager:
                 "reservation_status": "settlement_error",
             }
 
+    async def execute_operation(
+        self,
+        provider_name: str,
+        model: str,
+        operation: str,
+        input_payload: dict[str, Any],
+        *,
+        max_output_tokens: int = 2048,
+        record_history: bool = True,
+        paid_execution_authorized: bool = False,
+        budget_scope_id: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> ExecutionResult:
+        """Run an explicitly declared provider-specific operation through central gates."""
+        if (not isinstance(operation, str) or not operation.strip() or len(operation) > 100
+                or any(ord(character) < 33 for character in operation)):
+            raise ValueError("Operation identity must be a bounded printable label.")
+        if not isinstance(input_payload, dict):
+            raise ValueError("Generic provider operations require a typed JSON object input.")
+        if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int) or not 1 <= max_output_tokens <= 12000:
+            raise ValueError("Generic operation output token limit must be between 1 and 12000.")
+        try:
+            prompt = json.dumps(input_payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError("Generic operation input must be finite JSON data.") from error
+        if len(prompt.encode("utf-8")) > 1_000_000:
+            raise ValueError("Generic operation input exceeds the 1 MB limit.")
+        if options is not None:
+            if not isinstance(options, dict):
+                raise ValueError("Generic operation options must be a JSON object.")
+            try:
+                options_size = len(json.dumps(options, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            except (TypeError, ValueError, RecursionError) as error:
+                raise ValueError("Generic operation options must contain finite JSON data.") from error
+            if options_size > 65536:
+                raise ValueError("Generic operation options exceed the 64 KB limit.")
+
+        provider = self.get_provider(provider_name)
+        if provider is None:
+            raise ValueError(f"Provider not registered: {provider_name}")
+        self._verify_extension(provider)
+        contract = provider.adapter_contract()
+        if operation not in contract.get("generic_operations", []):
+            raise ValueError(f"Provider does not implement declared generic operation: {operation}")
+        if type(provider).execute_operation is BaseProvider.execute_operation:
+            raise ValueError(f"Provider does not implement generic operation dispatch: {provider_name}")
+        capability = contract.get("operation_capability_requirements", {}).get(operation)
+        if capability is not None:
+            model_record = model_registry.get(model)
+            if (model_record is None or model_record.provider.casefold() != provider_name.casefold()
+                    or model_record.capabilities.model_dump().get(capability) is not True
+                    or model_record.capability_evidence.get(capability) not in {"declared", "verified"}):
+                raise ValueError("Registered model lacks current declared evidence for the requested operation.")
+
+        self.authorize_scope(provider, model, budget_scope_id)
+        self._require_execution_authorization(
+            provider, paid_execution_authorized, model=model, operation=operation,
+            budget_scope_id=budget_scope_id,
+        )
+        if getattr(provider, "execution_scope", "external") != "local":
+            self._require_paid_policy(provider, model, operation)
+        await self._admit_provider_rate_limit(provider, operation)
+        reservation_id = self._reserve_paid_execution(
+            provider, model, prompt, max_output_tokens, budget_scope_id=budget_scope_id,
+        )
+        started = time.perf_counter()
+        raw_result: dict[str, Any] = {}
+        try:
+            if not await self._probe_availability(provider):
+                raise ConnectionError(f"Provider unavailable: {provider_name}")
+            admission = await self._begin_provider_call(
+                provider, provider_name, model,
+                context_tokens=max(1, len(prompt) // 4 + max_output_tokens),
+                scope=budget_scope_id, operation=operation,
+            )
+            try:
+                raw_result = await provider.execute_operation(
+                    model=model, operation=operation, input_payload=input_payload,
+                    max_output_tokens=max_output_tokens, options=options,
+                )
+            finally:
+                self._end_provider_call(admission)
+            if not isinstance(raw_result, dict) or "output" not in raw_result:
+                raise ValueError("Provider operation returned no typed output.")
+            output_json = json.dumps(
+                raw_result["output"], ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+            )
+            if len(output_json.encode("utf-8")) > 10_000_000:
+                raise ValueError("Provider operation output exceeds the 10 MB limit.")
+            result = ExecutionResult(
+                success=True, provider=provider.provider_name,
+                model_id=raw_result.get("model", model), response=output_json,
+                finish_reason=self._normalize_finish_reason(raw_result),
+                usage=self._normalize_usage(raw_result),
+                execution_time_ms=(time.perf_counter() - started) * 1000,
+                metadata={
+                    "operation": operation,
+                    "typed_output": raw_result["output"],
+                    "provider_metadata": self._sanitize_provider_report(
+                        raw_result.get("provider_metadata", {}),
+                    ),
+                },
+            )
+        except Exception as error:
+            result = ExecutionResult(
+                success=False, provider=provider.provider_name, model_id=model,
+                response="", execution_time_ms=(time.perf_counter() - started) * 1000,
+                metadata={"operation": operation}, error=str(error),
+            )
+
+        self._apply_cost_metadata(result, provider, model, raw_result, paid_execution_authorized)
+        if budget_scope_id:
+            result.metadata["project_id"] = budget_scope_id
+        self._settle_paid_execution(reservation_id, result)
+        if record_history:
+            self._record_execution(result=result, prompt=f"[{operation}] {prompt}")
+        else:
+            self._record_minimal_usage(result, operation)
+        return result
+
     async def stream_generate(
         self,
         provider_name: str,

@@ -101,6 +101,61 @@ def test_execution_api_forwards_generation_and_history_options(monkeypatch):
     ]
 
 
+def test_generic_provider_operation_api_forwards_dynamic_operation_and_authorization(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    calls = []
+
+    async def fake_execute(**kwargs):
+        calls.append(kwargs)
+        return ExecutionResult(
+            provider=kwargs["provider_name"], model_id=kwargs["model"],
+            response='{"route":["ridge","shelter"]}',
+            metadata={"operation": kwargs["operation"], "typed_output": {"route": ["ridge", "shelter"]}},
+        )
+
+    monkeypatch.setattr(execution_api.provider_manager, "execute_operation", fake_execute)
+    response = create_client().post(
+        "/api/v1/executions/operation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "private-terrain-runtime-r51",
+            "model": "private-terrain-runtime-r51:survey-r51",
+            "operation": "terrain_forecasting_v5",
+            "input_payload": {"start": {"lat": 1.0, "lon": 2.0}},
+            "record_history": False,
+            "paid_execution_authorized": True,
+            "budget_scope_id": "project-general-workflow-r51",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["metadata"]["typed_output"] == {"route": ["ridge", "shelter"]}
+    assert calls == [{
+        "provider_name": "private-terrain-runtime-r51",
+        "model": "private-terrain-runtime-r51:survey-r51",
+        "operation": "terrain_forecasting_v5",
+        "input_payload": {"start": {"lat": 1.0, "lon": 2.0}},
+        "options": None,
+        "max_output_tokens": 2048,
+        "record_history": False,
+        "paid_execution_authorized": True,
+        "budget_scope_id": "project-general-workflow-r51",
+    }]
+
+
+def test_generic_provider_operation_api_rejects_invalid_operation_labels(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    response = create_client().post(
+        "/api/v1/executions/operation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "private-runtime", "model": "private:model", "operation": "shell;touch",
+            "input_payload": {},
+        },
+    )
+    assert response.status_code == 422
+
+
 def test_embedding_api_forwards_bounded_inputs_and_history_control(monkeypatch):
     monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
     calls = []

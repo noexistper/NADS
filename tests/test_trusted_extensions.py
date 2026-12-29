@@ -2,6 +2,7 @@ import importlib
 import hashlib
 from pathlib import Path
 import sys
+import pytest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -120,6 +121,62 @@ def test_provider_activation_matches_trusted_manifest_and_live_approval(monkeypa
         assert "revoked" in str(error)
     else:
         raise AssertionError("Revocation must fail closed before provider dispatch.")
+
+
+def test_trusted_generic_protocol_operation_requires_exact_manifest_and_revocation(monkeypatch):
+    source_path = Path(__file__).resolve()
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    state = {
+        "state": "trusted", "kind": "external_agent", "package_sha256": digest,
+        "provider_name": "private-hazard-agent-r57", "protocol": "hazard-wire-r57",
+        "operations": ["generation", "hazard_projection_v2"],
+    }
+
+    class Repository:
+        def get(self, extension_id):
+            return dict(state)
+
+    class FutureAgent(BaseProvider):
+        provider_name = "private-hazard-agent-r57"
+        provider_protocol = "hazard-wire-r57"
+        adapter_operations = ("hazard_projection_v2",)
+
+        def __init__(self):
+            self.calls = []
+
+        async def is_available(self):
+            return True
+
+        async def discover_models(self):
+            return []
+
+        async def generate(self, model, prompt, **kwargs):
+            return {"response": prompt}
+
+        async def execute_operation(self, model, operation, input_payload, **kwargs):
+            self.calls.append(operation)
+            return {"output": {"zones": [input_payload["area"]]}}
+
+    monkeypatch.setattr(provider_manager_module, "trusted_extension_repository", Repository())
+    provider = FutureAgent()
+    manager = ProviderManager()
+    state["operations"] = ["generation"]
+    try:
+        manager.register_trusted_extension("private-hazard-extension-r57", provider, str(source_path))
+    except ValueError as error:
+        assert "operations do not match" in str(error)
+    else:
+        raise AssertionError("The trusted manifest must describe every executable operation exactly.")
+
+    state["operations"] = ["generation", "hazard_projection_v2"]
+    manager.register_trusted_extension("private-hazard-extension-r57", provider, str(source_path))
+    state["state"] = "revoked"
+    with pytest.raises(ProviderExecutionNotAuthorized, match="revoked"):
+        asyncio.run(manager.execute_operation(
+            provider_name=provider.provider_name, model="private-hazard-agent-r57:model-r57",
+            operation="hazard_projection_v2", input_payload={"area": "north-sector"},
+        ))
+    assert provider.calls == []
 
 
 def test_revoked_external_agent_is_blocked_before_discovery_callbacks(monkeypatch):
