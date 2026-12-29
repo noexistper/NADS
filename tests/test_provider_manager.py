@@ -674,6 +674,50 @@ def test_provider_reports_are_capability_gated_and_redacted():
     assert limits["report"] == {"remaining_requests": 7, "reset_after_seconds": 30}
 
 
+def test_all_declared_provider_report_families_dispatch_through_generic_contract():
+    class CompleteReportingAdapter(BaseProvider):
+        provider_name = "unseen-reporting-protocol-r62"
+        provider_protocol = "generic-report-wire-r62"
+        supports_resource_reporting = True
+        supports_usage_reporting = True
+        supports_pricing_reporting = True
+        supports_rate_limit_reporting = True
+
+        async def is_available(self): return True
+        async def discover_models(self): return []
+        async def generate(self, model, prompt, **kwargs): return {"response": "unused"}
+        async def get_resource_report(self):
+            return {"capacity": {"free_units": 7}, "credential": "private-resource-secret"}
+        async def get_usage_report(self):
+            return {"total_tokens": 19, "credential": "private-usage-secret"}
+        async def get_pricing_report(self):
+            return {"currency": "USD", "input_per_million": 1.25, "credential": "private-price-secret"}
+        async def get_rate_limit_report(self):
+            return {"remaining_requests": 5, "reset_after_seconds": 12,
+                    "credential": "private-quota-secret"}
+
+    manager = ProviderManager()
+    adapter = CompleteReportingAdapter()
+    manager.register(adapter)
+    contract = adapter.adapter_contract()
+    assert all(contract[field] for field in (
+        "resource_reporting", "usage_reporting", "pricing_reporting", "rate_limit_reporting",
+    ))
+    reports = {
+        report_type: asyncio.run(manager.provider_report(adapter.provider_name, report_type))
+        for report_type in ("resources", "usage", "pricing", "rate_limits")
+    }
+    assert all(result["state"] == "reported" for result in reports.values())
+    assert reports["resources"]["report"]["capacity"] == {"free_units": 7}
+    assert reports["usage"]["report"]["total_tokens"] == 19
+    assert reports["pricing"]["report"]["input_per_million"] == 1.25
+    assert reports["rate_limits"]["report"]["remaining_requests"] == 5
+    assert all(
+        result["report"]["credential"] == "[redacted]"
+        for result in reports.values()
+    )
+
+
 def test_model_unload_is_blocked_while_same_model_has_active_execution():
     started = asyncio.Event()
     finish = asyncio.Event()

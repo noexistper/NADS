@@ -724,3 +724,49 @@ def test_runtime_repair_plan_targets_source_and_preserves_test_oracle_and_manife
     assert repair.target_paths == ["src/app.js"]
     assert "tests/app.test.js" not in repair.target_paths
     assert "package.json" not in repair.target_paths
+
+
+def test_lifecycle_repair_compacts_split_implementation_within_ten_task_bound():
+    from app.api.workspaces import DevelopmentSessionCreateRequest, _complete_incomplete_lifecycle_plan
+
+    plan = DevelopmentSessionCreateRequest.model_validate({
+        "objective": "Build a tested Python task manager.",
+        "requirements": ["Persist tasks and reject blank titles."],
+        "tasks": [
+            {"task_id": "requirements", "title": "Analyze requirements",
+             "task_type": "requirements_analysis"},
+            {"task_id": "architecture", "title": "Design architecture",
+             "task_type": "architecture", "depends_on": ["requirements"]},
+            {"task_id": "implementation_core", "title": "Implement task store",
+             "description": "Persist task data in SQLite.",
+             "task_type": "implementation", "depends_on": ["architecture"],
+             "requirement_ids": ["R1"], "target_paths": ["task_manager.py"]},
+            {"task_id": "implementation_tests", "title": "Implement tests",
+             "description": "Test persistence and blank-title rejection.",
+             "task_type": "implementation", "depends_on": ["implementation_core"],
+             "requirement_ids": ["R1"], "target_paths": ["tests/test_task_manager.py"]},
+            {"task_id": "dependencies", "title": "Inspect dependencies",
+             "task_type": "dependency_inspection", "depends_on": ["architecture"]},
+            {"task_id": "initial_test", "title": "Run tests",
+             "task_type": "isolated_test", "depends_on": ["implementation_tests", "dependencies"],
+             "requirement_ids": ["R1"], "target_paths": ["tests/test_task_manager.py"]},
+            {"task_id": "repair", "title": "Repair failures",
+             "task_type": "debug_repair", "depends_on": ["initial_test"],
+             "target_paths": ["task_manager.py"]},
+            {"task_id": "security", "title": "Review security",
+             "task_type": "security_review", "depends_on": ["repair"]},
+            {"task_id": "final_test", "title": "Verify repair",
+             "task_type": "isolated_test", "depends_on": ["security"],
+             "requirement_ids": ["R1"], "target_paths": ["tests/test_task_manager.py"]},
+        ],
+    })
+
+    repaired = _complete_incomplete_lifecycle_plan(plan)
+    workspaces_api._validate_lifecycle_plan(repaired)
+    assert len(repaired.tasks) == 10
+    implementations = [task for task in repaired.tasks if task.task_type == "implementation"]
+    assert len(implementations) == 1
+    assert set(implementations[0].target_paths) == {"task_manager.py", "tests/test_task_manager.py"}
+    assert implementations[0].requirement_ids == ["R1"]
+    assert "Persist task data in SQLite." in implementations[0].description
+    assert "Test persistence and blank-title rejection." in implementations[0].description

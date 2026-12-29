@@ -891,6 +891,75 @@ def _complete_incomplete_lifecycle_plan(
 ) -> DevelopmentSessionCreateRequest:
     data = plan.model_dump()
     tasks = data["tasks"]
+
+    # A provider may spend all ten task slots on a finely split plan while
+    # omitting one of the lifecycle gates. Compact equivalent stages before
+    # adding the missing gates so deterministic repair stays within the same
+    # ten-task acceptance bound. Keep the first and last test stages distinct;
+    # all intermediate test targets and requirement links remain covered by
+    # the initial test stage.
+    code_types = {"implementation", "file_generation"}
+    singleton_types = {
+        "requirements_analysis", "architecture", "dependency_inspection",
+        "debug_repair", "requirement_validation", "documentation", "delivery",
+    }
+    aliases: dict[str, str] = {}
+    compacted: list[dict] = []
+    primary: dict[str, dict] = {}
+    test_tasks = [task for task in tasks if task["task_type"] == "isolated_test"]
+    final_test_id = test_tasks[-1]["task_id"] if len(test_tasks) > 1 else None
+    for task in tasks:
+        task_type = task["task_type"]
+        group = "implementation" if task_type in code_types else task_type
+        if task_type == "isolated_test":
+            # Preserve the repair verification as a separate final stage.
+            group = "initial_test" if task["task_id"] != final_test_id else "final_test"
+        elif task_type in {"code_review", "security_review"}:
+            # One bounded review stage can carry both review scopes.
+            group = "security_review"
+        elif task_type in singleton_types:
+            group = "documentation_delivery" if task_type in {"documentation", "delivery"} else task_type
+
+        existing = primary.get(group)
+        combined_paths = list(dict.fromkeys([
+            *(existing.get("target_paths", []) if existing is not None else []),
+            *task.get("target_paths", []),
+        ]))
+        if existing is not None and len(combined_paths) > 10:
+            # Keep the stage separate rather than silently discarding declared
+            # source, test, or manifest paths to fit the per-task limit.
+            group = f"{group}:{task['task_id']}"
+            existing = None
+        if existing is None:
+            primary[group] = task
+            compacted.append(task)
+            continue
+
+        aliases[task["task_id"]] = existing["task_id"]
+        existing["target_paths"] = combined_paths
+        existing["requirement_ids"] = list(dict.fromkeys([
+            *existing.get("requirement_ids", []), *task.get("requirement_ids", []),
+        ]))[:50]
+        additional_description = task.get("description", "").strip()
+        current_description = existing.get("description", "").strip()
+        if additional_description and additional_description not in current_description:
+            existing["description"] = (current_description + "\n" + additional_description).strip()[:3000]
+        if task_type == "security_review" and existing["task_type"] == "code_review":
+            existing["task_type"] = "security_review"
+            existing["agent_role"] = "security_reviewer"
+
+    # Repoint dependencies through merged stages and remove edges that became
+    # self references. The standard topological normalizer below then drops
+    # only edges that no longer refer to an earlier retained stage.
+    for task in compacted:
+        remapped = []
+        for dependency in task.get("depends_on", []):
+            while dependency in aliases:
+                dependency = aliases[dependency]
+            if dependency != task["task_id"] and dependency not in remapped:
+                remapped.append(dependency)
+        task["depends_on"] = remapped
+    data["tasks"] = tasks = compacted
     types = {task["task_type"] for task in tasks}
 
     def new_id(base: str) -> str:
@@ -955,7 +1024,7 @@ def _complete_incomplete_lifecycle_plan(
         raise ValueError("Implementation repair target set exceeds ten source files.")
     repair["target_paths"] = repair_targets
     tests = [task for task in tasks if task["task_type"] == "isolated_test"]
-    final_tests = [task for task in tests[1:] if repair["task_id"] in task["depends_on"]]
+    final_tests = tests[1:]
     if not final_tests:
         final_test = make_task("isolated_test", "Run final isolated tests", "tester")
         tasks.insert(tasks.index(repair) + 1, final_test)
@@ -981,7 +1050,9 @@ def _complete_incomplete_lifecycle_plan(
     tasks.append(validation)
     validation["depends_on"] = [task["task_id"] for task in tasks if task is not validation]
     if len(tasks) > 10:
-        raise ValueError("Incomplete plan requires more than ten tasks after safe lifecycle repair.")
+        raise ValueError(
+            f"Incomplete plan requires {len(tasks)} tasks after safe lifecycle repair; the maximum is ten."
+        )
     _normalize_generated_dependencies(data)
     return DevelopmentSessionCreateRequest.model_validate(data)
 
