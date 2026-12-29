@@ -639,16 +639,22 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
     input_ref = artifacts.create(workspace_id, raw, "application/json", "application/json", {})
     model_ids = ["synthetic:root-r31", "synthetic:fragile-r32", "synthetic:branch-r33",
                  "synthetic:replacement-r34", "synthetic:join-r35"]
+    provider_names = ["synthetic-planning", "synthetic-mapping", "synthetic-routing",
+                      "synthetic-mapping", "synthetic-verification"]
+    capability_names = ["workflow_planning", "map_projection", "route_construction",
+                        "map_projection", "independent_result_verification"]
     models = {model_id: ModelRecord(
-        model_id=model_id, name=model_id, provider="synthetic-local",
-        provider_type="custom", status=ModelStatus.AVAILABLE, capabilities=ModelCapabilities(), metadata=ModelMetadata(
+        model_id=model_id, name=model_id, provider=provider_names[index],
+        provider_type="custom", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(**{capability_names[index]: True}),
+        capability_evidence={capability_names[index]: "verified"}, metadata=ModelMetadata(
             input_contracts=[IOFormatContract(
                 format="application/json", media_type="application/json",
                 supports_artifact_reference=True,
             )],
             output_contracts=[IOFormatContract(format="application/json", media_type="application/json")],
         ),
-    ) for model_id in model_ids}
+    ) for index, model_id in enumerate(model_ids)}
 
     class Workspaces:
         def get(self, requested):
@@ -667,11 +673,11 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
 
         def authorize_execution(self, provider, paid_execution_authorized):
             self.authorizations.append((provider, paid_execution_authorized))
-            assert provider == "synthetic-local"
+            assert provider in set(provider_names)
             assert paid_execution_authorized is False
 
         def get_provider(self, provider):
-            return object() if provider == "synthetic-local" else None
+            return object() if provider in set(provider_names) else None
 
         async def generate(self, **kwargs):
             self.calls.append(kwargs)
@@ -749,6 +755,9 @@ def test_persistent_artifact_dag_runs_from_operator_queue_through_join_and_deliv
     assert len(providers.calls) == 5
     assert [call["model"] for call in providers.calls].count(model_ids[0]) == 1
     assert model_ids[3] in [call["model"] for call in providers.calls]
+    assert {call["provider_name"] for call in providers.calls} == set(provider_names)
+    assert models[model_ids[0]].capability_evidence == {"workflow_planning": "verified"}
+    assert models[model_ids[4]].capability_evidence == {"independent_result_verification": "verified"}
     assert jobs.get_payload(job_id)["resume_count"] == 1
     assert len(jobs.get_payload(job_id)["pipeline_reassignment_history"]) == 1
     assert providers.authorizations and all(not paid for _, paid in providers.authorizations)

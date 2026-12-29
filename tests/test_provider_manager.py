@@ -403,6 +403,14 @@ def test_provider_manager_runs_declared_generic_operation_through_gates(monkeypa
             operation="terrain_forecasting", input_payload={"start": "lake"},
             record_history=False,
         ))
+        rejected_output = asyncio.run(manager.execute_operation(
+            provider_name=provider.provider_name, model=model.model_id,
+            operation="terrain_forecasting", input_payload={"start": "lake"},
+            output_schema={
+                "type": "object", "required": ["verified"],
+                "properties": {"verified": {"type": "boolean"}},
+            }, record_history=False,
+        ))
     finally:
         model_registry.remove(model.model_id)
         if previous is not None:
@@ -414,7 +422,9 @@ def test_provider_manager_runs_declared_generic_operation_through_gates(monkeypa
     assert result.usage.completion_tokens == 6
     assert result.metadata["provider_metadata"]["request_id"] == "route-17"
     assert result.metadata["provider_metadata"]["api_key"] == "[redacted]"
-    assert provider.operation_calls == ["terrain_forecasting"]
+    assert rejected_output.success is False
+    assert "missing required JSON Schema properties" in rejected_output.error
+    assert provider.operation_calls == ["terrain_forecasting", "terrain_forecasting"]
 
 
 def test_provider_manager_rejects_unsupported_generic_operation_before_adapter_calls(monkeypatch):
