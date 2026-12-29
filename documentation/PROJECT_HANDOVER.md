@@ -2,11 +2,11 @@
 
 ## Latest continuation: cross-workflow owner isolation
 
-Non-admin list and detail access now excludes ownerless and foreign-owned collaboration runs, agent jobs and benchmark runs. Benchmark compare/trend queries and job listing are exact-owner scoped. Focused orchestration/job/benchmark set passed **86**; full regression passed **556**, with **10 expected skips**. Weighted completion remains **96.125%** because inventory, artifact and all-workflow isolation acceptance is still open. Checkpoint pending commit.
+Non-admin list and detail access now excludes ownerless and foreign-owned collaboration runs, agent jobs and benchmark runs. Benchmark compare/trend queries and job listing are exact-owner scoped. Focused orchestration/job/benchmark set passed **86**; full regression passed **556**, with **10 expected skips**. Weighted completion remains **96.125%** because inventory, artifact and all-workflow isolation acceptance is still open. Checkpoint `3647e58`.
 
 ## Previous release state and remaining execution limits
 
-Latest full regression before this checkpoint: **555 passed, 10 expected skips**; weighted completion: **96.125%**. The working tree is clean at `107c8ce`. Docker Engine and local Ollama are unavailable. The fresh provider-connection dashboard browser acceptance could not run: automatic command review rejected the headless Edge remote-debugging launch and returned only “blocked by policy.” No bypass was attempted. Remaining weighted scope is trusted extension isolation/provider-report coverage, one lifecycle snapshot criterion, the cross-workflow ownership matrix, and broad cross-runtime acceptance. The browser command rejection prevents the requested dashboard acceptance evidence; lack of Docker/Ollama prevents current live runtime verification.
+Latest full regression before this checkpoint: **555 passed, 10 expected skips**; weighted completion: **96.125%**. The working tree was clean at `107c8ce` before the cross-workflow ownership checkpoint. Docker Engine and local Ollama are unavailable. The fresh provider-connection dashboard browser acceptance could not run: automatic command review rejected the headless Edge remote-debugging launch and returned only “blocked by policy.” No bypass was attempted. Remaining weighted scope is trusted extension isolation/provider-report coverage, one lifecycle snapshot criterion, the cross-workflow ownership matrix, and broad cross-runtime acceptance. The browser command rejection prevents the requested dashboard acceptance evidence; lack of Docker/Ollama prevents current live runtime verification.
 
 ## Previous continuation: durable typed collaboration and role recovery
 
