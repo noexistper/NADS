@@ -1160,6 +1160,7 @@ def test_provider_generated_session_plan_is_validated_and_persisted(sessions, mo
     assert calls[0]["budget_scope_id"] == workspace["workspace_id"]
     assert calls[0]["additional_budget_scope_ids"] == ["project_" + "a" * 32]
     assert calls[0]["format"]["required"] == ["objective", "requirements", "tasks"]
+    assert "For Rust, include Cargo.toml" in calls[0]["instructions"]
 
 
 def test_provider_generated_session_plan_rejects_invalid_dependencies(monkeypatch, tmp_path):

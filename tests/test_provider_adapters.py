@@ -214,7 +214,7 @@ def test_ollama_honors_system_instructions_and_output_limit(monkeypatch):
     assert result.response == "OK"
     assert calls[1][2]["json"]["system"] == "Be concise"
     assert calls[1][2]["json"]["options"] == {
-        "temperature": 0.2, "num_ctx": 4096, "num_predict": 64,
+        "temperature": 0.2, "num_ctx": 512, "num_predict": 64,
     }
     assert options["num_predict"] == 1000
 
@@ -243,6 +243,51 @@ def test_ollama_rejects_unsafe_context_configuration(monkeypatch):
     monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "8192")
     with pytest.raises(ValueError, match="NADS_OLLAMA_NUM_CTX"):
         asyncio.run(OllamaProvider().generate("test", "Prompt"))
+
+
+def test_ollama_uses_loopback_endpoint_and_partial_gpu_offload(monkeypatch):
+    calls = []
+    monkeypatch.setenv("NADS_OLLAMA_BASE_URL", "http://127.0.0.1:11435")
+    monkeypatch.setenv("NADS_OLLAMA_NUM_GPU", "28")
+    monkeypatch.setattr(
+        "app.providers.ollama.httpx.AsyncClient",
+        lambda **kwargs: FakeAsyncClient(
+            [FakeResponse({"models": []})],
+            FakeResponse({"response": "OK"}),
+            calls,
+        ),
+    )
+
+    asyncio.run(OllamaProvider().generate(
+        "test", "Prompt", max_output_tokens=64,
+    ))
+
+    assert calls[0][1] == "http://127.0.0.1:11435/api/generate"
+    assert calls[0][2]["json"]["options"]["num_gpu"] == 28
+    assert calls[0][2]["json"]["options"]["num_ctx"] == 512
+
+
+@pytest.mark.parametrize("url", [
+    "http://example.com:11434", "http://user@127.0.0.1:11434",
+    "http://127.0.0.1:11434/?token=secret", "file:///tmp/ollama",
+])
+def test_ollama_rejects_non_loopback_or_credential_bearing_endpoint(monkeypatch, url):
+    monkeypatch.setenv("NADS_OLLAMA_BASE_URL", url)
+    with pytest.raises(ValueError, match="loopback"):
+        asyncio.run(OllamaProvider().is_available())
+
+
+def test_ollama_rejects_prompt_and_output_that_exceed_context(monkeypatch):
+    monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "512")
+    with pytest.raises(ValueError, match="prompt and requested output were not truncated"):
+        asyncio.run(OllamaProvider().generate(
+            "test", "x" * 2000, max_output_tokens=400,
+        ))
+
+
+def test_ollama_rejects_context_below_platform_minimum(monkeypatch):
+    with pytest.raises(ValueError, match="at least 512 tokens"):
+        asyncio.run(OllamaProvider().generate("test", "Prompt", options={"num_ctx": 256}))
 
 
 def test_openai_generation_preserves_request_options(monkeypatch):

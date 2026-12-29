@@ -1,9 +1,13 @@
 import asyncio
 import json
 from types import SimpleNamespace
+import pytest
 
 from app.orchestration.development_task_executor import (
     DevelopmentTaskExecutor,
+    _bounded_handover_excerpt,
+    _correct_named_deno_tests,
+    _provider_response_issue,
     _parse_json_object,
     _runtime_test_scaffold_issues,
     _unwrap_single_file_text,
@@ -68,6 +72,28 @@ def test_runtime_test_scaffold_validation_detects_unbound_foreign_and_mixed_apis
     assert _runtime_test_scaffold_issues("typescript", {
         "tests/tasks.test.ts": "import { test } from 'node:test'; test('ok', () => {});",
     }) == []
+
+
+@pytest.mark.parametrize("language,path,expected_import", [
+    ("javascript", "tests/task.test.js", "const { test: __nadsNodeTest } = require('node:test');"),
+    ("typescript", "tests/task.test.ts", "import { test as __nadsNodeTest } from 'node:test';"),
+])
+def test_named_deno_test_scaffolds_get_reviewable_node_runtime_conversion(language, path, expected_import):
+    content = "Deno.test('rejects empty title', () => { assert.throws(() => createTask('')); });\n"
+
+    corrected = _correct_named_deno_tests(language, path, content)
+
+    assert expected_import in corrected
+    assert "__nadsNodeTest('rejects empty title'" in corrected
+    assert "Deno.test" not in corrected
+    assert _runtime_test_scaffold_issues(language, {path: corrected}) == []
+
+
+def test_deno_object_test_form_is_left_for_explicit_model_repair():
+    content = "Deno.test({ name: 'case', fn() {} });\n"
+
+    assert _correct_named_deno_tests("typescript", "tests/task.test.ts", content) == content
+    assert _runtime_test_scaffold_issues("typescript", {"tests/task.test.ts": content})
 
 
 def test_esm_test_scaffold_path_globals_are_corrected_without_changing_assertions(tmp_path):
@@ -394,7 +420,11 @@ def test_sequential_file_retry_corrects_conflicting_duplicate_output_once(tmp_pa
 def test_source_and_test_files_use_ordered_implementation_handover(tmp_path):
     service = WorkspaceService(tmp_path)
     workspace = service.create("Ordered source and test handover")
-    source = "export function addTask(title) { return { title }; }\n"
+    source = (
+        "// public API preamble\n" + "// retained implementation context\n" * 160
+        + "export function addTask(title) { return { title }; }\n"
+        + "export function completeTask(id) { return { id, completed: true }; }\n"
+    )
     test = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
     provider = Providers([
         json.dumps({"files": [{"path": "src/tasks.js", "content": source}]}),
@@ -417,7 +447,20 @@ def test_source_and_test_files_use_ordered_implementation_handover(tmp_path):
     assert provider.calls[0]["prompt"].find("src/tasks.js") < provider.calls[0]["prompt"].find("tests/tasks.test.js")
     assert "Implementation API handover" in provider.calls[1]["prompt"]
     assert "export function addTask(title)" in provider.calls[1]["prompt"]
+    assert "return { id, completed: true }" in provider.calls[1]["prompt"]
+    assert "Do not invent return-value or exact exception-message contracts" in provider.calls[1]["prompt"]
     assert [item["path"] for item in result["proposals"]] == ["src/tasks.js", "tests/tasks.test.js"]
+
+
+def test_large_source_handover_keeps_both_ends_within_budget():
+    source = "PUBLIC_API_START\n" + ("middle implementation line\n" * 500) + "PUBLIC_API_RETURN_CONTRACT\n"
+
+    excerpt = _bounded_handover_excerpt(source, 1200)
+
+    assert len(excerpt) <= 1200
+    assert "PUBLIC_API_START" in excerpt
+    assert "PUBLIC_API_RETURN_CONTRACT" in excerpt
+    assert "middle omitted" in excerpt
 
 
 def test_sequential_file_retry_uses_raw_content_after_invalid_json(tmp_path):
@@ -442,6 +485,46 @@ def test_sequential_file_retry_uses_raw_content_after_invalid_json(tmp_path):
     saved = service.get_file_change_proposal(workspace["workspace_id"], result["proposals"][0]["proposal_id"])
     assert saved["content"] == source.rstrip("\n")
     assert _unwrap_single_file_text("```rust\nfn main() {}\n```") == "fn main() {}"
+
+
+def test_failed_provider_file_response_preserves_bounded_failure_reason(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Provider response diagnosis")
+
+    class UnsuccessfulProvider:
+        async def generate(self, **kwargs):
+            return SimpleNamespace(
+                success=False, response="partial output", error="local generation timed out",
+                provider="ollama", model_id="installed-model", usage=None,
+            )
+
+    spec = payload(workspace["workspace_id"])
+    spec["session_task"]["target_paths"] = ["src/main.rs", "Cargo.toml"]
+    spec["execution"]["language"] = "rust"
+    spec["execution"]["source_paths"] = ["src/main.rs"]
+    spec["execution"]["test_paths"] = ["Cargo.toml", "src/main.rs"]
+    result = asyncio.run(DevelopmentTaskExecutor(
+        service, UnsuccessfulProvider(), WorkspaceTestRunner(), sessions=None,
+    ).execute(spec))
+
+    assert result["status"] == "failed"
+    assert "provider marked the response unsuccessful" in result["error"]
+
+
+def test_provider_response_diagnostics_distinguish_bounded_failure_categories():
+    assert _provider_response_issue(SimpleNamespace(success=False, response="partial"), 20) == (
+        "provider marked the response unsuccessful"
+    )
+    assert _provider_response_issue(SimpleNamespace(success=True, response="  "), 20) == (
+        "provider response was empty"
+    )
+    assert _provider_response_issue(SimpleNamespace(success=True, response="too long"), 3) == (
+        "provider response exceeded 3 characters"
+    )
+    assert _provider_response_issue(SimpleNamespace(success=True, response={}), 20) == (
+        "provider response was not text"
+    )
+    assert _provider_response_issue(SimpleNamespace(success=True, response="{}"), 20) is None
 
 
 def test_file_generation_recovers_truncated_aggregate_json_per_target(tmp_path):

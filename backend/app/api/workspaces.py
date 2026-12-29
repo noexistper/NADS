@@ -993,8 +993,26 @@ def _complete_incomplete_lifecycle_plan(
     tests[0]["depends_on"] = list(dict.fromkeys([*tests[0]["depends_on"],
                                                   *[task["task_id"] for task in code_tasks]]))
     implementation_targets = {path.casefold() for task in code_tasks for path in task["target_paths"]}
+    registry = runtime_registry or RuntimeRegistry()
+    planned_targets = [path for task in tasks for path in task.get("target_paths", [])]
+    if _infer_runtime(planned_targets, registry) == "rust" and code_tasks:
+        rust_sources = [
+            path for task in code_tasks for path in task.get("target_paths", [])
+            if path.casefold().endswith(".rs")
+        ]
+        if rust_sources and not any(
+            path.rsplit("/", 1)[-1].casefold() == "cargo.toml" for path in implementation_targets
+        ):
+            # Rust's isolated runtime executes Cargo tests. If the model has
+            # already named Rust implementation files but omitted the required
+            # package manifest, complete the runtime contract in the plan so
+            # that the implementation must generate and validate it.
+            code_tasks[0]["target_paths"] = list(dict.fromkeys([
+                *code_tasks[0].get("target_paths", []), "Cargo.toml",
+            ]))
+            implementation_targets.add("cargo.toml")
     runtime_paths, _ = _derive_execution_paths(
-        [DevelopmentTaskSpec.model_validate(task) for task in tasks], runtime_registry,
+        [DevelopmentTaskSpec.model_validate(task) for task in tasks], registry,
     )
     test_file_targets = [path for path in runtime_paths if path.casefold() not in implementation_targets]
     if test_file_targets and code_tasks:
@@ -1167,7 +1185,9 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
                     "Preserve supplied requirements exactly; otherwise derive requirements from the brief. "
                     "Map every requirement to implementation and isolated-test tasks. Include requirements_analysis, architecture, "
                     "implementation or file_generation, isolated_test, debug_repair, final isolated_test, requirement_validation, "
-                    "and documentation tasks. Choose one available runtime matching the brief. Use Python .py and tests/test_*.py paths, JavaScript .js and *.test.js paths, TypeScript .ts and *.test.ts paths, or Rust Cargo.toml/Cargo.lock and .rs paths. Do not select an unconfigured runtime or assume package downloads. "
+                    "and documentation tasks. Choose one available runtime matching the brief. Use Python .py and tests/test_*.py paths, JavaScript .js and *.test.js paths, TypeScript .ts and *.test.ts paths, or Rust Cargo.toml/Cargo.lock and .rs paths. "
+                    "For Rust, include Cargo.toml and at least one .rs implementation target in implementation and isolated-test dependency paths; put #[cfg(test)] tests in a source file or create tests/*.rs. "
+                    "For every runtime, name at least one test target supported by its configured runtime before planning isolated execution. Do not select an unconfigured runtime or assume package downloads. "
                     "Use unique IDs and topologically ordered dependency links to earlier tasks. Use exact visible relative POSIX paths with source and test targets. "
                     "Use suitable logical agent roles. Keep within ten concise tasks. Do not claim work has occurred. Return JSON only."
                 ),

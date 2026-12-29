@@ -103,6 +103,32 @@ def _unwrap_single_file_text(response: str) -> str:
     return content
 
 
+def _bounded_handover_excerpt(value: str, limit: int) -> str:
+    """Keep both declarations and later method contracts in bounded handovers."""
+    if len(value) <= limit:
+        return value
+    marker = "\n[implementation middle omitted for context budget]\n"
+    if limit <= len(marker) + 2:
+        return value[:limit]
+    head = (limit - len(marker)) // 2
+    tail = limit - len(marker) - head
+    return value[:head] + marker + value[-tail:]
+
+
+def _provider_response_issue(result, maximum_chars: int) -> str | None:
+    """Return a content-free failure category for bounded generated responses."""
+    if not getattr(result, "success", False):
+        return "provider marked the response unsuccessful"
+    response = getattr(result, "response", None)
+    if not isinstance(response, str):
+        return "provider response was not text"
+    if not response.strip():
+        return "provider response was empty"
+    if len(response) > maximum_chars:
+        return f"provider response exceeded {maximum_chars} characters"
+    return None
+
+
 def _runtime_test_scaffold_issues(language: str, files: dict[str, str]) -> list[dict[str, str]]:
     """Find common Node test-harness mistakes before a repair becomes a proposal."""
     if language not in {"javascript", "typescript"}:
@@ -195,6 +221,31 @@ def _correct_esm_test_path_globals(language: str, path: str, content: str) -> st
     source_lines = content.splitlines(keepends=True)
     source_lines[insertion:insertion] = [line + "\n" for line in lines]
     return "".join(source_lines)
+
+
+def _correct_named_deno_tests(language: str, path: str, content: str) -> str:
+    """Translate the compatible named Deno.test form to Node's built-in test API."""
+    if language not in {"javascript", "typescript"} or not re.search(
+        r"(?:^|/)tests?/.*\.(?:js|ts)$", path, re.IGNORECASE,
+    ):
+        return content
+    if not re.search(r"\bDeno\.test\s*\(\s*(['\"])", content):
+        return content
+    identifiers = set(re.findall(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b", content))
+    binding = "__nadsNodeTest"
+    suffix = 1
+    while binding in identifiers:
+        binding = f"__nadsNodeTest{suffix}"
+        suffix += 1
+    corrected = re.sub(r"\bDeno\.test\s*\(", f"{binding}(", content)
+    if language == "typescript":
+        import_line = f"import {{ test as {binding} }} from 'node:test';\n"
+    else:
+        import_line = f"const {{ test: {binding} }} = require('node:test');\n"
+    lines = corrected.splitlines(keepends=True)
+    insertion = 1 if corrected.startswith("#!") and "\n" in corrected else 0
+    lines.insert(insertion, import_line)
+    return "".join(lines)
 
 
 class DevelopmentTaskExecutor:
@@ -589,8 +640,9 @@ class DevelopmentTaskExecutor:
             budget_scope_id=payload.get("workspace_id"),
             additional_budget_scope_ids=[payload["project_id"]] if payload.get("project_id") else None,
         )
-        if not result.success or len(result.response) > 50000:
-            return {"status": "failed", "error": "Local model returned no bounded file proposal."}
+        response_issue = _provider_response_issue(result, 50000)
+        if response_issue:
+            return {"status": "failed", "error": f"Generated file proposal rejected: {response_issue}."}
         try:
             generated = _parse_json_object(result.response)
         except json.JSONDecodeError:
@@ -719,6 +771,7 @@ class DevelopmentTaskExecutor:
         # equivalent file-URL bindings as reviewable proposal content when a
         # generated test scaffold references those globals without defining them.
         for path in list(by_path):
+            by_path[path] = _correct_named_deno_tests(language, path, by_path[path])
             by_path[path] = _correct_esm_test_path_globals(language, path, by_path[path])
 
         # Cheap static checks catch frequent Node test scaffolding omissions before
@@ -865,9 +918,9 @@ class DevelopmentTaskExecutor:
                 "required": ["path", "content"], "additionalProperties": False,
             }}}, "required": ["files"], "additionalProperties": False}
             existing_context = {}
-            # A test task receives the implementation handover first. Bound
-            # the snapshot, but reserve most of it for source interfaces rather
-            # than previously generated tests or documentation.
+            # A test task receives implementation first. Preserve whole source
+            # files when they fit, and balanced excerpts when they do not, so
+            # later method signatures and return contracts stay visible.
             source_stage = path in test_set
             context_budget = 6200 if source_stage else 3800
             context_paths = (source_paths + [item for item in target_paths if item not in source_set])
@@ -877,10 +930,8 @@ class DevelopmentTaskExecutor:
                     value = (current.get(other_path) or {}).get("content")
                 if value is None or context_budget < 120:
                     continue
-                per_file_limit = 2200 if source_stage and other_path in source_set else 900
-                excerpt = value[:min(per_file_limit, context_budget)]
-                if len(value) > len(excerpt):
-                    excerpt = excerpt[:-22] + "\n[excerpt truncated]"
+                per_file_limit = min(5200, context_budget) if source_stage and other_path in source_set else 900
+                excerpt = _bounded_handover_excerpt(value, per_file_limit)
                 existing_context[other_path] = excerpt
                 context_budget -= len(excerpt)
             prompt = (
@@ -892,6 +943,9 @@ class DevelopmentTaskExecutor:
                 f"Target files: {json.dumps(target_paths)}\n"
                 f"Implementation API handover (untrusted source; tests must call the implemented API): "
                 f"{json.dumps(existing_context, ensure_ascii=False)}\n"
+                "Do not invent return-value or exact exception-message contracts absent from the brief. "
+                "Derive those details from the complete implementation handover and test required behavior "
+                "without adding unsupported assumptions.\n"
                 f"Return the complete content for exactly this one path: {path}. Keep it consistent with the other files."
             )
             content = None
@@ -936,8 +990,9 @@ class DevelopmentTaskExecutor:
                     total_usage = dict(call_usage)
                 else:
                     _add_usage(total_usage, call_usage)
-                if not response.success or not response.response.strip() or len(response.response) > 30000:
-                    validation_error = "response was empty, unsuccessful, or oversized"
+                response_issue = _provider_response_issue(response, 30000)
+                if response_issue:
+                    validation_error = response_issue
                 else:
                     try:
                         candidate_content = None

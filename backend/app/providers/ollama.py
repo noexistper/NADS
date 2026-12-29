@@ -1,14 +1,32 @@
 
 import httpx
+import math
 import os
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.providers.base import BaseProvider
 
 OLLAMA_URL = "http://localhost:11434"
 DEFAULT_CONTEXT_TOKENS = 4096
 MAX_CONTEXT_TOKENS = 4096
+MIN_CONTEXT_TOKENS = 512
+CONTEXT_SAFETY_TOKENS = 400
+
+
+def _ollama_base_url() -> str:
+    value = os.getenv("NADS_OLLAMA_BASE_URL", OLLAMA_URL).strip().rstrip("/")
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("NADS_OLLAMA_BASE_URL must be a valid loopback URL.") from error
+    if (parsed.scheme not in {"http", "https"} or host not in {"localhost", "127.0.0.1", "::1"}
+            or parsed.username or parsed.password or parsed.query or parsed.fragment or port == 0):
+        raise ValueError("NADS_OLLAMA_BASE_URL must use a loopback HTTP(S) endpoint without credentials or query data.")
+    return value
 
 
 def _configured_context_limit() -> int:
@@ -17,9 +35,56 @@ def _configured_context_limit() -> int:
         value = int(raw_value)
     except (TypeError, ValueError) as error:
         raise ValueError("NADS_OLLAMA_NUM_CTX must be an integer from 512 to 4096.") from error
-    if not 512 <= value <= MAX_CONTEXT_TOKENS:
+    if not MIN_CONTEXT_TOKENS <= value <= MAX_CONTEXT_TOKENS:
         raise ValueError("NADS_OLLAMA_NUM_CTX must be an integer from 512 to 4096.")
     return value
+
+
+def _configured_gpu_layers() -> int | None:
+    raw_value = os.getenv("NADS_OLLAMA_NUM_GPU")
+    if raw_value is None or not raw_value.strip():
+        return None
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("NADS_OLLAMA_NUM_GPU must be an integer from 0 to 4096.") from error
+    if not 0 <= value <= 4096:
+        raise ValueError("NADS_OLLAMA_NUM_GPU must be an integer from 0 to 4096.")
+    return value
+
+
+def _request_options(prompt: str, instructions: str | None, options: dict, *,
+                     context_limit: int, max_output_tokens: int | None) -> dict:
+    result = dict(options)
+    requested_context = result.get("num_ctx", context_limit)
+    if isinstance(requested_context, bool) or not isinstance(requested_context, int) or requested_context < 1:
+        raise ValueError("Ollama options.num_ctx must be a positive integer.")
+    ceiling = min(requested_context, context_limit)
+    if ceiling < MIN_CONTEXT_TOKENS:
+        raise ValueError(f"Ollama request context must be at least {MIN_CONTEXT_TOKENS} tokens.")
+    output_limit = max_output_tokens if max_output_tokens is not None else result.get("num_predict")
+    if output_limit is not None:
+        if isinstance(output_limit, bool) or not isinstance(output_limit, int) or output_limit < 1:
+            raise ValueError("Ollama output token limit must be a positive integer.")
+        input_text = prompt + ("\n" + instructions if instructions else "")
+        # A conservative character/UTF-8 estimate is used because Ollama does
+        # not expose the active model tokenizer as a local count-only API.
+        input_tokens = max(1, math.ceil(len(input_text) / 4), math.ceil(len(input_text.encode("utf-8")) / 4))
+        required_context = input_tokens + output_limit + CONTEXT_SAFETY_TOKENS
+        if required_context > ceiling:
+            raise ValueError(
+                f"Ollama request needs an estimated {required_context} context tokens, above the "
+                f"configured {ceiling}-token ceiling; the prompt and requested output were not truncated."
+            )
+        result["num_ctx"] = max(MIN_CONTEXT_TOKENS, required_context)
+        if max_output_tokens is not None:
+            result["num_predict"] = max_output_tokens
+    else:
+        result["num_ctx"] = ceiling
+    gpu_layers = _configured_gpu_layers()
+    if gpu_layers is not None:
+        result["num_gpu"] = gpu_layers
+    return result
 
 
 class OllamaProvider(BaseProvider):
@@ -40,7 +105,7 @@ class OllamaProvider(BaseProvider):
         try:
             async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 response = await client.get(
-                    f"{OLLAMA_URL}/api/tags"
+                    f"{_ollama_base_url()}/api/tags"
                 )
                 return response.status_code == 200
 
@@ -51,7 +116,7 @@ class OllamaProvider(BaseProvider):
 
         async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
             response = await client.get(
-                f"{OLLAMA_URL}/api/tags"
+                f"{_ollama_base_url()}/api/tags"
             )
             response.raise_for_status()
             data = response.json()
@@ -101,10 +166,13 @@ class OllamaProvider(BaseProvider):
 
         options = dict(kwargs.get("options") or {})
         context_limit = _configured_context_limit()
-        requested_context = options.get("num_ctx", context_limit)
-        if isinstance(requested_context, bool) or not isinstance(requested_context, int) or requested_context < 1:
-            raise ValueError("Ollama options.num_ctx must be a positive integer.")
-        options["num_ctx"] = min(requested_context, context_limit)
+        options = _request_options(
+            prompt,
+            kwargs.get("instructions"),
+            options,
+            context_limit=context_limit,
+            max_output_tokens=kwargs.get("max_output_tokens"),
+        )
         if kwargs.get("instructions"):
             payload["system"] = kwargs["instructions"]
         if kwargs.get("max_output_tokens") is not None:
@@ -117,7 +185,7 @@ class OllamaProvider(BaseProvider):
 
         async with httpx.AsyncClient(timeout=180.0, trust_env=False) as client:
             response = await client.post(
-                f"{OLLAMA_URL}/api/generate",
+                f"{_ollama_base_url()}/api/generate",
                 json=payload
             )
             response.raise_for_status()
@@ -135,12 +203,13 @@ class OllamaProvider(BaseProvider):
 
         options = dict(kwargs.get("options") or {})
         context_limit = _configured_context_limit()
-        requested_context = options.get("num_ctx", context_limit)
-        if isinstance(requested_context, bool) or not isinstance(requested_context, int) or requested_context < 1:
-            raise ValueError("Ollama options.num_ctx must be a positive integer.")
-        options["num_ctx"] = min(requested_context, context_limit)
-        if kwargs.get("max_output_tokens") is not None:
-            options["num_predict"] = kwargs["max_output_tokens"]
+        options = _request_options(
+            prompt,
+            kwargs.get("instructions"),
+            options,
+            context_limit=context_limit,
+            max_output_tokens=kwargs.get("max_output_tokens"),
+        )
 
         payload: dict[str, Any] = {
             "model": model,
@@ -156,7 +225,7 @@ class OllamaProvider(BaseProvider):
 
         async with httpx.AsyncClient(timeout=180.0, trust_env=False) as client:
             async with client.stream(
-                "POST", f"{OLLAMA_URL}/api/generate", json=payload,
+                "POST", f"{_ollama_base_url()}/api/generate", json=payload,
             ) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
@@ -198,7 +267,7 @@ class OllamaProvider(BaseProvider):
     async def get_resource_report(self) -> dict[str, Any]:
         """Report resident Ollama models and their provider-reported memory sizes."""
         async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
-            response = await client.get(f"{OLLAMA_URL}/api/ps")
+            response = await client.get(f"{_ollama_base_url()}/api/ps")
             response.raise_for_status()
             payload = response.json()
         models = payload.get("models", []) if isinstance(payload, dict) else None
@@ -237,7 +306,7 @@ class OllamaProvider(BaseProvider):
         resident_name = resident.get("name") or resident.get("model")
         async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
             response = await client.post(
-                f"{OLLAMA_URL}/api/generate",
+                f"{_ollama_base_url()}/api/generate",
                 json={"model": resident_name, "prompt": "", "stream": False, "keep_alive": 0},
             )
             response.raise_for_status()

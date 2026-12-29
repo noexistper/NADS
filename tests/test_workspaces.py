@@ -726,6 +726,40 @@ def test_runtime_repair_plan_targets_source_and_preserves_test_oracle_and_manife
     assert "package.json" not in repair.target_paths
 
 
+def test_incomplete_rust_plan_adds_required_cargo_manifest_as_implementation_target():
+    plan = workspaces_api.DevelopmentSessionCreateRequest.model_validate({
+        "objective": "Build a tested Rust task manager.",
+        "requirements": ["Task titles are validated."],
+        "tasks": [
+            {"task_id": "requirements", "title": "Analyze", "task_type": "requirements_analysis"},
+            {"task_id": "architecture", "title": "Design", "task_type": "architecture",
+             "depends_on": ["requirements"]},
+            {"task_id": "implementation", "title": "Implement", "task_type": "implementation",
+             "depends_on": ["architecture"], "requirement_ids": ["R1"],
+             "target_paths": ["src/main.rs"]},
+            {"task_id": "test", "title": "Test", "task_type": "isolated_test",
+             "depends_on": ["implementation"], "requirement_ids": ["R1"],
+             "target_paths": ["src/main.rs"]},
+            {"task_id": "repair", "title": "Repair", "task_type": "debug_repair",
+             "depends_on": ["test"], "target_paths": ["src/main.rs"]},
+            {"task_id": "final_test", "title": "Verify", "task_type": "isolated_test",
+             "depends_on": ["repair"], "requirement_ids": ["R1"],
+             "target_paths": ["src/main.rs"]},
+            {"task_id": "docs", "title": "Document", "task_type": "documentation",
+             "depends_on": ["final_test"], "target_paths": ["README.md"]},
+            {"task_id": "validate", "title": "Validate", "task_type": "requirement_validation",
+             "depends_on": ["requirements", "architecture", "implementation", "test", "repair",
+                            "final_test", "docs"]},
+        ],
+    })
+
+    repaired = workspaces_api._complete_incomplete_lifecycle_plan(plan)
+    workspaces_api._validate_lifecycle_plan(repaired)
+
+    implementation = next(task for task in repaired.tasks if task.task_type == "implementation")
+    assert "Cargo.toml" in implementation.target_paths
+
+
 def test_lifecycle_repair_compacts_split_implementation_within_ten_task_bound():
     from app.api.workspaces import DevelopmentSessionCreateRequest, _complete_incomplete_lifecycle_plan
 
