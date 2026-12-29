@@ -52,6 +52,7 @@ def test_served_dashboard_has_secure_local_assets_and_all_bound_controls():
         "artifactPipelineForm", "agentJobs", "runtimePolicyForm", "projectJobFilter",
         "financialPolicyForm", "disconnectButton",
         "selectionPolicyProjectScope",
+        "providerConnectionForm", "providerConnections", "providerConnectionSettings",
     ):
         assert control in declared
     assert {"customModelInputRate", "customModelOutputRate", "refreshRetiredModels", "retiredCustomModels"} <= declared
@@ -80,3 +81,5 @@ def test_management_controls_have_live_backend_routes():
     assert "/api/v1/agents/jobs/{job_id}/priority" in paths
     assert "/api/v1/resources/runtime/{provider_name}" in paths
     assert "/api/v1/financial/projects/{project_id}" in paths
+    assert "/api/v1/provider-connections/{provider_name}" in paths
+    assert "/api/v1/provider-connections/{provider_name}/refresh" in paths

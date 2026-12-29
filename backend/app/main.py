@@ -13,6 +13,7 @@ from app.api.discovery import router as discovery_router
 from app.api.evaluation import router as evaluation_router
 from app.api.intelligence import router as intelligence_router
 from app.api.providers import router as providers_router
+from app.api.provider_connections import router as provider_connections_router
 from app.api.scheduler import router as scheduler_router
 from app.api.history import router as history_router
 from app.api.change_history import router as change_history_router
@@ -154,6 +155,7 @@ app.include_router(evaluation_router)
 app.include_router(allocator_router)
 app.include_router(intelligence_router)
 app.include_router(providers_router)
+app.include_router(provider_connections_router)
 app.include_router(scheduler_router)
 app.include_router(history_router)
 app.include_router(change_history_router)

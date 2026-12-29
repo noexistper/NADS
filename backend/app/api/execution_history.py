@@ -28,6 +28,7 @@ from app.security.api_key import (
     require_api_key,
     require_operator,
 )
+from app.workspaces.artifact_dispatch import ArtifactDispatchService
 
 router = APIRouter(
     prefix="/api/v1/executions",
@@ -70,6 +71,8 @@ class ProviderOperationRequest(BaseModel):
     model: str = Field(min_length=1, max_length=512)
     operation: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z][A-Za-z0-9_.:-]*$")
     input_payload: dict[str, Any]
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
     options: dict[str, Any] | None = None
     max_output_tokens: int = Field(default=2048, ge=1, le=12000)
     record_history: bool = True
@@ -87,6 +90,11 @@ class ProviderOperationRequest(BaseModel):
                 raise ValueError(f"Generic operation {label} must contain finite JSON data.") from error
             if size > maximum:
                 raise ValueError(f"Generic operation {label} exceeds its {maximum}-byte limit.")
+        try:
+            ArtifactDispatchService._validate_json_schema_definition(self.input_schema, "Operation input")
+            ArtifactDispatchService._validate_json_schema_definition(self.output_schema, "Operation output")
+        except ValueError as error:
+            raise ValueError(str(error)) from error
         return self
 
 
@@ -313,6 +321,8 @@ async def execute_provider_operation(request: ProviderOperationRequest):
             model=request.model,
             operation=request.operation,
             input_payload=request.input_payload,
+            input_schema=request.input_schema,
+            output_schema=request.output_schema,
             options=request.options,
             max_output_tokens=request.max_output_tokens,
             record_history=request.record_history,

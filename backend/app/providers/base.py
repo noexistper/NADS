@@ -24,6 +24,7 @@ class BaseProvider(ABC):
     complete_inventory = False
     inventory_kind: str | None = None
     model_provider_type: str | None = None
+    uses_managed_connection: bool = False
     adapter_operations: tuple[str, ...] = ()
     # Optional open-vocabulary mapping from an adapter operation to the model
     # capability needed to perform it. None means the operation has no
@@ -109,6 +110,7 @@ class BaseProvider(ABC):
             "operations": sorted(operations),
             "operation_capability_requirements": capability_requirements,
             "generic_operations": sorted(declared_generic_operations if generic_dispatch_implemented else ()),
+            "managed_connection": self.uses_managed_connection is True,
             **feature_support,
             "contract_warnings": warnings,
         }
@@ -220,6 +222,19 @@ class BaseProvider(ABC):
         raise NotImplementedError(
             f"Provider {self.provider_name} does not implement generic operation dispatch."
         )
+
+    def connection_configuration(self) -> dict[str, Any]:
+        """Resolve this adapter's operator-managed endpoint and process credential."""
+        if self.uses_managed_connection is not True:
+            raise ValueError(f"Provider {self.provider_name} does not consume managed connection settings.")
+        from app.database.provider_connection_repository import provider_connection_repository
+
+        connection = provider_connection_repository.resolve(self.provider_name)
+        if connection is None:
+            raise ValueError(f"No active managed connection is configured for {self.provider_name}.")
+        if connection["protocol"] != self.provider_protocol:
+            raise ValueError(f"Managed connection protocol does not match provider adapter {self.provider_name}.")
+        return connection
 
     def get_provider_info(self) -> dict[str, Any]:
         return {

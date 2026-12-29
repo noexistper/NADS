@@ -177,6 +177,7 @@ function setOperatorAccess(allowed) {
   }
   for (const formId of [
     "taskForm", "projectForm",
+    "providerConnectionForm",
     "collaborationForm",
     "customProviderForm",
     "extensionForm",
@@ -522,6 +523,65 @@ async function loadProviders() {
     container.append(card);
   }
   if (canOperate) await refreshLocalResourceReports();
+}
+
+async function loadProviderConnections() {
+  const data = await api("/api/v1/provider-connections/");
+  const container = byId("providerConnections");
+  container.replaceChildren();
+  for (const connection of data.connections || []) {
+    const item = document.createElement("article");
+    item.className = "list-item";
+    appendText(item, "strong", `${connection.display_name} · ${connection.provider_name}`);
+    appendText(item, "small", `${connection.protocol} · ${connection.state} · auth ${connection.authentication_configured ? "configured" : connection.authentication_required ? "missing" : "not required"}`);
+    appendText(item, "small", connection.endpoint);
+    appendText(item, "small", connection.executable ? "Matching adapter is configured" : "Saved settings do not enable execution");
+    const actions = document.createElement("div");
+    actions.className = "button-row";
+    const edit = appendText(actions, "button", "Edit", "button secondary");
+    edit.type = "button";
+    edit.disabled = !canOperate;
+    edit.addEventListener("click", () => {
+      byId("providerConnectionName").value = connection.provider_name;
+      byId("providerConnectionDisplay").value = connection.display_name;
+      byId("providerConnectionProtocol").value = connection.protocol;
+      byId("providerConnectionEndpoint").value = connection.endpoint;
+      byId("providerConnectionAuthEnv").value = connection.authentication_env || "";
+      byId("providerConnectionSettings").value = JSON.stringify(connection.settings || {}, null, 2);
+      byId("providerConnectionStatus").textContent = "The environment variable name is shown for editing; its credential value remains in the backend process.";
+      byId("providerConnectionForm").scrollIntoView({behavior: "smooth", block: "center"});
+    });
+    const refresh = appendText(actions, "button", "Refresh status", "button secondary");
+    refresh.type = "button";
+    refresh.disabled = !canOperate;
+    refresh.addEventListener("click", async () => {
+      refresh.disabled = true;
+      try {
+        const result = await api(`/api/v1/provider-connections/${encodeURIComponent(connection.provider_name)}/refresh`, {method: "POST"});
+        byId("providerConnectionStatus").textContent = JSON.stringify(result, null, 2);
+        await loadProviderConnections();
+      } catch (error) {
+        byId("providerConnectionStatus").textContent = error.message;
+      } finally {
+        refresh.disabled = !canOperate;
+      }
+    });
+    const retire = appendText(actions, "button", "Retire", "button secondary");
+    retire.type = "button";
+    retire.disabled = !canOperate || !connection.active;
+    retire.addEventListener("click", async () => {
+      if (!window.confirm(`Retire saved connection ${connection.provider_name}?`)) return;
+      try {
+        const result = await api(`/api/v1/provider-connections/${encodeURIComponent(connection.provider_name)}`, {method: "DELETE"});
+        byId("providerConnectionStatus").textContent = JSON.stringify(result, null, 2);
+        await loadProviderConnections();
+      } catch (error) {
+        byId("providerConnectionStatus").textContent = error.message;
+      }
+    });
+    item.append(actions);
+    container.append(item);
+  }
 }
 
 async function loadExtensions() {
@@ -1784,6 +1844,7 @@ async function loadFinancialPolicy() {
 async function refreshAll() {
   const checks = await Promise.allSettled([
     loadProviders(),
+    loadProviderConnections(),
     loadExtensions(),
     loadProjects(),
     loadModels(),
@@ -1835,6 +1896,31 @@ connectionForm.addEventListener("submit", async (event) => {
   }
 });
 
+byId("providerConnectionForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!canOperate) return;
+  const providerName = byId("providerConnectionName").value.trim();
+  try {
+    const settings = JSON.parse(byId("providerConnectionSettings").value || "{}");
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("Settings must be a JSON object.");
+    const result = await api(`/api/v1/provider-connections/${encodeURIComponent(providerName)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        provider_name: providerName,
+        display_name: byId("providerConnectionDisplay").value.trim(),
+        protocol: byId("providerConnectionProtocol").value.trim(),
+        endpoint: byId("providerConnectionEndpoint").value.trim(),
+        authentication_env: byId("providerConnectionAuthEnv").value.trim() || null,
+        settings,
+      }),
+    });
+    byId("providerConnectionStatus").textContent = JSON.stringify(result, null, 2);
+    await loadProviderConnections();
+  } catch (error) {
+    byId("providerConnectionStatus").textContent = error.message;
+  }
+});
+
 byId("disconnectButton").addEventListener("click", () => {
   dashboardSession += 1;
   apiKey = "";
@@ -1858,6 +1944,7 @@ byId("disconnectButton").addEventListener("click", () => {
   for (const id of ["benchmarkDefinitionForm", "benchmarkForm", "artifactPipelineForm", "uploadMediaForm"]) byId(id).reset();
   for (const elementId of [
     "providerStatus",
+    "providerConnections",
     "extensionInventory",
     "retiredCustomModels",
     "modelRows",
@@ -1882,6 +1969,7 @@ byId("disconnectButton").addEventListener("click", () => {
   byId("audioTranscriptionResult").textContent = "No transcription yet.";
   for (const formId of [
     "customProviderForm",
+    "providerConnectionForm",
     "extensionForm",
     "workspaceTestForm",
     "imageAnalysisForm",
@@ -1891,6 +1979,7 @@ byId("disconnectButton").addEventListener("click", () => {
   ]) {
     byId(formId).reset();
   }
+  byId("providerConnectionStatus").textContent = "No provider connection selected.";
   byId("registeredModels").replaceChildren();
   byId("workspaceDependencyEnvironment").replaceChildren();
   for (const [elementId, message] of [

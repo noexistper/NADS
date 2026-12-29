@@ -122,6 +122,8 @@ def test_generic_provider_operation_api_forwards_dynamic_operation_and_authoriza
             "model": "private-terrain-runtime-r51:survey-r51",
             "operation": "terrain_forecasting_v5",
             "input_payload": {"start": {"lat": 1.0, "lon": 2.0}},
+            "input_schema": {"type": "object", "required": ["start"], "properties": {"start": {"type": "object"}}},
+            "output_schema": {"type": "object", "required": ["route"], "properties": {"route": {"type": "array", "items": {"type": "string"}}}},
             "record_history": False,
             "paid_execution_authorized": True,
             "budget_scope_id": "project-general-workflow-r51",
@@ -135,6 +137,8 @@ def test_generic_provider_operation_api_forwards_dynamic_operation_and_authoriza
         "model": "private-terrain-runtime-r51:survey-r51",
         "operation": "terrain_forecasting_v5",
         "input_payload": {"start": {"lat": 1.0, "lon": 2.0}},
+        "input_schema": {"type": "object", "required": ["start"], "properties": {"start": {"type": "object"}}},
+        "output_schema": {"type": "object", "required": ["route"], "properties": {"route": {"type": "array", "items": {"type": "string"}}}},
         "options": None,
         "max_output_tokens": 2048,
         "record_history": False,
@@ -154,6 +158,21 @@ def test_generic_provider_operation_api_rejects_invalid_operation_labels(monkeyp
         },
     )
     assert response.status_code == 422
+
+
+def test_generic_provider_operation_api_rejects_unsupported_schema_before_dispatch(monkeypatch):
+    monkeypatch.setenv("NADS_API_KEY", "configured-test-token")
+    monkeypatch.setattr(execution_api.provider_manager, "execute_operation", lambda **kwargs: (_ for _ in ()).throw(AssertionError("No dispatch expected")))
+    response = create_client().post(
+        "/api/v1/executions/operation",
+        headers={"Authorization": "Bearer configured-test-token"},
+        json={
+            "provider": "private", "model": "private:model", "operation": "future_operation",
+            "input_payload": {"value": 1}, "output_schema": {"type": "object", "patternProperties": {}},
+        },
+    )
+    assert response.status_code == 422
+    assert "unsupported keywords" in response.json()["detail"][0]["msg"]
 
 
 def test_embedding_api_forwards_bounded_inputs_and_history_control(monkeypatch):

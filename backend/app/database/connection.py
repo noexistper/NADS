@@ -61,6 +61,7 @@ def create_database():
     )
     from app.database.models.model_selection_policy import ModelSelectionPolicy, ModelSelectionPolicyEvent
     from app.database.models.model_evaluation_event import ModelEvaluationEvent
+    from app.database.models.provider_connection import ProviderConnection
 
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)

@@ -70,6 +70,19 @@
             </div>
           </div>
           <div id="providerStatus" class="provider-grid"></div>
+          <h3 class="subheading">Provider connection registry</h3>
+          <p class="muted compact-note">Saved endpoint settings remain separate from installed adapters. Credentials are named by environment variable and stay in the backend process.</p>
+          <form id="providerConnectionForm" class="stack-form">
+            <label>Provider identity <input id="providerConnectionName" maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,99}" required></label>
+            <label>Display name <input id="providerConnectionDisplay" maxlength="200" required></label>
+            <label>Adapter protocol <input id="providerConnectionProtocol" maxlength="120" required placeholder="protocol-name/version"></label>
+            <label>Endpoint <input id="providerConnectionEndpoint" type="url" maxlength="2048" required placeholder="https://service.example/api"></label>
+            <label>Authentication environment variable (optional) <input id="providerConnectionAuthEnv" maxlength="128" pattern="[A-Za-z_][A-Za-z0-9_]{0,127}" placeholder="SERVICE_API_KEY"></label>
+            <label>Adapter settings (JSON object) <textarea id="providerConnectionSettings" rows="4" maxlength="65536" spellcheck="false">{}</textarea></label>
+            <button class="button secondary" type="submit">Save or reactivate connection</button>
+          </form>
+          <pre id="providerConnectionStatus" class="result-box" aria-live="polite">No provider connection selected.</pre>
+          <div id="providerConnections" class="item-list"></div>
         </article>
 
         <article class="panel">

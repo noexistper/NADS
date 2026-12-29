@@ -560,6 +560,8 @@ class ProviderManager:
         operation: str,
         input_payload: dict[str, Any],
         *,
+        input_schema: dict[str, Any] | None = None,
+        output_schema: dict[str, Any] | None = None,
         max_output_tokens: int = 2048,
         record_history: bool = True,
         paid_execution_authorized: bool = False,
@@ -580,6 +582,8 @@ class ProviderManager:
             raise ValueError("Generic operation input must be finite JSON data.") from error
         if len(prompt.encode("utf-8")) > 1_000_000:
             raise ValueError("Generic operation input exceeds the 1 MB limit.")
+        from app.workspaces.artifact_dispatch import ArtifactDispatchService
+        ArtifactDispatchService._validate_json_schema(input_payload, input_schema, "Generic operation input")
         if options is not None:
             if not isinstance(options, dict):
                 raise ValueError("Generic operation options must be a JSON object.")
@@ -637,6 +641,9 @@ class ProviderManager:
                 self._end_provider_call(admission)
             if not isinstance(raw_result, dict) or "output" not in raw_result:
                 raise ValueError("Provider operation returned no typed output.")
+            ArtifactDispatchService._validate_json_schema(
+                raw_result["output"], output_schema, "Generic operation output",
+            )
             output_json = json.dumps(
                 raw_result["output"], ensure_ascii=False, allow_nan=False, separators=(",", ":"),
             )
