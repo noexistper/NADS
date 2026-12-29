@@ -560,13 +560,22 @@ def test_failed_provider_file_response_preserves_bounded_failure_reason(tmp_path
     ).execute(spec))
 
     assert result["status"] == "failed"
-    assert "provider marked the response unsuccessful" in result["error"]
+    assert "provider request timed out" in result["error"]
 
 
 def test_provider_response_diagnostics_distinguish_bounded_failure_categories():
     assert _provider_response_issue(SimpleNamespace(success=False, response="partial"), 20) == (
         "provider marked the response unsuccessful"
     )
+    assert _provider_response_issue(SimpleNamespace(
+        success=False, response="", error="request context length exceeded private prompt contents",
+    ), 20) == "provider context allocation rejected"
+    assert _provider_response_issue(SimpleNamespace(
+        success=False, response="", error="connection refused by local endpoint",
+    ), 20) == "provider unavailable"
+    assert _provider_response_issue(SimpleNamespace(
+        success=False, response="", error="private provider detail",
+    ), 20) == "provider request failed; details withheld"
     assert _provider_response_issue(SimpleNamespace(success=True, response="  "), 20) == (
         "provider response was empty"
     )

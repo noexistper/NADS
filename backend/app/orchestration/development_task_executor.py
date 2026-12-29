@@ -118,7 +118,20 @@ def _bounded_handover_excerpt(value: str, limit: int) -> str:
 def _provider_response_issue(result, maximum_chars: int) -> str | None:
     """Return a content-free failure category for bounded generated responses."""
     if not getattr(result, "success", False):
-        return "provider marked the response unsuccessful"
+        error = str(getattr(result, "error", "") or "").casefold()
+        if any(token in error for token in ("context", "num_ctx", "token estimate", "context length")):
+            category = "provider context allocation rejected"
+        elif any(token in error for token in ("timeout", "timed out", "deadline exceeded")):
+            category = "provider request timed out"
+        elif any(token in error for token in ("connection", "unavailable", "connecterror")):
+            category = "provider unavailable"
+        elif any(token in error for token in ("rate limit", "too many requests", "429")):
+            category = "provider rate limited the request"
+        elif error:
+            category = "provider request failed; details withheld"
+        else:
+            category = "provider marked the response unsuccessful"
+        return category
     response = getattr(result, "response", None)
     if not isinstance(response, str):
         return "provider response was not text"
