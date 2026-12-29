@@ -371,7 +371,7 @@ def list_agent_jobs(
 def _require_job_owner(job_id: str, role: str) -> None:
     owner_lookup = getattr(agent_job_repository, "owner_id", None)
     owner_id = owner_lookup(job_id) if callable(owner_lookup) else None
-    if owner_id is not None and role != "admin" and owner_id != get_current_principal_id():
+    if role != "admin" and owner_id != get_current_principal_id():
         # Conceal existence and payload of another credential's job.
         raise HTTPException(status_code=404, detail="Agent job not found.")
 

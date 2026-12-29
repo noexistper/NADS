@@ -79,6 +79,35 @@ def test_job_priority_is_operator_gated_bounded_and_only_changes_queued_jobs(mon
     assert state["priority"] == 7
 
 
+def test_agent_job_history_hides_ownerless_and_foreign_jobs_from_operators(sessions, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("NADS_OPERATOR_API_KEY", "job-owner-operator")
+    monkeypatch.setenv("NADS_READONLY_API_KEY", "job-owner-reader")
+    repository = AgentJobRepository(sessions)
+    operator_owner = "credential_" + hashlib.sha256(b"job-owner-operator").hexdigest()
+    foreign_owner = "credential_" + hashlib.sha256(b"foreign-job-owner").hexdigest()
+    with principal_scope(operator_owner):
+        owned = repository.enqueue({"task": "Owned work"})
+    with principal_scope(foreign_owner):
+        foreign = repository.enqueue({"task": "Foreign work"})
+    with principal_scope(None):
+        legacy = repository.enqueue({"task": "Legacy ownerless work"})
+    monkeypatch.setattr(agents_api, "agent_job_repository", repository)
+    app = FastAPI()
+    app.include_router(agents_api.router)
+    client = TestClient(app)
+    operator = {"Authorization": "Bearer job-owner-operator"}
+    reader = {"Authorization": "Bearer job-owner-reader"}
+
+    listed = client.get("/api/v1/agents/jobs", headers=operator).json()["jobs"]
+    assert [job["job_id"] for job in listed] == [owned["job_id"]]
+    assert client.get(f"/api/v1/agents/jobs/{owned['job_id']}", headers=operator).status_code == 200
+    assert client.get(f"/api/v1/agents/jobs/{foreign['job_id']}", headers=operator).status_code == 404
+    assert client.get(f"/api/v1/agents/jobs/{legacy['job_id']}", headers=operator).status_code == 404
+    assert client.get("/api/v1/agents/jobs", headers=reader).json()["jobs"] == []
+
+
 def test_queue_claim_is_atomic_and_recovers_expired_jobs(sessions):
     repo = AgentJobRepository(sessions)
     first = repo.enqueue({"task": "First"})

@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, select
 
 from app.database.connection import SessionLocal, create_database
 from app.database.models.benchmark_run import BenchmarkRun
@@ -75,7 +75,7 @@ class BenchmarkRepository:
         if model_id:
             statement = statement.where(BenchmarkRun.model_id == model_id)
         if owner_id is not None:
-            statement = statement.where(or_(BenchmarkRun.owner_id == owner_id, BenchmarkRun.owner_id.is_(None)))
+            statement = statement.where(BenchmarkRun.owner_id == owner_id)
         statement = statement.order_by(
             desc(BenchmarkRun.completed_at)
         ).limit(limit)
@@ -101,7 +101,7 @@ class BenchmarkRepository:
             BenchmarkRun.model_id.in_(unique_model_ids)
         )
         if owner_id is not None:
-            statement = statement.where(or_(BenchmarkRun.owner_id == owner_id, BenchmarkRun.owner_id.is_(None)))
+            statement = statement.where(BenchmarkRun.owner_id == owner_id)
         with SessionLocal() as db:
             runs = [
                 self._serialize(record)

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 
 from app.database.connection import SessionLocal
 from app.database.models.agent_job import AgentJob
@@ -216,7 +216,7 @@ class AgentJobRepository:
             query = query.where(AgentJob.payload["workspace_id"].as_string().is_(None))
         if owner_id is not None:
             owner = AgentJob.payload["budget_user_id"].as_string()
-            query = query.where(or_(owner == owner_id, owner.is_(None)))
+            query = query.where(owner == owner_id)
         query = query.order_by(AgentJob.created_at.desc(), AgentJob.job_id.desc())
         with self.sessions() as db:
             return [

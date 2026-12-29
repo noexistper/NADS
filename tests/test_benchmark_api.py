@@ -175,7 +175,8 @@ def test_benchmark_history_is_credential_scoped_and_admin_visible(monkeypatch):
 
         def list_all(self, **kwargs):
             requested_owners.append(kwargs.get("owner_id"))
-            return list(self.saved)
+            owner_id = kwargs.get("owner_id")
+            return [run for run in self.saved if owner_id is None or self.owner_id(run["benchmark_id"]) == owner_id]
 
         def compare(self, model_ids, category=None, owner_id=None):
             requested_owners.append(owner_id)
@@ -200,8 +201,11 @@ def test_benchmark_history_is_credential_scoped_and_admin_visible(monkeypatch):
 
     principal = "credential_owner_b"
     assert client.get("/api/v1/benchmarks/bench-test-1", headers=reader).status_code == 404
+    assert client.get("/api/v1/benchmarks/bench-legacy", headers=reader).status_code == 404
+    assert client.get("/api/v1/benchmarks/", headers=reader).json()["benchmarks"] == []
     admin = {"Authorization": "Bearer benchmark-admin-key"}
     assert client.get("/api/v1/benchmarks/bench-test-1", headers=admin).status_code == 200
+    assert client.get("/api/v1/benchmarks/", headers=admin).json()["count"] == 1
 
 
 def test_benchmark_repository_persists_and_filters_private_owner(tmp_path, monkeypatch):
@@ -222,8 +226,9 @@ def test_benchmark_repository_persists_and_filters_private_owner(tmp_path, monke
     assert repository.owner_id("bench-test-1") == "credential_owner_a"
     assert repository.owner_id("bench-legacy") is None
     visible = repository.list_all(owner_id="credential_owner_a")
-    assert {item["benchmark_id"] for item in visible} == {"bench-test-1", "bench-legacy"}
-    assert repository.list_all(owner_id="credential_owner_b") == [legacy]
+    assert {item["benchmark_id"] for item in visible} == {"bench-test-1"}
+    assert repository.list_all(owner_id="credential_owner_b") == []
+    assert {item["benchmark_id"] for item in repository.list_all()} == {"bench-test-1", "bench-legacy"}
     assert repository.owner_id("bench-test-1") not in owned
     engine.dispose()
 
