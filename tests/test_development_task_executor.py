@@ -7,6 +7,7 @@ from app.orchestration.development_task_executor import (
     DevelopmentTaskExecutor,
     _bounded_handover_excerpt,
     _correct_named_deno_tests,
+    _estimated_provider_input_tokens,
     _provider_response_issue,
     _parse_json_object,
     _runtime_test_scaffold_issues,
@@ -502,6 +503,10 @@ def test_output_budget_rejects_a_prompt_that_leaves_no_safe_generation_room(monk
     )
 
     assert budget < 128
+
+
+def test_provider_input_estimate_matches_utf8_context_safety_formula():
+    assert _estimated_provider_input_tokens("😀😀", "x") == 3
 
 
 def test_large_source_handover_keeps_both_ends_within_budget():
