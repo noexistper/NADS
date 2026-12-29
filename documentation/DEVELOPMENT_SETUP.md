@@ -1,5 +1,9 @@
 # NADS Development Setup
 
+## Version 1.0 acceptance status
+
+The latest deterministic regression passed **559 tests** with **10 expected opt-in skips**. Docker Engine and Ollama are reachable. The installed `qwen3.5:9b` passed a local queue/generation/isolated-test/repair smoke with one inference at a time. Full cross-runtime delivery requires a task context of at least 3072 tokens and at least 512 MB free VRAM under the unchanged resource reserve; this host reported 475 MB free and the scheduler correctly denied execution. Do not lower the reserve to force acceptance. The exact fail-closed PowerShell commands are in `PROJECT_PROGRESS.md`; they check the installed model and use only preloaded Docker images.
+
 ## Isolated local data locations
 
 By default, SQLite data lives at `backend/nads.db` and generated workspaces live at `backend/workspaces`. Operators can set `NADS_DATABASE_PATH` and `NADS_WORKSPACE_ROOT` in the process environment before starting NADS to use different locations. The database path is read at process startup; the workspace root is selected when the workspace service is created. Relative configured paths resolve from the process working directory for the database and workspace service respectively. Keep both locations on storage with appropriate access controls and backups. These settings do not migrate or copy existing data; an empty database is initialized at a new path, while an existing database at that path is opened and upgraded through the normal additive migrations.
@@ -24,7 +28,7 @@ Provider connections can be saved independently of adapters with operator-only `
 
 Adapters can also declare open-vocabulary JSON operations by setting `adapter_operations` and implementing `execute_operation()`. Operator-only `POST /api/v1/executions/operation` accepts a bounded JSON object plus optional input/output schemas. Both schemas use NADS's bounded JSON Schema subset and unsupported definitions fail before provider dispatch. Output validation runs after the provider returns and before a successful result is recorded. Provider authorization, live extension trust, rate admission, resource admission, budget reservation, usage accounting and history controls remain centralized in `ProviderManager`.
 
-Passive `GET /api/v1/models/{model_id}/lifecycle` reads use cached connectivity and do not probe providers. Operators can explicitly refresh one registered provider with `POST /api/v1/models/{model_id}/lifecycle/health-check`; the response includes the fresh provider health result and a lifecycle snapshot persisted under the operator credential identity. Unknown adapters fail without a probe.
+Passive `GET /api/v1/models/{model_id}/lifecycle` reads use cached connectivity, runtime activity, and resource admission evidence; they do not call provider adapters. Runtime and resource evidence older than 60 seconds is shown as unknown. Operators can explicitly refresh one registered provider with `POST /api/v1/models/{model_id}/lifecycle/health-check`; the response includes the fresh provider health result and a lifecycle snapshot persisted under the operator credential identity. Unknown adapters fail without a probe.
 
 Model capability evidence can include a bounded provenance label, observation timestamp and optional expiry. `PUT /api/v1/models/capabilities/{capability}/evidence` updates declared or inferred evidence for an open-vocabulary capability and writes a model-change audit event. Expired evidence is reported as unknown and fails allocator, lifecycle, artifact and provider-operation readiness. Existing records without expiry retain their legacy evidence state until an operator adds expiry metadata.
 

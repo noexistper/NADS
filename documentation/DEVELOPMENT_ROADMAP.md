@@ -1,5 +1,9 @@
 # NADS Development Roadmap and Progress
 
+## Previous continuation: independent lifecycle and exact workspace ownership
+
+At `d3ee76c`, lifecycle snapshot runtime state was separated from inventory state. Current cached resource/runtime evidence is bounded to 60 seconds; stale or missing local resource evidence is unknown and cannot report readiness. Ownerless workspaces and their sessions/artifacts are admin-only for recovery; non-admin routes require exact owner identity. Focused lifecycle/workspace tests: **47 passed**; full regression: **557 passed, 10 expected skips**. Completion is **97.375%**.
+
 ## Latest continuation: durable typed collaboration and role recovery
 
 The current implementation persists collaboration role dependencies and typed outputs so dependent roles can resume across a database restart without repeating successful provider operations. The operation call remains subject to ProviderManager authorization and schema validation; internal dependency fields are reserved from user input. Focused orchestration/migration tests: **31 passed**; full regression: **554 passed, 10 expected skips**. Weighted completion at the collaboration checkpoint was **95.625%**.
@@ -1059,3 +1063,8 @@ Adapter-declared operation requirements and request-specific capability evaluati
 ## Provider accounting in persistent resource monitoring at d685eb9
 
 The operator resource snapshot now includes the existing bounded, owner-attributed execution/metering aggregate. It reports input/output/total token counts, known cost bases, unknown-cost counts, record-window size and truncation, with no prompts, responses or provider/model identities. The resource snapshot remains stored by the existing history repository and the route remains operator-gated. A real repository-backed API test writes only content-free metering to a temporary SQLite database and verifies the resource API sees the values while execution history remains empty. Resource/financial targeted tests: **24 passed**; full regression: **490 passed, 10 expected skips**. The host/container monitoring-history criterion advances **75% ? 100%**, resource component **87.5% ? 93.75%**, and overall **85.750% ? 86.250%** (remaining **13.750%**). Adaptive remote concurrency remains 75%; laptop local inference remains capped at one.
+
+
+## Current Version 1.0 verification state (2026-12-29)
+
+Weighted completion is **98.000%** based on the fixed checklist in `PROJECT_PROGRESS.md`. The latest full regression passed **559 tests, 10 expected skips**. Provider-neutral generic report dispatch is verified across resources, usage, pricing and rate limits, including redaction. Provider and external-agent extension callbacks still execute in process after trust/digest verification; a verifiable runtime isolation boundary remains incomplete. Ollama local queue/generation/isolated-test/repair integration passed once, while broad cross-runtime delivery was denied by the configured 512 MB free-VRAM reserve (475 MB was available at the smallest context that fit task snapshots). The user confirmed manual provider-connection dashboard lifecycle acceptance. No release checkpoint is claimed.

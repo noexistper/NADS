@@ -1,22 +1,30 @@
 # NADS Project Handover
 
-## Latest continuation: cross-workflow owner isolation
+## Latest verified release state
+
+Latest implementation checkpoint: `763e1e1` (generic provider report dispatch and bounded lifecycle-plan repair). Weighted completion is **98.000%**, leaving **2.000 points**. Full regression: **559 passed, 10 expected skips**; JavaScript syntax and `git diff --check` passed. Docker Engine 29.10.2 is reachable; its preloaded isolation/runtime/egress acceptance previously passed **34 tests**. Ollama is reachable and the installed `qwen3.5:9b` passed the local queue/generation/isolated-test/repair integration (**1 passed**) with single-inference concurrency. Manual provider-connection dashboard save, refresh, retire and reactivate checks passed by user confirmation.
+
+The broad local delivery acceptance did not pass on this host. At 2048 context a later task required 2556 context tokens; at 3072 context only 475 MB VRAM was free against the configured 512 MB reserve; at 4096 the resource gate denied scheduling. No resource, approval or financial limit was changed. The remaining exact weighted criteria are trusted provider/external-agent execution isolation (**0.625 points**), the persistence/security isolation matrix (**0.375 points**), and integrated cross-runtime delivery acceptance (**1.000 point**). The provider-neutral stream/cancel/resource/usage/pricing dispatch criterion is verified at 100% through generic contract tests. No release checkpoint has been created.
+
+The live acceptance uses temporary SQLite/workspaces, preloaded digest-pinned Docker images, no dependency acquisition, and no paid provider calls. Exact PowerShell commands and the current host's resource evidence are in `PROJECT_PROGRESS.md`. Startup instructions remain in `README.md` and `DEVELOPMENT_SETUP.md`.
+
+## Previous checkpoint: cross-workflow owner isolation
 
 Non-admin list and detail access now excludes ownerless and foreign-owned collaboration runs, agent jobs and benchmark runs. Benchmark compare/trend queries and job listing are exact-owner scoped. Focused orchestration/job/benchmark set passed **86**; full regression passed **556**, with **10 expected skips**. Weighted completion remains **96.125%** because inventory, artifact and all-workflow isolation acceptance is still open. Checkpoint `3647e58`.
 
-## Current Docker and manual acceptance checkpoint
+## Earlier Docker isolation checkpoint (34 tests)
 
-Docker Engine 29.10.2 is reachable. The opt-in tests in `tests/test_dependencies.py` and `tests/test_workspace_test_runner.py` passed **34** using already loaded digest-pinned Python, Node and Rust images. No NADS smoke containers or named temporary networks remained. Ollama `127.0.0.1:11434` is unavailable. The full deterministic regression remains **556 passed, 10 expected skips**; focused ownership/collaboration/lifecycle/provider/dashboard set passed **119**; JavaScript syntax passed. The current checklist is still **96.125%** because Docker tests do not complete provider isolation, cross-workflow ownership, or local inference criteria. Manual dashboard steps and fail-closed PowerShell acceptance commands are in `PROJECT_PROGRESS.md`.
+At this earlier checkpoint Docker tests passed **34** and the deterministic regression passed **557**, with **10 expected skips**. Ollama was unavailable at that time. The later current service and regression state is recorded at the top of this handover and in `PROJECT_PROGRESS.md`.
 
 ## Previous release state and remaining execution limits
 
-Latest full regression before this checkpoint: **555 passed, 10 expected skips**; weighted completion: **96.125%**. The working tree was clean at `107c8ce` before the cross-workflow ownership checkpoint. At that earlier checkpoint, Docker Engine and local Ollama were unavailable. The fresh provider-connection dashboard browser acceptance could not run: automatic command review rejected the headless Edge remote-debugging launch and returned only “blocked by policy.” No bypass was attempted. Remaining weighted scope is trusted extension isolation/provider-report coverage, one lifecycle snapshot criterion, the cross-workflow ownership matrix, and broad cross-runtime acceptance. The browser command rejection prevents the requested dashboard acceptance evidence; lack of local Ollama prevents current inference verification.
+Latest full regression before this checkpoint: **555 passed, 10 expected skips**; weighted completion: **96.125%**. The later cross-workflow ownership checkpoint is `3647e58`; lifecycle and workspace ownership checkpoint `d3ee76c` follows. At that earlier checkpoint, Docker Engine and local Ollama were unavailable. The fresh provider-connection dashboard browser acceptance could not run: automatic command review rejected the headless Edge remote-debugging launch and returned only “blocked by policy.” No bypass was attempted. Remaining weighted scope is trusted extension isolation/provider-report coverage, one lifecycle snapshot criterion, the cross-workflow ownership matrix, and broad cross-runtime acceptance. The browser command rejection prevents the requested dashboard acceptance evidence; lack of local Ollama prevents current inference verification.
 
 ## Previous continuation: durable typed collaboration and role recovery
 
 Implementation checkpoint `ef6e7a2`. Durable collaboration runs now persist the role dependency graph. Typed role operations execute through the central provider manager; dependent roles receive bounded persisted JSON outputs from completed prerequisites, and resume after a SQLite close/reopen reuses completed work without replay. Caller input cannot set internal task or dependency fields. The focused orchestration and additive-migration tests passed **31**; full regression passed **553**, with **10 expected environment skips**. Weighted completion at that checkpoint was **95.625%**, leaving **4.375%**. Docker Engine and local Ollama remain unavailable; live acceptance is not claimed.
 
-## Latest continuation: collaboration history owner isolation
+## Previous continuation: collaboration history owner isolation
 
 Non-admin collaboration history now filters to the exact credential owner. Legacy ownerless runs are hidden from non-admin list and detail routes while remaining available to admin recovery. Tests cover owned, foreign, and ownerless run access. Focused orchestration/migration tests: **32 passed**; full regression: **555 passed, 10 expected skips**. The weighted completion remains **96.125%** because the all-workflow ownership matrix remains incomplete.
 
@@ -30,7 +38,7 @@ Implementation checkpoints `dfcabef` (provider-neutral JSON operation dispatch),
 
 Saved connections accept unknown provider identities and protocols without making them executable. Exact adapter protocol matching, managed-connection opt-in, authentication reporting and explicit connectivity refresh are separate checks. Credential values stay in environment variables; retired connections can be edited and reactivated. Provider-neutral operation schemas use the same bounded validator as artifact pipelines. Model evidence includes source, observation time and optional expiry; expired evidence fails all readiness/allocation/dispatch checks. The durable artifact test now covers unlike providers and capabilities, parallel stages, failed-stage reassignment, verified joins, and finished-stage reuse.
 
-Remaining weighted work is trusted external-agent isolation and complete provider report coverage; lifecycle snapshot/health evidence; full owner/isolation acceptance; and final local/live platform delivery. Docker Engine and local Ollama are currently unavailable. Do not claim live runtime or local-inference acceptance for this checkout. No paid calls, downloads, deployments or production-data mutations were made.
+At that checkpoint, trusted external-agent isolation and provider report coverage, lifecycle snapshot/health evidence, owner/isolation acceptance and local/live delivery remained open. Current verified status and service availability are recorded at the top of this handover.
 
 ## Current implementation checkpoint: typed I/O and explicit conversion
 
