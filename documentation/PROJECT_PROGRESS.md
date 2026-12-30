@@ -4,7 +4,7 @@ Updated: 2026-12-30
 
 ## Overall completion
 
-Weighted release completion remains **99.000%**, leaving **1.000%**. Last committed checkpoints before this continuation: implementation `e76992f`, documentation `d71a92b`. Hosted-gate preparation has now passed the full regression: **601 passed, 11 expected environment skips**. No release checkpoint exists.
+Weighted release completion remains **99.000%**, leaving **1.000%**. Recovery checkpoint: `4553053` (provider-neutral gate, regression, and credit blocker). Hosted-gate preparation passed the full regression: **601 passed, 11 expected environment skips**. No Version 1.0 release checkpoint exists.
 
 ## Hosted final delivery gate preparation and credit blocker (2026-12-30)
 
