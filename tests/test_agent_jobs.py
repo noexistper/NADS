@@ -1105,7 +1105,10 @@ def test_provider_generated_session_plan_is_validated_and_persisted(sessions, mo
     session_repo = DevelopmentSessionRepository(sessions)
     monkeypatch.setattr(workspaces_api, "workspace_service", service)
     monkeypatch.setattr(workspaces_api, "development_session_repository", session_repo)
-    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    monkeypatch.setattr(
+        workspaces_api.provider_manager, "get_provider",
+        lambda _: type("LocalTestProvider", (), {"execution_scope": "local"})(),
+    )
     monkeypatch.setattr(workspaces_api.workspace_test_runner, "settings", lambda: object())
     calls = []
 

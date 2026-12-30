@@ -285,14 +285,17 @@ class DevelopmentTaskScheduler:
         # token. Reserve 400 tokens for instructions and output framing; the
         # previous 3.5 ratio plus 700-token envelope rejected valid 4k prompts.
         estimated_context = math.ceil(prompt_chars / 4) + 400
-        if task_type in MODEL_TASKS and estimated_context > context_budget:
-            self.sessions.note_task_blocker(
-                session["session_id"], task["task_id"],
-                f"Task snapshot needs about {estimated_context} context tokens; configured local budget is {context_budget}.",
-            )
-            return False
         budgets = dict(execution.get("budgets") or {})
-        budgets["provider_policy"] = "local_only"
+        provider_policy = budgets.get("provider_policy", "local_only")
+        if provider_policy not in {"local_only", "authorized_provider"}:
+            self.sessions.note_task_blocker(session["session_id"], task["task_id"],
+                "Session provider policy is invalid; no model call was started.")
+            return False
+        paid_execution_authorized = bool(execution.get("paid_execution_authorized"))
+        if provider_policy == "authorized_provider" and not paid_execution_authorized:
+            self.sessions.note_task_blocker(session["session_id"], task["task_id"],
+                "Hosted provider execution lacks explicit session authorization.")
+            return False
         project_limit = budgets.get("project_token_limit")
         project_used = self._session_token_usage(session)
         remaining = None if project_limit is None else max(0, int(project_limit) - project_used)
@@ -361,10 +364,12 @@ class DevelopmentTaskScheduler:
                 allocated = await self._allocate_coding_model(
                     estimated_context, excluded_models, session.get("project_id"),
                     benchmark_category=benchmark_category,
+                    provider_policy=provider_policy,
+                    paid_execution_authorized=paid_execution_authorized,
                 )
                 if allocated.get("status") == "allocated":
                     model_reassignment = {
-                        "status": "alternate_local_model_selected",
+                        "status": "alternate_model_selected",
                         "from_model": previous_model_id or excluded_models[-1],
                         "reason": "A prior bounded attempt or verified repair in this session failed for the same task category; the next eligible model is selected from measured evidence and resource policy.",
                     }
@@ -372,17 +377,19 @@ class DevelopmentTaskScheduler:
                     model_reassignment = {
                         "status": "all_eligible_models_failed_for_task_category",
                         "from_model": previous_model_id or excluded_models[-1],
-                        "reason": "Every currently eligible local model already failed this task category in the current session; no unsuccessful model is retried.",
+                        "reason": "Every currently eligible model already failed this task category in the current session; no unsuccessful model is retried.",
                     }
                     self.sessions.note_task_blocker(
                         session["session_id"], task["task_id"],
-                        "All eligible local models already failed this task category in the current session; no model was repeated.",
+                        "All eligible models already failed this task category in the current session; no model was repeated.",
                     )
                     return False
             else:
                 allocated = await self._allocate_coding_model(
                     estimated_context, project_id=session.get("project_id"),
                     benchmark_category=benchmark_category,
+                    provider_policy=provider_policy,
+                    paid_execution_authorized=paid_execution_authorized,
                 )
             if task_type == "debug_repair" and model_reassignment:
                 repair_escalation = model_reassignment
@@ -401,7 +408,22 @@ class DevelopmentTaskScheduler:
                     )
                     return False
                 self.sessions.note_task_blocker(session["session_id"], task["task_id"],
-                    "No available local model has confirmed coding capability and sufficient context.")
+                    "No available model has confirmed coding capability and sufficient context.")
+                return False
+            selected_context = selected.get("context_length")
+            if not isinstance(selected_context, int) or selected_context < estimated_context:
+                self.sessions.note_task_blocker(
+                    session["session_id"], task["task_id"],
+                    "Selected model context metadata is missing or below the measured task requirement.",
+                )
+                return False
+            selected_adapter = self.providers.get_provider(selected.get("provider"))
+            if selected_adapter is not None and getattr(selected_adapter, "execution_scope", "external") == "local" \
+                    and estimated_context > context_budget:
+                self.sessions.note_task_blocker(
+                    session["session_id"], task["task_id"],
+                    f"Task snapshot needs about {estimated_context} context tokens; configured local budget is {context_budget}.",
+                )
                 return False
             # Do not poll the provider on every resource-blocked scheduler
             # retry. Admission is checked first; availability is needed only
@@ -598,6 +620,7 @@ class DevelopmentTaskScheduler:
             "session_context_summary": summary_context,
             "allocation": allocation,
             "budgets": budgets,
+            "paid_execution_authorized": paid_execution_authorized,
             "budget_user_id": session.get("owner_id"),
             "project_id": session.get("project_id"),
         }
@@ -624,6 +647,8 @@ class DevelopmentTaskScheduler:
         self, estimated_context: int, excluded_model_ids: list[str] | None = None,
         project_id: str | None = None,
         benchmark_category: str | None = None,
+        provider_policy: str = "local_only",
+        paid_execution_authorized: bool = False,
     ) -> dict:
         try:
             owner_id = get_current_principal_id()
@@ -637,10 +662,14 @@ class DevelopmentTaskScheduler:
         if selection_mode != "authorized_auto":
             return {"status": "selection_confirmation_required", "selected_model": None,
                     "saved_selection_mode": selection_mode}
+        execution_scope = "external" if provider_policy == "authorized_provider" else "local"
+        if execution_scope == "external" and not paid_execution_authorized:
+            return {"status": "authorization_required", "selected_model": None}
+        resource_policy = self.resource_policy if execution_scope == "local" else None
         allocated = self.allocator.allocate(
             required_capabilities=["coding"], min_context_length=estimated_context,
-            excluded_model_ids=excluded_model_ids, resource_policy=self.resource_policy,
-            require_execution_adapter=True, execution_scope="local", required_operation="generation",
+            excluded_model_ids=excluded_model_ids, resource_policy=resource_policy,
+            require_execution_adapter=True, execution_scope=execution_scope, required_operation="generation",
             project_id=project_id, benchmark_category=benchmark_category,
         )
         if allocated.get("status") == "allocated":
@@ -649,8 +678,9 @@ class DevelopmentTaskScheduler:
             (item for item in model_registry.list_all()
              if item.status.value in {"available", "deployed"}
              and (adapter := self.providers.get_provider(item.provider)) is not None
-             and getattr(adapter, "execution_scope", "external") == "local"
-             and (item.metadata.context_length or 0) >= estimated_context
+             and getattr(adapter, "execution_scope", "external") == execution_scope
+             and ((item.metadata.context_length or 0) >= estimated_context
+                  or execution_scope == "external" and item.metadata.context_length is None)
              and item.model_id not in set(excluded_model_ids or [])
              and item.model_id not in set(selection_policy.get("excluded_model_ids", []))
              and (not selection_policy.get("pinned_model_ids")
@@ -662,11 +692,12 @@ class DevelopmentTaskScheduler:
             key=lambda item: (item.metadata.context_length or 0, item.model_id),
             reverse=True,
         )
-        resource_state = self.resource_policy.sampler()
+        resource_state = self.resource_policy.sampler() if execution_scope == "local" else None
         viable = []
         resource_rejections = []
         for candidate in candidates:
-            assessment = self.resource_policy.evaluate(candidate, estimated_context, resource_state)
+            assessment = (self.resource_policy.evaluate(candidate, estimated_context, resource_state)
+                          if execution_scope == "local" else {"eligible": True, "reasons": []})
             if assessment["eligible"]:
                 viable.append(candidate)
             else:
@@ -683,6 +714,8 @@ class DevelopmentTaskScheduler:
                     prompt="Write exactly one Python function: def nads_coding_probe(value: int) -> int: return value + 1",
                     instructions="Return only the requested Python function. Do not include Markdown or explanation.",
                     max_output_tokens=64, record_history=False,
+                    paid_execution_authorized=paid_execution_authorized,
+                    budget_scope_id=project_id,
                 )
             except (ValueError, OSError):
                 continue
@@ -692,15 +725,22 @@ class DevelopmentTaskScheduler:
                 # from this scheduler instance.
                 continue
             self._coding_probe_verified.add(candidate.model_id)
+            verified_metadata = candidate.metadata
+            if execution_scope == "external" and verified_metadata.context_length is None:
+                # Unknown hosted context is not treated as unlimited. The live
+                # probe proves only this request size; later larger prompts are
+                # independently filtered against their measured requirement.
+                verified_metadata = verified_metadata.model_copy(update={"context_length": estimated_context})
             verified = candidate.model_copy(update={
                 "capabilities": candidate.capabilities.model_copy(update={"coding": True}),
                 "capability_evidence": {**candidate.capability_evidence, "coding": "verified"},
+                "metadata": verified_metadata,
             })
             model_registry.register(verified)
             allocated = self.allocator.allocate(
                 required_capabilities=["coding"], min_context_length=estimated_context,
-                preferred_model_id=candidate.model_id, resource_policy=self.resource_policy,
-                require_execution_adapter=True, execution_scope="local", required_operation="generation",
+                preferred_model_id=candidate.model_id, resource_policy=resource_policy,
+                require_execution_adapter=True, execution_scope=execution_scope, required_operation="generation",
                 project_id=project_id, benchmark_category=benchmark_category,
             )
             if allocated.get("status") == "allocated":

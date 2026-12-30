@@ -9,11 +9,12 @@ from app.orchestration.development_scheduler import DevelopmentTaskScheduler
 from app.workspaces.repair import propose_tested_repair
 
 
-def test_budget_request_is_bounded_and_local_only():
+def test_budget_request_is_bounded_and_external_scope_requires_explicit_policy():
     budget = DevelopmentBudgetRequest(project_token_limit=12000, task_token_limit=4000,
                                       execution_timeout_seconds=180, max_spend_usd=0)
     assert budget.provider_policy == "local_only"
     assert budget.execution_timeout_seconds == 180
+    assert DevelopmentBudgetRequest(provider_policy="authorized_provider").provider_policy == "authorized_provider"
     with pytest.raises(ValidationError):
         DevelopmentBudgetRequest(provider_policy="cloud")
     with pytest.raises(ValidationError):

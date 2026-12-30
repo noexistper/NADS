@@ -296,7 +296,9 @@ class DevelopmentBudgetRequest(BaseModel):
     task_token_limit: int | None = Field(default=None, ge=256, le=1_000_000)
     execution_timeout_seconds: int = Field(default=900, ge=30, le=900)
     max_spend_usd: float = Field(default=0.0, ge=0, le=1_000_000)
-    provider_policy: Literal["local_only"] = "local_only"
+    # External providers remain denied unless the session also carries the
+    # explicit paid-execution authorization checked by ProviderManager.
+    provider_policy: Literal["local_only", "authorized_provider"] = "local_only"
 
 
 class DevelopmentSessionAutoRunRequest(BaseModel):
@@ -308,6 +310,7 @@ class DevelopmentSessionAutoRunRequest(BaseModel):
     dependency_environment_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     max_attempts: int = Field(default=2, ge=1, le=3)
     budgets: DevelopmentBudgetRequest = Field(default_factory=DevelopmentBudgetRequest)
+    paid_execution_authorized: bool = False
 
 
 class DevelopmentSessionContextRequest(BaseModel):
@@ -1251,8 +1254,17 @@ def _complete_incomplete_lifecycle_plan(
     dependencies=[Depends(require_operator)],
 )
 async def plan_development_session(workspace_id: str, request: DevelopmentSessionPlanRequest):
-    if request.auto_run and request.provider.casefold() != "ollama":
-        raise HTTPException(status_code=422, detail="Automatic development sessions require local Ollama planning.")
+    provider_adapter = provider_manager.get_provider(request.provider)
+    if request.auto_run and provider_adapter is not None:
+        external = getattr(provider_adapter, "execution_scope", "external") != "local"
+        if external and (not request.paid_execution_authorized
+                         or request.budgets.provider_policy != "authorized_provider"):
+            raise HTTPException(
+                status_code=403,
+                detail="Hosted automatic delivery requires explicit paid-execution authorization and authorized_provider policy.",
+            )
+        if not external and request.budgets.provider_policy != "local_only":
+            raise HTTPException(status_code=422, detail="Local automatic delivery requires local_only provider policy.")
     try:
         workspace = workspace_service.get(workspace_id)
     except WorkspaceNotFoundError as error:
@@ -1441,7 +1453,9 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
     )
     if request.auto_run:
         execution = {"language": language, "test_paths": test_paths, "source_paths": source_paths,
-                     "dependency_environment_id": None, "agent_policy": "ollama_coding_only",
+                     "dependency_environment_id": None,
+                     "agent_policy": ("authorized_model_selection" if request.budgets.provider_policy == "authorized_provider"
+                                      else "ollama_coding_only"),
                      "paid_execution_authorized": request.paid_execution_authorized,
                      "planning_authorization_provider": request.provider,
                      "budgets": {**request.budgets.model_dump(), "planning_usage": planner_usage}}
@@ -1534,6 +1548,11 @@ def save_development_session_context(
 def enable_automatic_session_scheduling(
     workspace_id: str, session_id: str, request: DevelopmentSessionAutoRunRequest,
 ):
+    if request.budgets.provider_policy == "authorized_provider" and not request.paid_execution_authorized:
+        raise HTTPException(
+            status_code=403,
+            detail="Hosted automatic delivery requires explicit paid-execution authorization.",
+        )
     session = development_session_repository.get(session_id)
     if session is None or session["workspace_id"] != workspace_id:
         raise HTTPException(status_code=404, detail="Development session not found.")
@@ -1596,7 +1615,9 @@ def enable_automatic_session_scheduling(
         "test_paths": test_paths,
         "source_paths": source_paths,
         "dependency_environment_id": request.dependency_environment_id,
-        "agent_policy": "ollama_coding_only",
+        "agent_policy": ("authorized_model_selection" if request.budgets.provider_policy == "authorized_provider"
+                         else "ollama_coding_only"),
+        "paid_execution_authorized": request.paid_execution_authorized,
         "budgets": request.budgets.model_dump(),
     }
     updated, error = development_session_repository.configure_auto_run(

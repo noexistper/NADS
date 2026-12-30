@@ -407,7 +407,7 @@ def test_ineffective_repair_escalates_to_another_eligible_local_model(tmp_path):
     with sessions() as db:
         payload = db.get(AgentJob, queued["job_id"]).payload
     assert payload["allocation"]["model_id"] == "local-review-model"
-    assert payload["repair_escalation"]["status"] == "alternate_local_model_selected"
+    assert payload["repair_escalation"]["status"] == "alternate_model_selected"
     assert payload["diagnostic_analysis"]["category"] == "assertion"
     assert len(payload["diagnostic_analysis"]["fingerprint"]) == 64
     assert payload["repair_strategy"] == "trace_contract_and_all_callers"
@@ -627,7 +627,7 @@ def test_failed_development_task_reassigns_to_another_measured_local_model(tmp_p
         payload = db.get(AgentJob, queued["job_id"]).payload
 
     assert payload["allocation"]["model_id"] == "local:measured-alternative"
-    assert payload["model_reassignment"]["status"] == "alternate_local_model_selected"
+    assert payload["model_reassignment"]["status"] == "alternate_model_selected"
     assert payload["model_reassignment"]["from_model"] == "local:weak-output-model"
     assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-output-model"]
     assert repository.get(session["session_id"])["tasks"][0]["model_attempt_history"][0]["model_id"] == "local:weak-output-model"
@@ -707,7 +707,7 @@ def test_scheduler_uses_prior_same_category_failure_for_model_reassignment(tmp_p
     assert allocator.calls[0]["benchmark_category"] == "reasoning"
     assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-reasoner"]
     assert payload["allocation"]["model_id"] == "local:strong-reasoner"
-    assert payload["model_reassignment"]["status"] == "alternate_local_model_selected"
+    assert payload["model_reassignment"]["status"] == "alternate_model_selected"
     assert payload["model_reassignment"]["from_model"] == "local:weak-reasoner"
     engine.dispose()
 

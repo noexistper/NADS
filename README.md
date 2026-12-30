@@ -4,7 +4,7 @@ NADS (NoExiOS Autonomous Development System) is a local-first, general-purpose A
 
 ## Current status
 
-Version 1.0 completion remains **99.000%**; integrated Python, JavaScript, TypeScript and Rust delivery acceptance is the only weighted gate still open. The latest full regression passed **601 tests** with **11 documented environment skips**. Local inference has the authorized `qwen3.5:9b` and `qwen2.5-coder:7b-instruct-q4_K_M` installed. Their live heterogeneous run showed task-specific strengths, but neither model completed all generated-project requirements within the existing workflow. The platform records failed model/repair evidence, avoids reusing a model after all eligible local models failed the same task category, and splits oversized planner target lists before schema validation. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for the fixed weighted checklist and current acceptance evidence.
+Version 1.0 completion remains **99.000%**; integrated Python, JavaScript, TypeScript and Rust delivery acceptance is the only weighted gate still open. The last verified full regression passed **601 tests** with **11 documented environment skips**. The installed `qwen3.5:9b` and `qwen2.5-coder:7b-instruct-q4_K_M` did not complete the unchanged four-language delivery workflow; those failures remain documented. The hosted acceptance gate is prepared, but no hosted API call has been made and no release checkpoint exists. See [PROJECT_PROGRESS.md](documentation/PROJECT_PROGRESS.md) for exact status and evidence.
 
 ## Run locally on Windows
 

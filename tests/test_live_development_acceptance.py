@@ -1,9 +1,9 @@
-"""Full local-model lifecycle acceptance in disposable SQLite/workspace storage.
+"""Four-language lifecycle acceptance in disposable SQLite/workspace storage.
 
-Set NADS_RUN_LOCAL_ACCEPTANCE=1 together with the documented Docker executable
-and preloaded image settings to run. Every generated file is executed only by
-the restricted Docker test runner. Proposal application is the explicit
-operator gate; model-generated implementation/test behavior exercises repair.
+Set NADS_RUN_DELIVERY_ACCEPTANCE=1 with a provider, model, preloaded Docker
+runtime, and (for external providers) an approved spend policy to run. Every
+generated file is executed only by the restricted Docker test runner. Proposal
+application is the explicit operator gate; generated behavior exercises repair.
 """
 
 import asyncio
@@ -33,7 +33,9 @@ from app.workspaces.test_runner import WorkspaceTestRunner
 from app.workspaces.runtime_registry import RuntimeRegistry
 
 
+PROVIDER = os.getenv("NADS_ACCEPTANCE_PROVIDER", "ollama").strip()
 MODEL = os.getenv("NADS_ACCEPTANCE_MODEL", "").strip()
+MAX_ACCEPTANCE_SPEND_USD = 10.50
 PLANNING_MODEL = os.getenv("NADS_ACCEPTANCE_PLANNING_MODEL", MODEL).strip()
 try:
     PLANNING_MODELS = json.loads(os.getenv("NADS_ACCEPTANCE_PLANNING_MODELS", "{}"))
@@ -68,13 +70,50 @@ BRIEFS = {
 }
 
 
-@pytest.mark.skipif(
-    os.getenv("NADS_RUN_LOCAL_ACCEPTANCE") != "1",
-    reason="Requires explicitly enabled local Ollama and restricted Docker runtimes.",
-)
+def _register_acceptance_inventory(adapter, provider: str, is_external: bool) -> list:
+    """Register provider inventory before the first priced planner call."""
+    from app.intelligence.model_normalizer import model_normalizer
+    from app.intelligence.model_registry import model_registry
+    from app.schemas.model import ProviderType
+
+    inventory = asyncio.run(adapter.discover_models())
+    records = []
+    for item in inventory:
+        record = model_normalizer.normalize(
+            item=item, provider=provider,
+            provider_type=ProviderType.CLOUD if is_external else ProviderType.LOCAL,
+        )
+        if is_external and record.model_id.removeprefix(f"{provider}:") == MODEL.removeprefix(f"{provider}:"):
+            input_price = float(os.environ["NADS_ACCEPTANCE_INPUT_USD_PER_MILLION"])
+            output_price = float(os.environ["NADS_ACCEPTANCE_OUTPUT_USD_PER_MILLION"])
+            context_tokens = int(os.environ["NADS_ACCEPTANCE_CONTEXT_TOKENS"])
+            assert input_price >= 0 and output_price >= 0 and context_tokens >= 4096
+            record = record.model_copy(update={
+                "cost_per_million_input_tokens": input_price,
+                "cost_per_million_output_tokens": output_price,
+                "metadata": record.metadata.model_copy(update={"context_length": context_tokens}),
+            })
+        records.append(record)
+    if is_external:
+        selected = [record for record in records
+                    if record.model_id.removeprefix(f"{provider}:") == MODEL.removeprefix(f"{provider}:")]
+        assert len(selected) == 1 and selected[0].cost_per_million_input_tokens is not None \
+            and selected[0].cost_per_million_output_tokens is not None, (
+                "The approved hosted model must be discovered and have configured input/output prices."
+            )
+        assert selected[0].model_id.removeprefix(f"{provider}:") == PLANNING_MODEL.removeprefix(f"{provider}:"), (
+            "Hosted planning and task execution must use the same priced acceptance model."
+        )
+    model_registry.register_many(records)
+    return records
+
+
+@pytest.mark.skipif(os.getenv("NADS_RUN_DELIVERY_ACCEPTANCE") != "1",
+                    reason="Requires an explicitly enabled four-language delivery acceptance run.")
 @pytest.mark.parametrize("language", ["python", "javascript", "typescript", "rust"])
-def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp_path, language):
-    assert MODEL, "Set NADS_ACCEPTANCE_MODEL to an installed local Ollama model before enabling acceptance."
+def test_natural_language_to_project_delivery(monkeypatch, tmp_path, language):
+    assert PROVIDER, "Set NADS_ACCEPTANCE_PROVIDER to a registered compatible provider."
+    assert MODEL, "Set NADS_ACCEPTANCE_MODEL to the approved model identifier before enabling acceptance."
     assert PLANNING_MODEL, "Set NADS_ACCEPTANCE_PLANNING_MODEL or NADS_ACCEPTANCE_MODEL before enabling acceptance."
     assert isinstance(PLANNING_MODELS, dict), "NADS_ACCEPTANCE_PLANNING_MODELS must be a JSON object by language."
     selected_planning_model = str(PLANNING_MODELS.get(language, PLANNING_MODEL)).strip()
@@ -87,7 +126,21 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
     monkeypatch.setenv("NADS_AGENT_WORKER_CONCURRENCY", "1")
     monkeypatch.setenv("NADS_OLLAMA_MAX_CONCURRENT", "1")
     monkeypatch.setenv("NADS_WORKSPACE_MAX_CONCURRENT", "1")
-    assert asyncio.run(provider_manager.get_provider("ollama").is_available())
+    adapter = provider_manager.get_provider(PROVIDER)
+    assert adapter is not None, f"Provider is not registered: {PROVIDER}"
+    is_external = getattr(adapter, "execution_scope", "external") != "local"
+    if is_external:
+        assert os.getenv("NADS_ACCEPTANCE_PAID_APPROVED") == "1", (
+            "Hosted acceptance requires explicit approval for the configured provider and spending cap."
+        )
+        from app.database.financial_policy_repository import financial_policy_repository
+        financial_policy = financial_policy_repository.get_policy()
+        assert financial_policy["external_execution_enabled"], "Persistent external execution policy is disabled."
+        assert 0 < financial_policy["remaining_usd"] <= MAX_ACCEPTANCE_SPEND_USD, (
+            "Persistent remaining spend must be positive and no greater than the approved $10.50 acceptance cap."
+        )
+        provider_manager.authorize_execution(PROVIDER, paid_execution_authorized=True)
+    assert asyncio.run(adapter.is_available())
 
     docker_path = os.getenv("NADS_WORKSPACE_DOCKER", "")
     image_id = RuntimeRegistry().resolve(language).image or ""
@@ -121,18 +174,25 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
     app = FastAPI()
     app.include_router(workspaces_api.router)
     headers = {"Authorization": "Bearer temporary-acceptance-key"}
+    from app.main import hydrate_model_registry
+
+    hydrate_model_registry()  # Read-only persisted inventory hydration.
+    provider_models = _register_acceptance_inventory(adapter, PROVIDER, is_external)
     with TestClient(app) as client:
         planned = client.post(
             f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
             headers=headers,
-            json={"provider": "ollama", "model": selected_planning_model,
+            json={"provider": PROVIDER, "model": selected_planning_model,
                   "objective": "Build and deliver the application described in the workspace brief.",
-                  "auto_run": True, "max_attempts": 2, "max_output_tokens": 2600},
+                  "auto_run": True, "max_attempts": 2, "max_output_tokens": 2600,
+                  "paid_execution_authorized": is_external,
+                  "budgets": {"provider_policy": "authorized_provider" if is_external else "local_only",
+                              "execution_timeout_seconds": 900, "max_spend_usd": 10.5}},
         )
     assert planned.status_code == 201, planned.text
     session = planned.json()["session"]
     assert session["requirements"], "Planner did not derive requirements from the natural-language brief."
-    assert planned.json()["planner"]["provider"] == "ollama"
+    assert planned.json()["planner"]["provider"] == PROVIDER
     assert 1 <= planned.json()["planner"]["validation_attempts"] <= 2
     assert all(task["execution"] is not None for task in session["tasks"]), session["tasks"]
     assert session["tasks"][0]["execution"]["language"] == language
@@ -147,27 +207,18 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
     )
     assert any(task["task_type"] == "isolated_test" for task in session["tasks"])
 
-    from app.main import hydrate_model_registry
-    from app.intelligence.model_normalizer import model_normalizer
-    from app.intelligence.model_registry import model_registry
-    from app.schemas.model import ProviderType
-
-    hydrate_model_registry()  # Read-only persisted inventory hydration.
-    ollama_inventory = asyncio.run(provider_manager.get_provider("ollama").discover_models())
-    local_models = [
-        model_normalizer.normalize(item=item, provider="ollama", provider_type=ProviderType.LOCAL)
-        for item in ollama_inventory
-    ]
-    model_registry.register_many(local_models)
-
     async def unload_local_models():
         results = []
-        for model in local_models:
-            results.append(await provider_manager.unload_model("ollama", model.name))
+        for model in provider_models:
+            if not is_external:
+                results.append(await provider_manager.unload_model(PROVIDER, model.name))
+        if is_external:
+            return
         assert all(result.get("result", {}).get("state") in {"unloaded", "not_resident"}
                    for result in results), results
 
-    asyncio.run(unload_local_models())
+    if not is_external:
+        asyncio.run(unload_local_models())
     scheduler = DevelopmentTaskScheduler(
         session_repository, jobs, service, provider_manager, model_allocator, runner,
     )
@@ -217,7 +268,8 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
         try:
             assert asyncio.run(worker.run_next()) is True
         finally:
-            asyncio.run(unload_local_models())
+            if not is_external:
+                asyncio.run(unload_local_models())
 
     final_session = session_repository.get(session["session_id"])
     assert final_session["status"] == "completed", final_session
