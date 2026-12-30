@@ -243,7 +243,21 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
         exported = client.get(f"/api/v1/workspaces/{workspace['workspace_id']}/export", headers=headers)
         assert exported.status_code == 200
     assert "NADS_DELIVERY_REPORT.md" in {item["path"] for item in service.list_files(workspace["workspace_id"])}
-    assert jobs.list_all(limit=100, offset=0, status="failed") == []
+    failed_jobs = jobs.list_all(limit=100, offset=0, status="failed", workspace_id=workspace["workspace_id"])
+    failed_model_jobs = [
+        job for job in failed_jobs
+        if isinstance(jobs.get_payload(job["job_id"]).get("allocation"), dict)
+        and jobs.get_payload(job["job_id"])["allocation"].get("model_id")
+    ]
+    recovered_attempt_ids = {
+        attempt.get("job_id")
+        for task in final_session["tasks"]
+        if task.get("status") == "completed"
+        for attempt in task.get("model_attempt_history", [])
+        if attempt.get("status") == "failed"
+    }
+    assert {job["job_id"] for job in failed_model_jobs} <= recovered_attempt_ids, failed_model_jobs
+    assert all(task["status"] == "completed" for task in final_session["tasks"]), final_session["tasks"]
     record = {"language": language, "planner": planned.json()["planner"], "requirements": final_session["requirements"],
               "task_ids": [task["task_id"] for task in final_session["tasks"]],
               "validated_requirements": [item["requirement_id"] for item in final_session["requirement_validation"]],

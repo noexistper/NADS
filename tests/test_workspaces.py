@@ -804,3 +804,84 @@ def test_lifecycle_repair_compacts_split_implementation_within_ten_task_bound():
     assert implementations[0].requirement_ids == ["R1"]
     assert "Persist task data in SQLite." in implementations[0].description
     assert "Test persistence and blank-title rejection." in implementations[0].description
+
+
+def test_large_generation_task_splits_into_bounded_dependency_ordered_workers():
+    from app.api.workspaces import DevelopmentSessionCreateRequest, _split_large_generation_tasks
+
+    paths = ["Cargo.toml", "src/main.rs", "src/task.rs", "src/persistence.rs",
+             "src/validation.rs", "tests/task.rs", "tests/persistence.rs"]
+    plan = DevelopmentSessionCreateRequest.model_validate({
+        "objective": "Build and test a Rust task manager.",
+        "requirements": ["Persist tasks and validate titles."],
+        "tasks": [
+            {"task_id": "requirements", "title": "Analyze", "task_type": "requirements_analysis"},
+            {"task_id": "architecture", "title": "Design", "task_type": "architecture",
+             "depends_on": ["requirements"]},
+            {"task_id": "implement", "title": "Implement all files", "task_type": "implementation",
+             "depends_on": ["architecture"], "requirement_ids": ["R1"], "target_paths": paths},
+            {"task_id": "test", "title": "Run tests", "task_type": "isolated_test",
+             "depends_on": ["implement"], "requirement_ids": ["R1"], "target_paths": paths},
+            {"task_id": "repair", "title": "Repair", "task_type": "debug_repair",
+             "depends_on": ["test"], "target_paths": paths},
+            {"task_id": "final_test", "title": "Verify", "task_type": "isolated_test",
+             "depends_on": ["repair"], "requirement_ids": ["R1"], "target_paths": paths},
+            {"task_id": "docs", "title": "Document", "task_type": "documentation",
+             "depends_on": ["final_test"], "target_paths": ["README.md"]},
+            {"task_id": "validate", "title": "Validate", "task_type": "requirement_validation",
+             "depends_on": ["requirements", "architecture", "implement", "test", "repair",
+                            "final_test", "docs"]},
+        ],
+    })
+
+    split = _split_large_generation_tasks(plan)
+    implementation = [task for task in split.tasks if task.task_type == "implementation"]
+    initial_test = next(task for task in split.tasks if task.task_id == "test")
+    assert [len(task.target_paths) for task in implementation] == [3, 3, 1]
+    assert [path for task in implementation for path in task.target_paths] == paths
+    assert set(implementation[1].depends_on) == {implementation[0].task_id, "architecture"}
+    assert set(implementation[2].depends_on) == {implementation[1].task_id, "architecture"}
+    assert set(initial_test.depends_on) >= {task.task_id for task in implementation}
+
+
+def test_oversized_raw_implementation_paths_split_before_schema_validation():
+    from app.api.workspaces import (
+        DevelopmentSessionCreateRequest,
+        _split_generated_implementation_targets,
+        _split_large_generation_tasks,
+        _validate_lifecycle_plan,
+    )
+
+    paths = [f"src/module_{index}.py" for index in range(10)] + ["tests/test_app.py"]
+    generated = {
+        "objective": "Build and test a Python application.",
+        "requirements": ["The application is tested."],
+        "tasks": [
+            {"task_id": "requirements", "title": "Analyze", "task_type": "requirements_analysis"},
+            {"task_id": "architecture", "title": "Design", "task_type": "architecture",
+             "depends_on": ["requirements"]},
+            {"task_id": "implement", "title": "Implement", "task_type": "implementation",
+             "depends_on": ["architecture"], "requirement_ids": ["R1"], "target_paths": paths},
+            {"task_id": "test", "title": "Test", "task_type": "isolated_test",
+             "depends_on": ["implement"], "requirement_ids": ["R1"], "target_paths": ["tests/test_app.py"]},
+            {"task_id": "repair", "title": "Repair", "task_type": "debug_repair",
+             "depends_on": ["test"], "target_paths": paths[:-1]},
+            {"task_id": "final_test", "title": "Final test", "task_type": "isolated_test",
+             "depends_on": ["repair"], "requirement_ids": ["R1"], "target_paths": ["tests/test_app.py"]},
+            {"task_id": "docs", "title": "Document", "task_type": "documentation",
+             "depends_on": ["final_test"], "target_paths": ["README.md"]},
+            {"task_id": "validate", "title": "Validate", "task_type": "requirement_validation",
+             "depends_on": ["requirements", "architecture", "implement", "test", "repair",
+                            "final_test", "docs"]},
+        ],
+    }
+
+    _split_generated_implementation_targets(generated)
+    plan = _split_large_generation_tasks(DevelopmentSessionCreateRequest.model_validate(generated))
+    implementation = [task for task in plan.tasks if task.task_type == "implementation"]
+    first_test = next(task for task in plan.tasks if task.task_id == "test")
+    _validate_lifecycle_plan(plan)
+    assert len(plan.tasks) == 10
+    assert [len(task.target_paths) for task in implementation] == [4, 4, 3]
+    assert [path for task in implementation for path in task.target_paths] == paths
+    assert {task.task_id for task in implementation} <= set(first_test.depends_on)

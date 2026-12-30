@@ -319,34 +319,66 @@ class DevelopmentTaskScheduler:
             last_repair = repair_history[-1] if repair_history else {}
             model_attempts = list(task.get("model_attempt_history", []))
             last_model_attempt = model_attempts[-1] if model_attempts else {}
+            failed_repair_models = list(dict.fromkeys(
+                repair.get("model_id")
+                for repair in repair_history
+                if task_type == "debug_repair"
+                and repair.get("stage") == "diagnosed"
+                and repair.get("repair_outcome") in {"proposed", "unchanged", "failed"}
+                and isinstance(repair.get("model_id"), str) and repair["model_id"]
+            ))
             previous_model_id = (
                 last_model_attempt.get("model_id")
                 if last_model_attempt.get("status") in {"failed", "interrupted"}
                 else last_repair.get("model_id")
-                if task_type == "debug_repair" and last_repair.get("repair_outcome") in {"unchanged", "failed"}
+                if task_type == "debug_repair" and last_repair.get("model_id") in failed_repair_models
                 else None
             )
-            if previous_model_id:
+            def category_for(task_kind: str) -> str:
+                if task_kind in {
+                    "requirements_analysis", "architecture", "debug_repair",
+                    "requirement_validation", "delivery",
+                }:
+                    return "reasoning"
+                if task_kind == "documentation":
+                    return "summarisation"
+                return "coding"
+
+            category_failed_models = list(dict.fromkeys(
+                attempt.get("model_id")
+                for related in session.get("tasks", [])
+                if category_for(related.get("task_type", "")) == benchmark_category
+                for attempt in related.get("model_attempt_history", [])
+                if isinstance(attempt, dict)
+                and attempt.get("status") in {"failed", "interrupted"}
+                and isinstance(attempt.get("model_id"), str) and attempt["model_id"]
+            ))
+            excluded_models = list(dict.fromkeys([
+                *category_failed_models, *failed_repair_models,
+                *([previous_model_id] if previous_model_id else []),
+            ]))
+            if excluded_models:
                 allocated = await self._allocate_coding_model(
-                    estimated_context, [previous_model_id], session.get("project_id"),
+                    estimated_context, excluded_models, session.get("project_id"),
                     benchmark_category=benchmark_category,
                 )
                 if allocated.get("status") == "allocated":
                     model_reassignment = {
                         "status": "alternate_local_model_selected",
-                        "from_model": previous_model_id,
-                        "reason": "The previous bounded model attempt failed; the next eligible model is selected from current measured evidence and resource policy.",
+                        "from_model": previous_model_id or excluded_models[-1],
+                        "reason": "A prior bounded attempt or verified repair in this session failed for the same task category; the next eligible model is selected from measured evidence and resource policy.",
                     }
                 else:
-                    allocated = await self._allocate_coding_model(
-                        estimated_context, project_id=session.get("project_id"),
-                        benchmark_category=benchmark_category,
-                    )
                     model_reassignment = {
-                        "status": "original_model_reused_no_alternative",
-                        "from_model": previous_model_id,
-                        "reason": "No alternative local model met the current capability, context, and resource policy; the configured bounded retry uses the original allocation.",
+                        "status": "all_eligible_models_failed_for_task_category",
+                        "from_model": previous_model_id or excluded_models[-1],
+                        "reason": "Every currently eligible local model already failed this task category in the current session; no unsuccessful model is retried.",
                     }
+                    self.sessions.note_task_blocker(
+                        session["session_id"], task["task_id"],
+                        "All eligible local models already failed this task category in the current session; no model was repeated.",
+                    )
+                    return False
             else:
                 allocated = await self._allocate_coding_model(
                     estimated_context, project_id=session.get("project_id"),

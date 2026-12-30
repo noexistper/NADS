@@ -886,6 +886,176 @@ def _check_generated_target_paths(generated: dict) -> None:
                 raise ValueError(f"Planner target must name a file, not a directory: {path[:120]}.")
 
 
+def _split_generated_implementation_targets(generated: dict, max_paths_per_task: int = 10) -> None:
+    """Split oversized raw planner tasks before the per-task schema bound applies."""
+    tasks = generated.get("tasks")
+    if not isinstance(tasks, list) or max_paths_per_task < 1:
+        return
+    expanded: list[dict] = []
+    terminal_ids: dict[str, str] = {}
+    predecessors: dict[str, str] = {}
+    for task in tasks:
+        if not isinstance(task, dict):
+            expanded.append(task)
+            continue
+        paths = task.get("target_paths", [])
+        chunks = ([paths[index:index + max_paths_per_task]
+                   for index in range(0, len(paths), max_paths_per_task)]
+                  if task.get("task_type") in {"implementation", "file_generation"} else [paths])
+        prior = None
+        for index, chunk in enumerate(chunks):
+            part = dict(task)
+            part["target_paths"] = chunk
+            if index:
+                part["task_id"] = str(task.get("task_id", "implementation"))[:51] + f"_nads_part{index + 1}"
+                used = {item.get("task_id") for item in expanded if isinstance(item, dict)}
+                suffix = 2
+                while part["task_id"] in used:
+                    part["task_id"] = str(task.get("task_id", "implementation"))[:45] + f"_nads_part{index + 1}_{suffix}"
+                    suffix += 1
+                part["title"] = f"{str(task.get('title', 'Implementation'))[:100]} (part {index + 1})"
+                predecessors[part["task_id"]] = prior
+            expanded.append(part)
+            prior = part.get("task_id")
+        if isinstance(task.get("task_id"), str):
+            terminal_ids[task["task_id"]] = prior
+
+    for task in expanded:
+        if not isinstance(task, dict):
+            continue
+        remapped = []
+        for dependency in task.get("depends_on", []):
+            terminal = terminal_ids.get(dependency, dependency)
+            if terminal != task.get("task_id") and terminal not in remapped:
+                remapped.append(terminal)
+        predecessor = predecessors.get(task.get("task_id"))
+        if predecessor and predecessor not in remapped:
+            remapped.append(predecessor)
+        task["depends_on"] = remapped
+    implementation_ids = [task["task_id"] for task in expanded if isinstance(task, dict)
+                          and task.get("task_type") in {"implementation", "file_generation"}]
+    first_test = next((task for task in expanded if isinstance(task, dict)
+                       and task.get("task_type") == "isolated_test"), None)
+    if first_test is not None:
+        first_test["depends_on"] = list(dict.fromkeys([
+            *first_test.get("depends_on", []), *implementation_ids,
+        ]))
+    validation = next((task for task in reversed(expanded) if isinstance(task, dict)
+                       and task.get("task_type") == "requirement_validation"), None)
+    if validation is not None:
+        expanded.remove(validation)
+        validation["depends_on"] = [task["task_id"] for task in expanded if isinstance(task, dict)]
+        expanded.append(validation)
+    generated["tasks"] = expanded
+
+
+def _split_large_generation_tasks(
+    plan: DevelopmentSessionCreateRequest, max_paths_per_task: int = 3, max_tasks: int = 10,
+) -> DevelopmentSessionCreateRequest:
+    """Bound sequential model calls per worker while retaining every planned file."""
+    if max_paths_per_task < 1:
+        raise ValueError("Generation task path bound must be positive.")
+    original_tasks = [task.model_dump() for task in plan.tasks]
+    task_by_id = {task["task_id"]: task for task in original_tasks}
+    continuation_ids = {
+        task_id for task_id, task in task_by_id.items()
+        if re.fullmatch(r".+_nads_part\d+(?:_\d+)?", task_id)
+        and task["task_type"] in {"implementation", "file_generation"}
+    }
+    continuation_bases: dict[str, list[str]] = {}
+    for task_id in sorted(
+        continuation_ids,
+        key=lambda value: (re.sub(r"_nads_part\d+(?:_\d+)?$", "", value),
+                           int(re.search(r"_nads_part(\d+)", value).group(1))),
+    ):
+        base = re.sub(r"_nads_part\d+(?:_\d+)?$", "", task_id)
+        if base in task_by_id and task_by_id[base]["task_type"] == task_by_id[task_id]["task_type"]:
+            continuation_bases.setdefault(base, []).append(task_id)
+    if continuation_bases:
+        for base, part_ids in continuation_bases.items():
+            task_by_id[base]["target_paths"] = list(dict.fromkeys([
+                *task_by_id[base].get("target_paths", []),
+                *(path for part_id in part_ids for path in task_by_id[part_id].get("target_paths", [])),
+            ]))
+        original_tasks = [task for task in original_tasks if task["task_id"] not in continuation_ids]
+        for task in original_tasks:
+            task["depends_on"] = list(dict.fromkeys([
+                re.sub(r"_nads_part\d+(?:_\d+)?$", "", dependency)
+                if dependency in continuation_ids else dependency
+                for dependency in task.get("depends_on", [])
+            ]))
+    path_limit = max_paths_per_task
+
+    def task_count(limit: int) -> int:
+        count = 0
+        for task in original_tasks:
+            paths = task.get("target_paths", [])
+            count += (max(1, (len(paths) + limit - 1) // limit)
+                      if task["task_type"] in {"implementation", "file_generation"} else 1)
+        return count
+
+    if task_count(path_limit) > max_tasks:
+        path_limit = next((limit for limit in range(path_limit + 1, 11)
+                           if task_count(limit) <= max_tasks), path_limit)
+    generated: list[dict] = []
+    terminal_ids: dict[str, str] = {}
+    chunk_predecessors: dict[str, str] = {}
+    for task in original_tasks:
+        paths = task.get("target_paths", [])
+        chunks = ([paths[index:index + path_limit]
+                   for index in range(0, len(paths), path_limit)]
+                  if task["task_type"] in {"implementation", "file_generation"} else [paths])
+        prior_chunk_id = None
+        for index, chunk in enumerate(chunks):
+            part = dict(task)
+            part["target_paths"] = chunk
+            if index:
+                base = f"{task['task_id']}_part{index + 1}"
+                part["task_id"] = base[:80]
+                suffix = 2
+                used_ids = {item["task_id"] for item in generated}
+                while part["task_id"] in used_ids:
+                    part["task_id"] = f"{base[:72]}_{suffix}"
+                    suffix += 1
+                part["title"] = f"{task['title']} (files {index + 1}/{len(chunks)})"[:160]
+                part["depends_on"] = list(task.get("depends_on", []))
+                chunk_predecessors[part["task_id"]] = prior_chunk_id
+            generated.append(part)
+            prior_chunk_id = part["task_id"]
+        terminal_ids[task["task_id"]] = prior_chunk_id or task["task_id"]
+
+    if len(generated) > max_tasks:
+        raise ValueError(
+            f"Bounded generation requires {len(generated)} tasks, exceeding the {max_tasks}-task plan limit."
+        )
+    for task in generated:
+        remapped = []
+        for dependency in task.get("depends_on", []):
+            terminal = terminal_ids.get(dependency, dependency)
+            if terminal != task["task_id"] and terminal not in remapped:
+                remapped.append(terminal)
+        predecessor = chunk_predecessors.get(task["task_id"])
+        if predecessor and predecessor not in remapped:
+            remapped.append(predecessor)
+        task["depends_on"] = remapped
+    first_tests = [task for task in generated if task["task_type"] == "isolated_test"]
+    implementation_ids = [task["task_id"] for task in generated
+                          if task["task_type"] in {"implementation", "file_generation"}]
+    if first_tests:
+        first_tests[0]["depends_on"] = list(dict.fromkeys([
+            *first_tests[0].get("depends_on", []), *implementation_ids,
+        ]))
+    validation = next((task for task in reversed(generated)
+                       if task["task_type"] == "requirement_validation"), None)
+    if validation is not None:
+        generated.remove(validation)
+        validation["depends_on"] = [task["task_id"] for task in generated]
+        generated.append(validation)
+    return DevelopmentSessionCreateRequest.model_validate({
+        **plan.model_dump(), "tasks": generated,
+    })
+
+
 def _complete_incomplete_lifecycle_plan(
     plan: DevelopmentSessionCreateRequest, runtime_registry: RuntimeRegistry | None = None,
 ) -> DevelopmentSessionCreateRequest:
@@ -1225,9 +1395,11 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             _normalize_requirement_links(generated)
             _normalize_generated_target_paths(generated)
             _check_generated_target_paths(generated)
+            _split_generated_implementation_targets(generated)
             candidate = DevelopmentSessionCreateRequest.model_validate(generated)
             if len(candidate.tasks) > 10:
                 raise ValueError("A generated development plan may contain at most ten tasks.")
+            candidate = _split_large_generation_tasks(candidate)
             _validate_lifecycle_plan(candidate, runtime_registry)
             plan = candidate
             break
@@ -1238,6 +1410,7 @@ async def plan_development_session(workspace_id: str, request: DevelopmentSessio
             if attempt == 1 and candidate is not None:
                 try:
                     repaired = _complete_incomplete_lifecycle_plan(candidate, runtime_registry)
+                    repaired = _split_large_generation_tasks(repaired)
                     _validate_lifecycle_plan(repaired, runtime_registry)
                     plan = repaired
                     deterministic_repair_applied = True

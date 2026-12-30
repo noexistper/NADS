@@ -631,6 +631,155 @@ def test_failed_development_task_reassigns_to_another_measured_local_model(tmp_p
     assert payload["model_reassignment"]["from_model"] == "local:weak-output-model"
     assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-output-model"]
     assert repository.get(session["session_id"])["tasks"][0]["model_attempt_history"][0]["model_id"] == "local:weak-output-model"
+    assert repository.get(session["session_id"])["tasks"][0]["model_attempt_history"][0]["job_id"] == "previous-model-job"
+    engine.dispose()
+
+
+def test_scheduler_uses_prior_same_category_failure_for_model_reassignment(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'category-reassignment.db').as_posix()}")
+    AgentJob.__table__.create(engine)
+    DevelopmentSession.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Measured task reassignment")
+    session = repository.create(workspace["workspace_id"], "Plan and build an application.", ["It works."], [
+        {"task_id": "requirements", "title": "Analyze requirements",
+         "task_type": "requirements_analysis", "agent_role": "project_manager",
+         "requirement_ids": ["R1"], "depends_on": [], "max_attempts": 3},
+        {"task_id": "architecture", "title": "Design architecture",
+         "task_type": "architecture", "agent_role": "architect",
+         "requirement_ids": ["R1"], "depends_on": ["requirements"]},
+    ])
+    configured, error = repository.configure_auto_run(session["session_id"], {
+        "language": "python", "test_paths": [], "source_paths": [],
+    }, max_attempts=3)
+    assert error is None and configured
+
+    for job_id, status, model_id in [
+        ("reasoning-attempt-one", "failed", "local:weak-reasoner"),
+        ("reasoning-attempt-two", "completed", "local:strong-reasoner"),
+    ]:
+        assert repository.queue_task(session["session_id"], "requirements", job_id)
+        assert repository.start_task(session["session_id"], "requirements", job_id)
+        repository.finish_task(session["session_id"], "requirements", job_id, status, result={
+            "task_type": "requirements_analysis", "status": status,
+            "model_id": model_id, "provider": "ollama",
+        })
+
+    class Provider:
+        async def is_available(self):
+            return True
+
+    class Providers:
+        def get_provider(self, name):
+            assert name == "ollama"
+            return Provider()
+
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
+    class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
+        def __init__(self):
+            self.calls = []
+
+        def allocate(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"status": "allocated", "selected_model": {
+                "model_id": "local:strong-reasoner", "provider": "ollama", "context_length": 4096,
+            }}
+
+    allocator = Allocator()
+    scheduler = DevelopmentTaskScheduler(repository, jobs, service, Providers(), allocator, WorkspaceTestRunner())
+    scheduled = asyncio.run(scheduler.schedule_next())
+    assert scheduled, (repository.get(session["session_id"]), allocator.calls)
+    queued = jobs.list_all(limit=1, offset=0, status="queued")[0]
+    with sessions() as db:
+        payload = db.get(AgentJob, queued["job_id"]).payload
+    assert payload["task_type"] == "architecture"
+    assert allocator.calls[0]["benchmark_category"] == "reasoning"
+    assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-reasoner"]
+    assert payload["allocation"]["model_id"] == "local:strong-reasoner"
+    assert payload["model_reassignment"]["status"] == "alternate_local_model_selected"
+    assert payload["model_reassignment"]["from_model"] == "local:weak-reasoner"
+    engine.dispose()
+
+
+def test_scheduler_blocks_when_every_model_failed_a_proposed_repair(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'repair-verification-reassignment.db').as_posix()}")
+    AgentJob.__table__.create(engine)
+    DevelopmentSession.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Verified repair reassignment")
+    service.write_file(workspace["workspace_id"], "Cargo.toml", "[package]\nname = \"tiny_tasks\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    service.write_file(workspace["workspace_id"], "src/main.rs", "fn main() {}\n")
+    service.write_file(workspace["workspace_id"], "tests/tests.rs", "#[test] fn compiler_gate() {}\n")
+    session = repository.create(workspace["workspace_id"], "Repair the compiler failure.", ["The tests compile."], [{
+        "task_id": "repair-cycle-2-debug", "title": "Repair the failed verification",
+        "task_type": "debug_repair", "agent_role": "debugger",
+        "target_paths": ["tests/tests.rs"], "depends_on": [], "max_attempts": 1,
+        "repair_history": [
+            {"stage": "diagnosed", "repair_outcome": "proposed", "model_id": "local:weak-repairer"},
+            {"stage": "diagnosed", "repair_outcome": "proposed", "model_id": "local:weak-repairer"},
+        ],
+    }])
+    configured, error = repository.configure_auto_run(session["session_id"], {
+        "language": "rust", "test_paths": ["Cargo.toml", "tests/tests.rs"], "source_paths": ["src/main.rs"],
+    }, max_attempts=1)
+    assert error is None and configured
+
+    class Provider:
+        async def is_available(self):
+            return True
+
+    class Providers:
+        def get_provider(self, name):
+            assert name == "ollama"
+            return Provider()
+
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
+    class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
+        def __init__(self):
+            self.calls = []
+
+        def allocate(self, **kwargs):
+            self.calls.append(kwargs)
+            if kwargs.get("excluded_model_ids"):
+                return {"status": "no_eligible_model", "candidate_count": 0}
+            return {"status": "allocated", "candidate_count": 2, "selected_model": {
+                "model_id": "local:weak-repairer", "provider": "ollama", "context_length": 4096,
+            }}
+
+    allocator = Allocator()
+    runner = WorkspaceTestRunner()
+    runner.settings = lambda language=None: ("docker", "sha256:" + "a" * 64, "npipe://docker")
+    scheduler = DevelopmentTaskScheduler(repository, jobs, service, Providers(), allocator, runner)
+    scheduled = asyncio.run(scheduler.schedule_next())
+    current = repository.get(session["session_id"])
+    assert not scheduled
+    assert len(allocator.calls) == 1
+    assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-repairer"]
+    assert current["tasks"][0]["status"] == "pending"
+    assert "no model was repeated" in current["tasks"][0]["error"]
+    assert jobs.list_all(limit=10, offset=0, status="queued") == []
     engine.dispose()
 
 

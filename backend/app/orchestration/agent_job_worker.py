@@ -208,10 +208,18 @@ class AgentJobWorker:
                 )
             raise
         except asyncio.TimeoutError:
+            failure_evidence = self._model_attempt_failure_evidence(
+                payload, "Job reached its execution deadline.",
+            )
+            if failure_evidence is None:
+                failure_evidence = {"failure_kind": "TimeoutError"}
+            else:
+                failure_evidence["failure_kind"] = "TimeoutError"
             self.repository.finish(
                 job_id,
                 "interrupted" if payload.get("job_type") == "artifact_pipeline" else "failed",
                 "Job reached its execution deadline.",
+                result=failure_evidence,
                 clear_snapshot=payload.get("job_type") in {"workspace_repair", "workspace_development_task"},
                 lease_id=payload.get("_lease_id"),
             )
@@ -219,11 +227,20 @@ class AgentJobWorker:
                 self.development_sessions.finish_task(
                     payload["session_id"], payload["session_task_id"], job_id,
                     "failed", error="Job reached its execution deadline.",
+                    result=failure_evidence,
                 )
         except Exception as error:
             logger.error("Agent job %s failed (%s).", job_id, type(error).__name__)
+            failure_evidence = self._model_attempt_failure_evidence(
+                payload, "Job could not complete.",
+            )
+            if failure_evidence is None:
+                failure_evidence = {"failure_kind": type(error).__name__}
+            else:
+                failure_evidence["failure_kind"] = type(error).__name__
             self.repository.finish(
                 job_id, "failed", "Job could not complete.",
+                result=failure_evidence,
                 clear_snapshot=payload.get("job_type") == "workspace_repair",
                 lease_id=payload.get("_lease_id"),
             )
@@ -231,12 +248,34 @@ class AgentJobWorker:
                 self.development_sessions.finish_task(
                     payload["session_id"], payload["session_task_id"], job_id,
                     "failed", error="Job could not complete.",
+                    result=failure_evidence,
                 )
         finally:
             self._running_tasks.pop(job_id, None)
             self._cancel_reasons.pop(job_id, None)
             reset_principal_id(principal_token)
         return True
+
+    @staticmethod
+    def _model_attempt_failure_evidence(payload: dict, message: str) -> dict | None:
+        """Retain bounded selected-model identity so retry routing can exclude it."""
+        if payload.get("job_type") != "workspace_development_task":
+            return None
+        allocation = payload.get("allocation")
+        if not isinstance(allocation, dict) or not allocation.get("model_id"):
+            return None
+        evidence = {
+            "task_type": str(payload.get("task_type", ""))[:80],
+            "agent_role": str(payload.get("session_task", {}).get("agent_role", ""))[:80],
+            "status": "failed",
+            "model_id": str(allocation["model_id"])[:160],
+            "provider": str(allocation.get("provider", ""))[:100],
+            "error": message[:240],
+        }
+        reassignment = payload.get("model_reassignment")
+        if isinstance(reassignment, dict):
+            evidence["model_reassignment"] = reassignment
+        return evidence
 
     @staticmethod
     def _workspace_repair_summary(payload: dict, report: dict) -> dict:

@@ -336,6 +336,7 @@ class DevelopmentSessionRepository:
                 history = list(task.get("model_attempt_history", []))
                 history.append({
                     "attempt": int(task.get("attempts", 0)),
+                    "job_id": job_id,
                     "model_id": str(result.get("model_id"))[:160],
                     "provider": str(result.get("provider", ""))[:100],
                     "status": status,

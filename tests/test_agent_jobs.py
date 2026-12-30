@@ -1163,6 +1163,59 @@ def test_provider_generated_session_plan_is_validated_and_persisted(sessions, mo
     assert "For Rust, include Cargo.toml" in calls[0]["instructions"]
 
 
+def test_provider_plan_splits_raw_oversized_implementation_before_schema_validation(sessions, monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setenv("NADS_API_KEY", "test-admin")
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Oversized plan", "Build a tested application.")
+    session_repo = DevelopmentSessionRepository(sessions)
+    monkeypatch.setattr(workspaces_api, "workspace_service", service)
+    monkeypatch.setattr(workspaces_api, "development_session_repository", session_repo)
+    monkeypatch.setattr(workspaces_api.provider_manager, "get_provider", lambda _: object())
+    paths = [f"src/module_{index}.py" for index in range(10)] + ["tests/test_app.py"]
+    generated = {"objective": "Build a tested application.", "requirements": ["It is tested."], "tasks": [
+        {"task_id": "requirements", "title": "Analyze", "task_type": "requirements_analysis"},
+        {"task_id": "architecture", "title": "Design", "task_type": "architecture",
+         "depends_on": ["requirements"]},
+        {"task_id": "implement", "title": "Implement", "task_type": "implementation",
+         "depends_on": ["architecture"], "requirement_ids": ["R1"], "target_paths": paths},
+        {"task_id": "test", "title": "Test", "task_type": "isolated_test",
+         "depends_on": ["implement"], "requirement_ids": ["R1"], "target_paths": ["tests/test_app.py"]},
+        {"task_id": "repair", "title": "Repair", "task_type": "debug_repair", "depends_on": ["test"]},
+        {"task_id": "final_test", "title": "Verify", "task_type": "isolated_test",
+         "depends_on": ["repair"], "requirement_ids": ["R1"], "target_paths": ["tests/test_app.py"]},
+        {"task_id": "docs", "title": "Document", "task_type": "documentation",
+         "depends_on": ["final_test"], "target_paths": ["README.md"]},
+        {"task_id": "validate", "title": "Validate", "task_type": "requirement_validation",
+         "depends_on": ["requirements", "architecture", "implement", "test", "repair", "final_test", "docs"]},
+    ]}
+
+    async def fake_generate(**kwargs):
+        return ExecutionResult(
+            success=True, provider="ollama", model_id="mock", response=json.dumps(generated), execution_time_ms=1.0,
+        )
+
+    monkeypatch.setattr(workspaces_api.provider_manager, "generate", fake_generate)
+    app = FastAPI()
+    app.include_router(workspaces_api.router)
+    response = TestClient(app).post(
+        f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
+        headers={"Authorization": "Bearer test-admin"},
+        json={"provider": "ollama", "model": "mock", "objective": "Build a tested application.",
+              "requirements": ["It is tested."], "auto_run": False},
+    )
+
+    assert response.status_code == 201, response.text
+    planned = response.json()["session"]["tasks"]
+    implementation = [task for task in planned if task["task_type"] == "implementation"]
+    first_test = next(task for task in planned if task["task_id"] == "test")
+    assert len(planned) == 10
+    assert [len(task["target_paths"]) for task in implementation] == [4, 4, 3]
+    assert [path for task in implementation for path in task["target_paths"]] == paths
+    assert {task["task_id"] for task in implementation} <= set(first_test["depends_on"])
+
+
 def test_provider_generated_session_plan_rejects_invalid_dependencies(monkeypatch, tmp_path):
     monkeypatch.setenv("NADS_API_KEY", "test-admin")
     service = WorkspaceService(tmp_path / "workspaces")
@@ -1387,6 +1440,81 @@ def test_running_development_job_can_be_paused_or_cancelled(sessions, action, ex
     assert jobs.get(job_id)["status"] == ("interrupted" if action == "pause" else "cancelled")
     if action == "pause":
         assert current["tasks"][0]["attempts"] == 0
+
+
+def test_timed_out_development_job_preserves_model_identity_for_reassignment(sessions):
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("f" * 32, "Build and test a small app.", [], [{
+        "task_id": "implement", "task_type": "implementation", "agent_role": "developer",
+        "title": "Implement app", "depends_on": [], "max_attempts": 2,
+    }])
+    repository.configure_auto_run(session["session_id"], {"test_paths": [], "source_paths": []}, 2)
+    job_id = jobs.enqueue({
+        "job_type": "workspace_development_task", "workspace_id": session["workspace_id"],
+        "session_id": session["session_id"], "session_task_id": "implement",
+        "task_type": "implementation", "session_task": {"task_id": "implement", "agent_role": "developer"},
+        "allocation": {"model_id": "ollama:slow-model", "provider": "ollama"},
+        "model_reassignment": {"status": "original_model_reused_no_alternative"},
+    })["job_id"]
+    assert repository.queue_task(session["session_id"], "implement", job_id)
+
+    async def slow_handler(_payload):
+        await asyncio.sleep(2)
+        return {"status": "completed"}
+
+    worker = AgentJobWorker(
+        jobs, engine=object(), timeout_seconds=1,
+        development_session_repository=repository,
+        workspace_task_handler=slow_handler,
+    )
+    assert asyncio.run(worker.run_next()) is True
+
+    failed_job = jobs.get(job_id)
+    task = repository.get(session["session_id"])["tasks"][0]
+    assert failed_job["status"] == "failed"
+    assert failed_job["result"]["model_id"] == "ollama:slow-model"
+    assert failed_job["result"]["failure_kind"] == "TimeoutError"
+    assert task["status"] == "failed"
+    assert len(task["model_attempt_history"]) == 1
+    attempt = task["model_attempt_history"][0]
+    assert attempt["job_id"] == job_id
+    assert attempt["model_id"] == "ollama:slow-model"
+    assert attempt["status"] == "failed"
+    assert attempt["error"] == "Job reached its execution deadline."
+    assert attempt["model_reassignment"]["status"] == "original_model_reused_no_alternative"
+
+
+def test_failed_non_model_worker_job_preserves_bounded_exception_type(sessions):
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    session = repository.create("e" * 32, "Run isolated tests.", [], [{
+        "task_id": "test", "task_type": "isolated_test", "agent_role": "tester",
+        "title": "Run isolated tests", "depends_on": [], "max_attempts": 1,
+    }])
+    job_id = jobs.enqueue({
+        "job_type": "workspace_development_task", "workspace_id": session["workspace_id"],
+        "session_id": session["session_id"], "session_task_id": "test",
+        "task_type": "isolated_test", "session_task": {"task_id": "test", "agent_role": "tester"},
+    })["job_id"]
+    assert repository.queue_task(session["session_id"], "test", job_id)
+
+    async def broken_handler(_payload):
+        raise ValueError("private runner detail must not be persisted")
+
+    worker = AgentJobWorker(
+        jobs, engine=object(), timeout_seconds=5,
+        development_session_repository=repository,
+        workspace_task_handler=broken_handler,
+    )
+    assert asyncio.run(worker.run_next()) is True
+    failed_job = jobs.get(job_id)
+    task = repository.get(session["session_id"])["tasks"][0]
+    assert failed_job["status"] == "failed"
+    assert failed_job["result"] == {"failure_kind": "ValueError"}
+    assert "private runner detail" not in str(failed_job["result"])
+    assert task["status"] == "blocked"
+    assert task["result"] == {"failure_kind": "ValueError"}
 
 
 def test_session_cannot_link_failed_or_unverified_task_as_requirement_evidence(sessions):
