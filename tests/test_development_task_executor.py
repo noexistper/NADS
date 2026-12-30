@@ -483,6 +483,40 @@ def test_test_handover_requires_commonjs_contract_when_source_uses_commonjs(tmp_
     assert "do not use ES import syntax or require.cache" in prompt
 
 
+def test_python_sqlite_connection_factory_handover_guides_file_backed_tests(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("SQLite connection factory handover")
+    source = (
+        "import sqlite3\n"
+        "class TaskStore:\n"
+        "    def _get_connection(self):\n"
+        "        return sqlite3.connect(self.db_path)\n"
+    )
+    test = "import unittest\n"
+    provider = Providers([
+        json.dumps({"files": [{"path": "src/task_manager.py", "content": source}]}),
+        json.dumps({"files": [{"path": "tests/test_task_manager.py", "content": test}]}),
+    ])
+    spec = payload(workspace["workspace_id"])
+    spec["execution"] = {
+        "language": "python",
+        "source_paths": ["src/task_manager.py"],
+        "test_paths": ["tests/test_task_manager.py"],
+    }
+    spec["session_task"]["target_paths"] = ["src/task_manager.py", "tests/test_task_manager.py"]
+
+    result = asyncio.run(DevelopmentTaskExecutor(
+        service, provider, WorkspaceTestRunner(), sessions=None,
+    ).execute(spec))
+
+    assert result["status"] == "proposed"
+    assert len(provider.calls) == 2
+    prompt = provider.calls[1]["prompt"]
+    assert "SQLite connection factory" in prompt
+    assert "temporary file-backed database path" in prompt
+    assert "same path to each store instance" in prompt
+
+
 def test_output_budget_accounts_for_actual_provider_prompt_size(monkeypatch):
     monkeypatch.setenv("NADS_OLLAMA_NUM_CTX", "4096")
     payload = {"allocation": {"context_length": 4096, "estimated_context": 1400}}

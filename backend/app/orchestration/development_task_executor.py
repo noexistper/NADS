@@ -960,10 +960,22 @@ class DevelopmentTaskExecutor:
             module_guidance = ""
             execution_language = payload.get("execution", {}).get("language", "python")
             if source_stage:
-                if execution_language in {"javascript", "typescript"}:
-                    source_text = "\n".join(
-                        str(existing_context.get(source_path, "")) for source_path in source_paths
-                    )
+                source_text = "\n".join(
+                    str(existing_context.get(source_path, "")) for source_path in source_paths
+                )
+                if execution_language == "python" and re.search(r"\bsqlite3\.connect\s*\(", source_text):
+                    opens_connections_per_operation = bool(re.search(
+                        r"\bdef\s+_[A-Za-z0-9_]*connection\s*\(", source_text,
+                    ))
+                    if opens_connections_per_operation:
+                        module_guidance = (
+                            "The handed-over implementation uses a SQLite connection factory. SQLite gives each "
+                            "connection a separate database for the ':memory:' path. Use a temporary file-backed "
+                            "database path for tests that invoke multiple methods or reopen the store, and pass the "
+                            "same path to each store instance in persistence tests. Keep all test data inside the "
+                            "test's temporary directory.\n"
+                        )
+                elif execution_language in {"javascript", "typescript"}:
                     uses_commonjs = bool(re.search(
                         r"\b(?:require\s*\(|module\.exports\b|exports\.[A-Za-z_$])", source_text,
                     ))
