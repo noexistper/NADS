@@ -1,10 +1,12 @@
 # NADS Project Progress
 
-Updated: 2026-12-29
+Updated: 2026-12-30
 
 ## Overall completion
 
-Weighted release completion remains **99.000%**, leaving **1.000%**. Current implementation checkpoint: `3bc74bf`; trusted provider/external-agent isolation and its persistence/security acceptance remain verified from checkpoint `e3299e7`; no isolation requirement was changed. This acceptance pass added general source/test contract handover, runtime plan repair and adaptive Ollama request configuration. Full regression: **580 passed, 11 expected environment skips**; latest focused provider/executor/planner batch: **135 passed**. The integrated four-language criterion remains incomplete and the release score is unchanged.
+Weighted release completion remains **99.000%**, leaving **1.000%**. Current implementation checkpoint: `3bc74bf`; trusted provider/external-agent isolation and its persistence/security acceptance remain verified from checkpoint `e3299e7`; no isolation requirement was changed. This acceptance pass added general source/test contract handover, runtime plan repair and adaptive Ollama request configuration. Latest regression on 2026-12-30: **584 passed, 11 expected environment skips**. The integrated four-language criterion remains incomplete and the release score is unchanged.
+
+The 2026-12-30 attempt to resume live acceptance found the local Ollama API unavailable and Docker Desktop's Linux engine stopped. Starting the existing local services was rejected by command review, so the live four-language workflow could not be run. No service, model, image or dependency was started or acquired. This is an environment execution blocker, not acceptance evidence; the score remains **99.000%**.
 
 The preserved live run used only installed `qwen3.5:9b`, preloaded Docker image digests and temporary SQLite/workspace storage. The Ollama 0.40.26 profile used q8_0 KV cache, Flash Attention, one parallel request, one loaded model, and a 512 MiB GPU overhead. At 4096 context, 28 GPU layers left 3430 MiB free; 32 layers used 5.13 GB VRAM and left 2904 MiB free in preflight. Acceptance runs stayed above the 512 MiB reserve; the lowest sampled free VRAM was 1496 MiB. Context stayed adaptive to estimated request input plus output and a 400-token envelope, and requests below 512 tokens were rejected. No runtime image or model was downloaded.
 
