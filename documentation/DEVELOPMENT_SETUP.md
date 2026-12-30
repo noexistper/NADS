@@ -2,7 +2,7 @@
 
 ## Version 1.0 acceptance status
 
-Weighted completion is **99.000%**. The latest full regression passed **567 tests** with **10 expected skips**, including the opt-in Docker worker isolation test. Trusted provider and external-agent source is digest-checked and executed in a one-shot worker with bounded resources, no host mounts, no inherited host environment, no default network, and forced cleanup on timeout or cancellation. The four-language delivery harness is the only remaining weighted criterion; its earlier run met the 512 MiB VRAM reserve and failed all four generated-project cases during test, repair or requirement validation. Do not lower the reserve or alter acceptance to force a pass. The exact PowerShell commands are in `PROJECT_PROGRESS.md`; they use the installed model and preloaded Docker images.
+Weighted completion remains **99.000%**. The latest full regression passed **601 tests** with **11 documented environment skips**. Trusted provider and external-agent source is digest-checked and executed in a one-shot worker with bounded resources, no host mounts, no inherited host environment, no default network, and forced cleanup on timeout or cancellation. Integrated Python, JavaScript, TypeScript and Rust delivery remains the only weighted criterion. Local acceptance with the installed qwen3.5 and qwen2.5-coder models met the 512 MiB VRAM reserve but did not complete the generated-project validation. The platform now avoids repeating a model after all eligible local models failed the same task category. Exact PowerShell setup and acceptance commands are in `PROJECT_PROGRESS.md`; they use installed models and preloaded Docker images.
 
 ## Isolated local data locations
 
