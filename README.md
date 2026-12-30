@@ -42,6 +42,7 @@ By default, the SQLite database is stored at `backend/nads.db` and generated wor
 ## Documentation
 
 - [Development and operator setup](documentation/DEVELOPMENT_SETUP.md)
+- [Architecture and security boundaries](documentation/ARCHITECTURE.md)
 - [Weighted project progress](documentation/PROJECT_PROGRESS.md)
 - [Development roadmap](documentation/DEVELOPMENT_ROADMAP.md)
 - [Project handover and recovery state](documentation/PROJECT_HANDOVER.md)

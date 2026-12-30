@@ -23,6 +23,10 @@ __pycache__/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+**/.cache/
 .coverage
 htmlcov/
 
@@ -31,8 +35,25 @@ node_modules/
 **/node_modules/
 dist/
 build/
+target/
+**/target/
+
+# Local model weights and runtime caches
+models/
+model_weights/
+*.gguf
+*.bin
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.model
+*.weights
 
 # Logs and editor-local state
 *.log
+*.log.*
+logs/
+**/logs/
 .vscode/
 .idea/
