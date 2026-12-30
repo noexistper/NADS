@@ -658,6 +658,41 @@ def test_benchmark_runs_persist_and_compare(test_database):
     assert [run["score_percent"] for run in trend] == [60.0, 90.0]
 
 
+def test_benchmark_execution_evidence_respects_owner_scope(test_database):
+    repository = BenchmarkRepository()
+    common = {
+        "provider": "private-runtime",
+        "model_id": "private-runtime:shared-model",
+        "total_tests": 1,
+        "successful_tests": 1,
+        "failed_tests": 0,
+        "scored_failed_tests": 0,
+        "duration_ms": 30,
+        "scoring_method": "deterministic_reference_v1",
+        "category_scores": {"coding": 100.0},
+        "results": [{"category": "coding", "passed": True, "execution_time_ms": 30}],
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "completed_at": "2026-01-01T00:00:01+00:00",
+    }
+    repository.create({
+        **common, "benchmark_id": "bench-owner-a", "owner_id": "owner-a",
+        "score_percent": 100, "passed_tests": 1,
+    })
+    repository.create({
+        **common, "benchmark_id": "bench-owner-b", "owner_id": "owner-b",
+        "score_percent": 0, "passed_tests": 0,
+        "results": [{"category": "coding", "passed": False, "execution_time_ms": 50}],
+        "category_scores": {"coding": 0.0},
+    })
+
+    owner_a = repository.execution_evidence("private-runtime:shared-model", owner_id="owner-a")
+    owner_b = repository.execution_evidence("private-runtime:shared-model", owner_id="owner-b")
+    assert owner_a[0]["passed_tests"] == 1
+    assert owner_a[0]["average_score_percent"] == 100.0
+    assert owner_b[0]["passed_tests"] == 0
+    assert owner_b[0]["average_score_percent"] == 0.0
+
+
 def test_execution_history_reader_returns_bounded_recent_candidate_records(
     test_database,
 ):
