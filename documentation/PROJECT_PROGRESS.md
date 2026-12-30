@@ -4,7 +4,7 @@ Updated: 2026-12-30
 
 ## Overall completion
 
-Weighted release completion remains **99.000%**, leaving **1.000%**. Implementation checkpoint: `e76992f`; documentation checkpoint follows. Full regression: **601 passed, 11 expected environment skips**. Trusted provider/external-agent isolation and its persistence/security acceptance remain verified from checkpoint `e3299e7`; no isolation requirement was changed. Recent work added general source/test contract handover, runtime plan repair, adaptive Ollama request configuration, persisted measured-execution evidence, and evidence-based model reassignment. Integrated four-language delivery is incomplete; the score remains unchanged.
+Weighted release completion remains **99.000%**, leaving **1.000%**. Implementation checkpoint: `e76992f`; documentation checkpoint: `0561206`. Full regression: **601 passed, 11 expected environment skips**. Trusted provider/external-agent isolation and its persistence/security acceptance remain verified from checkpoint `e3299e7`; no isolation requirement was changed. Recent work added general source/test contract handover, runtime plan repair, adaptive Ollama request configuration, persisted measured-execution evidence, and evidence-based model reassignment. Integrated four-language delivery is incomplete; the score remains unchanged.
 
 ## Authorized heterogeneous-model evaluation and remaining blocker (2026-12-30)
 
