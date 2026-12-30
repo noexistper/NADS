@@ -1652,6 +1652,18 @@ def test_failed_isolated_test_keeps_bounded_repair_diagnostic():
     assert summary["initial_test"]["output"].endswith("expected failure detail")
 
 
+def test_development_task_summary_preserves_failed_model_identity_for_reassignment():
+    summary = AgentJobWorker._development_task_summary(
+        {"task_type": "requirements_analysis", "allocation": {
+            "provider": "local-runtime", "model_id": "local-runtime:reasoner",
+        }},
+        {"status": "failed", "error": "No bounded result."},
+    )
+
+    assert summary["model_id"] == "local-runtime:reasoner"
+    assert summary["provider"] == "local-runtime"
+
+
 def test_operator_can_save_session_handover_context(sessions, monkeypatch, tmp_path):
     monkeypatch.setenv("NADS_API_KEY", "test-admin")
     service = WorkspaceService(tmp_path / "workspaces")

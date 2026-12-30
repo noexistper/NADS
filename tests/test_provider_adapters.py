@@ -162,6 +162,34 @@ def test_ollama_resource_report_exposes_bounded_resident_vram_evidence(monkeypat
     assert calls[0][2] == {}
 
 
+def test_ollama_discovery_reports_generic_layer_split_for_resource_admission(monkeypatch):
+    monkeypatch.setenv("NADS_OLLAMA_NUM_GPU", "20")
+
+    class DiscoveryClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            return FakeResponse({"models": [{"name": "local-test", "size": 6_500_000_000,
+                                               "details": {"family": "local"}}]})
+
+        async def post(self, url, **kwargs):
+            assert url.endswith("/api/show")
+            return FakeResponse({"model_info": {"local.block_count": 32}})
+
+    monkeypatch.setattr("app.providers.ollama.httpx.AsyncClient", lambda **kwargs: DiscoveryClient())
+    model = asyncio.run(OllamaProvider().discover_models())[0]
+    normalized = model_normalizer.normalize(model, provider="ollama", provider_type=ProviderType.LOCAL)
+
+    assert model["runtime_total_layers"] == 32
+    assert model["runtime_gpu_layers"] == 20
+    assert normalized.provider_metadata["runtime_total_layers"] == 32
+    assert normalized.provider_metadata["runtime_gpu_layers"] == 20
+
+
 def test_ollama_unloads_only_a_reported_resident_model(monkeypatch):
     calls = []
     clients = [

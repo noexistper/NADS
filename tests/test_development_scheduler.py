@@ -308,13 +308,18 @@ def test_debug_repair_keeps_bounded_failure_diagnostics_and_targets_source_only(
             def get_policy(owner_id):
                 return {"selection_mode": "authorized_auto"}
 
+        def __init__(self):
+            self.calls = []
+
         def allocate(self, **kwargs):
+            self.calls.append(kwargs)
             return {"status": "allocated", "candidate_count": 1,
                     "selected_model": {"model_id": "qwen3.5:9b", "provider": "ollama", "context_length": 4096}}
 
     runner = WorkspaceTestRunner()
     runner.settings = lambda language="python": ("docker", "sha256:" + "c" * 64, "host")
-    scheduler = DevelopmentTaskScheduler(repository, jobs, service, Providers(), Allocator(), runner)
+    allocator = Allocator()
+    scheduler = DevelopmentTaskScheduler(repository, jobs, service, Providers(), allocator, runner)
     assert asyncio.run(scheduler.schedule_next()) is True
     queued = jobs.list_all(limit=1, offset=0, status="queued")[0]
     with sessions() as db:
@@ -322,6 +327,7 @@ def test_debug_repair_keeps_bounded_failure_diagnostics_and_targets_source_only(
     assert diagnostic in payload["session_task_instructions"]
     assert payload["session_task"]["target_paths"] == ["src/app.js"]
     assert "tests/app.test.js" not in payload["session_task"]["target_paths"]
+    assert allocator.calls[0]["benchmark_category"] == "reasoning"
     engine.dispose()
 
 
@@ -556,6 +562,75 @@ def test_scheduler_allocates_local_model_for_file_generation_without_docker(tmp_
     assert payload["task_type"] == "file_generation"
     assert payload["allocation"]["provider"] == "ollama"
     assert payload["session_task"]["target_paths"] == ["tasks.py"]
+    engine.dispose()
+
+
+def test_failed_development_task_reassigns_to_another_measured_local_model(tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'task-model-reassignment.db').as_posix()}")
+    AgentJob.__table__.create(engine)
+    DevelopmentSession.__table__.create(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    jobs = AgentJobRepository(sessions)
+    repository = DevelopmentSessionRepository(sessions)
+    service = WorkspaceService(tmp_path / "workspaces")
+    workspace = service.create("Task model reassignment")
+    session = repository.create(workspace["workspace_id"], "Analyze requirements.", ["Tasks persist."], [{
+        "task_id": "requirements", "title": "Analyze requirements", "task_type": "requirements_analysis",
+        "agent_role": "architect", "target_paths": [], "requirement_ids": ["R1"], "depends_on": [],
+    }])
+    configured, error = repository.configure_auto_run(session["session_id"], {
+        "language": "python", "test_paths": [], "source_paths": [],
+    }, max_attempts=2)
+    assert error is None and configured
+    assert repository.queue_task(session["session_id"], "requirements", "previous-model-job")
+    assert repository.start_task(session["session_id"], "requirements", "previous-model-job")
+    repository.finish_task(session["session_id"], "requirements", "previous-model-job", "failed", result={
+        "task_type": "requirements_analysis", "status": "failed",
+        "model_id": "local:weak-output-model", "provider": "ollama",
+        "error": "Local model returned no bounded planning result.",
+    }, error="Local model returned no bounded planning result.")
+
+    class Provider:
+        async def is_available(self):
+            return True
+
+    class Providers:
+        def get_provider(self, name):
+            assert name == "ollama"
+            return Provider()
+
+        async def check_provider(self, name):
+            assert name == "ollama"
+            return {"available": True}
+
+    class Allocator:
+        class selection_policy_repository:
+            @staticmethod
+            def get_policy(owner_id):
+                return {"selection_mode": "authorized_auto"}
+
+        def __init__(self):
+            self.calls = []
+
+        def allocate(self, **kwargs):
+            self.calls.append(kwargs)
+            model_id = "local:measured-alternative" if kwargs.get("excluded_model_ids") else "local:weak-output-model"
+            return {"status": "allocated", "candidate_count": 1, "selected_model": {
+                "model_id": model_id, "provider": "ollama", "context_length": 4096,
+            }}
+
+    allocator = Allocator()
+    scheduler = DevelopmentTaskScheduler(repository, jobs, service, Providers(), allocator, WorkspaceTestRunner())
+    assert asyncio.run(scheduler.schedule_next()) is True
+    queued = jobs.list_all(limit=1, offset=0, status="queued")[0]
+    with sessions() as db:
+        payload = db.get(AgentJob, queued["job_id"]).payload
+
+    assert payload["allocation"]["model_id"] == "local:measured-alternative"
+    assert payload["model_reassignment"]["status"] == "alternate_local_model_selected"
+    assert payload["model_reassignment"]["from_model"] == "local:weak-output-model"
+    assert allocator.calls[0]["excluded_model_ids"] == ["local:weak-output-model"]
+    assert repository.get(session["session_id"])["tasks"][0]["model_attempt_history"][0]["model_id"] == "local:weak-output-model"
     engine.dispose()
 
 

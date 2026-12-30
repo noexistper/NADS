@@ -256,6 +256,74 @@ def test_allocator_requires_adapter_operation_for_automatic_model_selection(monk
     assert other_provider["rejected_models"][0]["reason"] == "Provider name does not match."
 
 
+def test_allocator_accepts_actual_capability_benchmark_without_provider_claim(monkeypatch):
+    registry = ModelRegistry()
+    model = ModelRecord(
+        model_id="local-runtime:measured-coder", name="Measured coder",
+        provider="local-runtime", provider_type="local", status=ModelStatus.AVAILABLE,
+        capabilities=ModelCapabilities(coding=False),
+    )
+    registry.register(model)
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class Benchmarks:
+        def compare(self, model_ids, category, owner_id=None):
+            assert model_ids == [model.model_id]
+            assert category == "coding"
+            return [{
+                "model_id": model.model_id, "category": category, "benchmark_runs": 1,
+                "average_score_percent": 100.0, "average_duration_ms": 250.0,
+                "total_tests": 1, "passed_tests": 1,
+            }]
+
+    result = allocator_module.ModelAllocator(
+        benchmarks=Benchmarks(), availability=lambda _provider: True,
+    ).allocate(required_capabilities=["coding"], benchmark_category="coding")
+
+    assert result["status"] == "allocated"
+    assert result["selected_model"]["model_id"] == model.model_id
+    assert result["selected_model"]["evaluation"]["task_suitability"]["coding"]["level"] == "measured_passed"
+    assert any("passed measured coding execution evidence" in item
+               for item in result["selected_model"]["reasons"])
+
+
+def test_allocator_separates_role_ranking_from_required_capability_evidence(monkeypatch):
+    registry = ModelRegistry()
+    registry.register_many([
+        ModelRecord(model_id="local:strong-reasoner", name="Strong reasoner", provider="local",
+                    provider_type=ProviderType.LOCAL, status=ModelStatus.AVAILABLE,
+                    capabilities=ModelCapabilities(coding=False)),
+        ModelRecord(model_id="local:fast-reasoner", name="Fast reasoner", provider="local",
+                    provider_type=ProviderType.LOCAL, status=ModelStatus.AVAILABLE,
+                    capabilities=ModelCapabilities(coding=False)),
+    ])
+    monkeypatch.setattr(allocator_module, "model_registry", registry)
+
+    class Benchmarks:
+        scores = {
+            "local:strong-reasoner": {"coding": 100.0, "reasoning": 75.0},
+            "local:fast-reasoner": {"coding": 100.0, "reasoning": 50.0},
+        }
+
+        def compare(self, model_ids, category, owner_id=None):
+            return [{"model_id": model_id, "category": category, "benchmark_runs": 1,
+                     "average_score_percent": self.scores[model_id].get(category, 0),
+                     "average_duration_ms": 10 if model_id.endswith("fast-reasoner") else 20,
+                     "total_tests": 1, "passed_tests": 1}
+                    for model_id in model_ids if self.scores[model_id].get(category, 0) > 0]
+
+    result = allocator_module.ModelAllocator(
+        benchmarks=Benchmarks(), availability=lambda _provider: True,
+    ).allocate(required_capabilities=["coding"], benchmark_category="reasoning")
+
+    assert result["status"] == "allocated"
+    assert result["selected_model"]["model_id"] == "local:strong-reasoner"
+    assert any("passed measured coding execution evidence" in item
+               for item in result["selected_model"]["reasons"])
+    assert any("passed measured reasoning execution evidence" in item
+               for item in result["selected_model"]["reasons"])
+
+
 def test_allocator_ranks_by_scoped_benchmark_availability_cost_and_latency(monkeypatch):
     registry = ModelRegistry()
     registry.register_many([
@@ -361,8 +429,8 @@ def test_allocator_uses_benchmark_latency_after_equal_score_and_price(monkeypatc
         ModelRecord(
             model_id="edge:slow-private-r5", name="Slow private R5",
             provider="edge-runtime", provider_type="edge-lab", status=ModelStatus.AVAILABLE,
-            capabilities=ModelCapabilities(trajectory_forecasting=True),
-            capability_evidence={"trajectory_forecasting": "verified"},
+            capabilities=ModelCapabilities(trajectory_forecasting=True, reasoning=True),
+            capability_evidence={"trajectory_forecasting": "verified", "reasoning": "verified"},
             cost_per_million_input_tokens=2, cost_per_million_output_tokens=3,
         ),
         ModelRecord(

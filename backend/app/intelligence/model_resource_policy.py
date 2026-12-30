@@ -79,6 +79,15 @@ class LocalModelResourcePolicy:
         context_mb = max(128, min(2048, int(context_tokens / 8)))
         gpus = state.get("gpus") or []
         host_model_mb = weight_mb if not gpus else min(2048, max(256, int(weight_mb * 0.2)))
+        runtime_gpu_fraction = None
+        runtime_gpu_layers = (model.provider_metadata or {}).get("runtime_gpu_layers")
+        runtime_total_layers = (model.provider_metadata or {}).get("runtime_total_layers")
+        if (isinstance(runtime_gpu_layers, int) and not isinstance(runtime_gpu_layers, bool)
+                and runtime_gpu_layers >= 0 and isinstance(runtime_total_layers, int)
+                and not isinstance(runtime_total_layers, bool) and runtime_total_layers > 0):
+            runtime_gpu_fraction = min(1.0, runtime_gpu_layers / runtime_total_layers)
+            if gpus:
+                host_model_mb = max(0, int(weight_mb * (1.0 - runtime_gpu_fraction)))
         prefix = f"{model.provider}:".casefold()
         model_id = model.model_id.casefold().removeprefix(prefix)
         loaded = next((item for item in state.get("loaded_models", [])
@@ -102,7 +111,10 @@ class LocalModelResourcePolicy:
             reasons.append(f"Available RAM is below the {required_ram_mb} MB model runtime requirement.")
         if state.get("cpu_percent", 0) >= max_cpu:
             reasons.append(f"CPU utilization is at or above the configured {max_cpu:g}% admission limit.")
-        estimated_vram_mb = weight_mb + context_mb
+        estimated_vram_mb = (
+            int(weight_mb * runtime_gpu_fraction) + context_mb
+            if gpus and runtime_gpu_fraction is not None else weight_mb + context_mb
+        )
         if loaded is not None and isinstance(loaded.get("size_vram"), (int, float)) and loaded["size_vram"] > 0:
             estimated_vram_mb = context_mb
             # Ollama's resident allocation already includes the KV cache for

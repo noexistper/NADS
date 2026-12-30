@@ -1,4 +1,5 @@
 
+import asyncio
 import httpx
 import math
 import os
@@ -120,13 +121,36 @@ class OllamaProvider(BaseProvider):
             )
             response.raise_for_status()
             data = response.json()
+            inspection_limit = asyncio.Semaphore(4)
+
+            async def inspect_layers(item):
+                async with inspection_limit:
+                    try:
+                        shown = await client.post(
+                            f"{_ollama_base_url()}/api/show",
+                            json={"name": item["name"]}, timeout=3.0,
+                        )
+                        shown.raise_for_status()
+                        model_info = shown.json().get("model_info", {})
+                        return next((
+                            value for key, value in model_info.items()
+                            if key.rsplit(".", 1)[-1] == "block_count"
+                            and isinstance(value, int) and not isinstance(value, bool) and value > 0
+                        ), None)
+                    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                        return None
+
+            layer_counts = await asyncio.gather(*(
+                inspect_layers(item) for item in data.get("models", [])
+            ))
 
         models = []
 
-        for item in data.get("models", []):
+        configured_gpu_layers = _configured_gpu_layers()
+        for item, layer_count in zip(data.get("models", []), layer_counts):
             details = item.get("details", {})
 
-            models.append({
+            model = {
                 "model_id": f"ollama:{item['name']}",
                 "name": item["name"],
                 "provider": "ollama",
@@ -139,7 +163,12 @@ class OllamaProvider(BaseProvider):
                 "context_length": details.get("context_length"),
                 "capabilities": item.get("capabilities", []),
                 "tags": [details.get("family", "local")]
-            })
+            }
+            if layer_count is not None:
+                model["runtime_total_layers"] = layer_count
+            if configured_gpu_layers is not None:
+                model["runtime_gpu_layers"] = configured_gpu_layers
+            models.append(model)
 
         return models
 

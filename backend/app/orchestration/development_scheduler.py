@@ -309,38 +309,51 @@ class DevelopmentTaskScheduler:
         allocation = {"provider": "local", "model_id": None, "confirmed_coding": False}
         repair_history = list(task.get("repair_history", [])) if task_type == "debug_repair" else []
         benchmark_category = (
-            "reasoning" if task_type in {"requirements_analysis", "architecture", "requirement_validation", "delivery"}
+            "reasoning" if task_type in {"requirements_analysis", "architecture", "debug_repair", "requirement_validation", "delivery"}
             else "summarisation" if task_type == "documentation"
             else "coding"
         )
+        model_reassignment = None
         repair_escalation = None
         if task_type in MODEL_TASKS:
-            excluded_models = []
             last_repair = repair_history[-1] if repair_history else {}
-            if (task_type == "debug_repair" and last_repair.get("model_id")
-                    and last_repair.get("repair_outcome") in {"unchanged", "failed"}):
-                excluded_models = [last_repair["model_id"]]
+            model_attempts = list(task.get("model_attempt_history", []))
+            last_model_attempt = model_attempts[-1] if model_attempts else {}
+            previous_model_id = (
+                last_model_attempt.get("model_id")
+                if last_model_attempt.get("status") in {"failed", "interrupted"}
+                else last_repair.get("model_id")
+                if task_type == "debug_repair" and last_repair.get("repair_outcome") in {"unchanged", "failed"}
+                else None
+            )
+            if previous_model_id:
                 allocated = await self._allocate_coding_model(
-                    estimated_context, excluded_models, session.get("project_id"),
+                    estimated_context, [previous_model_id], session.get("project_id"),
                     benchmark_category=benchmark_category,
                 )
                 if allocated.get("status") == "allocated":
-                    repair_escalation = {"status": "alternate_local_model_selected",
-                                         "from_model": last_repair["model_id"],
-                                         "reason": "Previous bounded repair was ineffective."}
+                    model_reassignment = {
+                        "status": "alternate_local_model_selected",
+                        "from_model": previous_model_id,
+                        "reason": "The previous bounded model attempt failed; the next eligible model is selected from current measured evidence and resource policy.",
+                    }
                 else:
-                    repair_escalation = {"status": "no_alternative_local_model",
-                                         "from_model": last_repair["model_id"],
-                                         "reason": "No other available local coding model met capability, context, and resource policy; retry uses a changed strategy."}
                     allocated = await self._allocate_coding_model(
                         estimated_context, project_id=session.get("project_id"),
                         benchmark_category=benchmark_category,
                     )
+                    model_reassignment = {
+                        "status": "original_model_reused_no_alternative",
+                        "from_model": previous_model_id,
+                        "reason": "No alternative local model met the current capability, context, and resource policy; the configured bounded retry uses the original allocation.",
+                    }
             else:
                 allocated = await self._allocate_coding_model(
                     estimated_context, project_id=session.get("project_id"),
                     benchmark_category=benchmark_category,
                 )
+            if task_type == "debug_repair" and model_reassignment:
+                repair_escalation = model_reassignment
             selected = allocated.get("selected_model")
             if allocated.get("status") != "allocated" or selected is None:
                 if allocated.get("status") in {"manual_selection_required", "selection_confirmation_required"}:
@@ -556,6 +569,8 @@ class DevelopmentTaskScheduler:
             "budget_user_id": session.get("owner_id"),
             "project_id": session.get("project_id"),
         }
+        if model_reassignment:
+            payload["model_reassignment"] = model_reassignment
         if task_type == "debug_repair":
             payload.update({
                 "diagnostic_analysis": failure_analysis,

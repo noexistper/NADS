@@ -332,6 +332,18 @@ class DevelopmentSessionRepository:
                     "finished_at": now,
                 })
                 task["repair_history"] = history[-8:]
+            if isinstance(result, dict) and result.get("model_id"):
+                history = list(task.get("model_attempt_history", []))
+                history.append({
+                    "attempt": int(task.get("attempts", 0)),
+                    "model_id": str(result.get("model_id"))[:160],
+                    "provider": str(result.get("provider", ""))[:100],
+                    "status": status,
+                    "error": str(error or result.get("error") or "")[:240],
+                    "model_reassignment": result.get("model_reassignment"),
+                    "finished_at": now,
+                })
+                task["model_attempt_history"] = history[-8:]
             if status in {"failed", "interrupted"} and task.get("attempts", 0) >= task.get("max_attempts", 2):
                 task_status = "blocked"
                 task_error = "Retry limit reached; operator review is required."

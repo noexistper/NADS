@@ -33,7 +33,12 @@ from app.workspaces.test_runner import WorkspaceTestRunner
 from app.workspaces.runtime_registry import RuntimeRegistry
 
 
-MODEL = "qwen3.5:9b"
+MODEL = os.getenv("NADS_ACCEPTANCE_MODEL", "").strip()
+PLANNING_MODEL = os.getenv("NADS_ACCEPTANCE_PLANNING_MODEL", MODEL).strip()
+try:
+    PLANNING_MODELS = json.loads(os.getenv("NADS_ACCEPTANCE_PLANNING_MODELS", "{}"))
+except json.JSONDecodeError:
+    PLANNING_MODELS = {}
 BRIEFS = {
     "python": (
         "Build a small Python task manager named Tiny Tasks. It must let a caller create, list, and complete tasks; "
@@ -69,6 +74,11 @@ BRIEFS = {
 )
 @pytest.mark.parametrize("language", ["python", "javascript", "typescript", "rust"])
 def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp_path, language):
+    assert MODEL, "Set NADS_ACCEPTANCE_MODEL to an installed local Ollama model before enabling acceptance."
+    assert PLANNING_MODEL, "Set NADS_ACCEPTANCE_PLANNING_MODEL or NADS_ACCEPTANCE_MODEL before enabling acceptance."
+    assert isinstance(PLANNING_MODELS, dict), "NADS_ACCEPTANCE_PLANNING_MODELS must be a JSON object by language."
+    selected_planning_model = str(PLANNING_MODELS.get(language, PLANNING_MODEL)).strip()
+    assert selected_planning_model, f"No planning model is configured for {language}."
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "true")
     monkeypatch.setenv("NADS_API_KEY", "temporary-acceptance-key")
     # Keep the integration run within the operator-configured local context
@@ -115,7 +125,7 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
         planned = client.post(
             f"/api/v1/workspaces/{workspace['workspace_id']}/sessions/plan",
             headers=headers,
-            json={"provider": "ollama", "model": MODEL,
+            json={"provider": "ollama", "model": selected_planning_model,
                   "objective": "Build and deliver the application described in the workspace brief.",
                   "auto_run": True, "max_attempts": 2, "max_output_tokens": 2600},
         )
@@ -138,7 +148,26 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
     assert any(task["task_type"] == "isolated_test" for task in session["tasks"])
 
     from app.main import hydrate_model_registry
-    hydrate_model_registry()  # Read-only model inventory hydration for allocator selection.
+    from app.intelligence.model_normalizer import model_normalizer
+    from app.intelligence.model_registry import model_registry
+    from app.schemas.model import ProviderType
+
+    hydrate_model_registry()  # Read-only persisted inventory hydration.
+    ollama_inventory = asyncio.run(provider_manager.get_provider("ollama").discover_models())
+    local_models = [
+        model_normalizer.normalize(item=item, provider="ollama", provider_type=ProviderType.LOCAL)
+        for item in ollama_inventory
+    ]
+    model_registry.register_many(local_models)
+
+    async def unload_local_models():
+        results = []
+        for model in local_models:
+            results.append(await provider_manager.unload_model("ollama", model.name))
+        assert all(result.get("result", {}).get("state") in {"unloaded", "not_resident"}
+                   for result in results), results
+
+    asyncio.run(unload_local_models())
     scheduler = DevelopmentTaskScheduler(
         session_repository, jobs, service, provider_manager, model_allocator, runner,
     )
@@ -185,7 +214,10 @@ def test_natural_language_to_project_delivery_with_local_ollama(monkeypatch, tmp
             raise AssertionError(
                 f"Persistent scheduler stalled after {resource_retries} resource retries before completion: {states}"
             )
-        assert asyncio.run(worker.run_next()) is True
+        try:
+            assert asyncio.run(worker.run_next()) is True
+        finally:
+            asyncio.run(unload_local_models())
 
     final_session = session_repository.get(session["session_id"])
     assert final_session["status"] == "completed", final_session

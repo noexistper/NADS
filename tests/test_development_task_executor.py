@@ -204,6 +204,25 @@ def test_file_generation_creates_reviewable_proposal_without_applying(tmp_path):
     assert provider.calls[0]["record_history"] is False
 
 
+def test_file_generation_sizes_output_from_actual_prompt_before_provider_call(tmp_path):
+    service = WorkspaceService(tmp_path)
+    workspace = service.create("Adaptive documentation context")
+    provider = Providers(json.dumps({"files": [{"path": "README.md", "content": "# Tasks\n"}]}))
+    spec = payload(workspace["workspace_id"], "documentation")
+    spec["allocation"].update({"context_length": 32768, "estimated_context": 981})
+    spec["session_task"].update({"title": "Document the project", "target_paths": ["README.md"]})
+    spec["requirements"] = ["Persist task state across process restarts."]
+    spec["session_context_summary"] = "Prior architecture and implementation handover. " * 20
+    executor = DevelopmentTaskExecutor(service, provider, WorkspaceTestRunner(), sessions=None)
+
+    result = asyncio.run(executor.execute(spec))
+
+    assert result["status"] == "proposed"
+    call = provider.calls[0]
+    estimated_input = _estimated_provider_input_tokens(call["prompt"], call["instructions"])
+    assert estimated_input + call["max_output_tokens"] + 400 <= 4096
+
+
 def test_debug_repair_runs_persisted_diagnosis_then_focused_developer_proposal(tmp_path):
     service = WorkspaceService(tmp_path)
     workspace = service.create("Two-stage repair")
@@ -483,14 +502,18 @@ def test_test_handover_requires_commonjs_contract_when_source_uses_commonjs(tmp_
     assert "do not use ES import syntax or require.cache" in prompt
 
 
-def test_python_sqlite_connection_factory_handover_guides_file_backed_tests(tmp_path):
+def test_python_sqlite_direct_connections_guide_file_backed_tests(tmp_path):
     service = WorkspaceService(tmp_path)
-    workspace = service.create("SQLite connection factory handover")
+    workspace = service.create("SQLite direct connection handover")
     source = (
         "import sqlite3\n"
         "class TaskStore:\n"
-        "    def _get_connection(self):\n"
-        "        return sqlite3.connect(self.db_path)\n"
+        "    def create_task(self, title):\n"
+        "        with sqlite3.connect(self.db_path) as conn:\n"
+        "            conn.execute('INSERT INTO tasks (title) VALUES (?)', (title,))\n"
+        "    def list_tasks(self):\n"
+        "        with sqlite3.connect(self.db_path) as conn:\n"
+        "            return conn.execute('SELECT title FROM tasks').fetchall()\n"
     )
     test = "import unittest\n"
     provider = Providers([
@@ -512,9 +535,10 @@ def test_python_sqlite_connection_factory_handover_guides_file_backed_tests(tmp_
     assert result["status"] == "proposed"
     assert len(provider.calls) == 2
     prompt = provider.calls[1]["prompt"]
-    assert "SQLite connection factory" in prompt
-    assert "temporary file-backed database path" in prompt
-    assert "same path to each store instance" in prompt
+    assert "SQLite connection handling" in prompt
+    assert "Every connection to ':memory:' receives a separate database" in prompt
+    assert "temporary file-backed database" in prompt
+    assert "Do not weaken or remove persistence assertions" in prompt
 
 
 def test_output_budget_accounts_for_actual_provider_prompt_size(monkeypatch):

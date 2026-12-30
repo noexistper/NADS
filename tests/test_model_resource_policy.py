@@ -164,3 +164,25 @@ def test_partially_gpu_resident_model_keeps_cpu_weight_reserve():
     )
     assert report["host_model_estimate_mb"] > 3000
     assert report["eligible"] is False
+
+
+def test_unloaded_model_admission_uses_discovered_runtime_layer_split(monkeypatch):
+    monkeypatch.setenv("NADS_RESOURCE_GPU_RESERVE_MB", "512")
+    model = record("ollama:qwen:9b", "9B", 6_500_000_000).model_copy(update={
+        "provider_metadata": {
+            "size_bytes": 6_500_000_000,
+            "runtime_gpu_layers": 20,
+            "runtime_total_layers": 32,
+        },
+    })
+
+    report = LocalModelResourcePolicy(lambda: {}).evaluate(
+        model, 4096, {
+            "ram_available_mb": 4096, "cpu_percent": 20,
+            "gpus": [{"free_mb": 5600}], "loaded_models": [],
+        },
+    )
+
+    assert report["estimated_vram_mb"] == 4579
+    assert report["host_model_estimate_mb"] > 1500
+    assert report["eligible"] is True

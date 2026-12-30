@@ -162,7 +162,34 @@ class ModelAllocator:
                 })
                 continue
 
-            evaluation = model_evaluator.evaluate(model)
+            measured_by_category = {}
+            categories_to_check = set(required_capabilities)
+            if benchmark_category:
+                categories_to_check.add(benchmark_category)
+            for category in categories_to_check:
+                try:
+                    measured_rows = self.benchmarks.compare(
+                        [model.model_id], category=category,
+                        **({"owner_id": owner_id} if owner_id else {}),
+                    )
+                    measured = next((
+                        row for row in measured_rows
+                        if isinstance(row, dict) and row.get("model_id") == model.model_id
+                        and row.get("category") == category
+                        and isinstance(row.get("benchmark_runs"), int)
+                        and row.get("benchmark_runs", 0) > 0
+                        and isinstance(row.get("average_score_percent"), (int, float))
+                        and not isinstance(row.get("average_score_percent"), bool)
+                        and row["average_score_percent"] > 0
+                    ), None)
+                    if measured:
+                        measured_by_category[category] = measured
+                except Exception:
+                    continue
+            measured_task = measured_by_category.get(benchmark_category)
+            evaluation = model_evaluator.evaluate(
+                model, execution_evidence=list(measured_by_category.values()) or None,
+            )
 
             confirmed = model.capabilities.model_dump()
 
@@ -175,9 +202,12 @@ class ModelAllocator:
                     continue
 
                 evidence = model.capability_evidence_status(capability, default="declared")
-                if confirmed[capability] is not True or evidence not in {"declared", "verified"}:
+                measured_confirmation = capability in measured_by_category
+                if (confirmed[capability] is not True or evidence not in {"declared", "verified"}) and not measured_confirmation:
                     # Inferred tags describe a possibility, not a
-                    # provider-declared or runtime-verified capability.
+                    # provider-declared or runtime-verified capability. A
+                    # passing actual benchmark for the exact requested
+                    # capability is a separate, measured execution basis.
                     missing.append(capability)
 
             if missing:
@@ -214,6 +244,12 @@ class ModelAllocator:
             reasons.append(
                 "All required capabilities are confirmed."
             )
+            for capability, measured in measured_by_category.items():
+                reasons.append(
+                    f"The model passed measured {capability} execution evidence "
+                    f"at {measured['average_score_percent']}% across "
+                    f"{measured['benchmark_runs']} benchmark run(s)."
+                )
             if model.model_id in preferred_model_ids:
                 reasons.append("Model is in the operator's saved preference list.")
 
@@ -345,11 +381,11 @@ class ModelAllocator:
                 item["ranking_evidence"]["benchmark"]["benchmark_runs"] > 0,
                 item["ranking_evidence"]["benchmark"]["average_score_percent"] or 0,
                 item["ranking_evidence"]["recent_provider_available"] is True,
+                item["ranking_evidence"]["benchmark"]["average_duration_ms"] is not None,
+                -(item["ranking_evidence"]["benchmark"]["average_duration_ms"] or 0),
                 item["evaluation"]["scores"]["confirmed_capabilities"],
                 item["ranking_evidence"]["combined_price_per_million"] is not None,
                 -(item["ranking_evidence"]["combined_price_per_million"] or 0),
-                item["ranking_evidence"]["benchmark"]["average_duration_ms"] is not None,
-                -(item["ranking_evidence"]["benchmark"]["average_duration_ms"] or 0),
                 bool((item.get("resource") or {}).get("loaded")),
                 -(item.get("resource") or {}).get("estimated_vram_mb", 0),
                 item["context_length"] or 0

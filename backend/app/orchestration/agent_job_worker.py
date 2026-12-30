@@ -272,11 +272,18 @@ class AgentJobWorker:
 
     @staticmethod
     def _development_task_summary(payload: dict, result: dict) -> dict:
+        allocation = payload.get("allocation") or {}
         summary = {
             "task_type": payload.get("task_type"),
             "agent_role": (payload.get("session_task") or {}).get("agent_role"),
             "status": result.get("status"),
         }
+        if allocation.get("model_id"):
+            summary["model_id"] = str(allocation["model_id"])[:160]
+        if allocation.get("provider"):
+            summary["provider"] = str(allocation["provider"])[:100]
+        if payload.get("model_reassignment"):
+            summary["model_reassignment"] = payload["model_reassignment"]
         for key in ("tested_paths", "validated_requirements", "unvalidated_requirements", "dependency_inspection", "plan_id", "plan_sha256", "analysis_characters", "context_event_saved", "unchanged_paths", "unchanged_files", "duplicate_identical_paths", "failure_fingerprint", "failure_category", "repair_strategy", "repair_escalation", "repair_outcome", "repair_diagnosis", "repair_target_paths", "repair_role_usage", "usage"):
             if key in result:
                 summary[key] = result[key]
