@@ -61,8 +61,13 @@ def test_evaluation_api_records_snapshots_and_exposes_history(monkeypatch):
     registry.register(model)
 
     class Evaluator:
-        def evaluate(self, _model):
+        def evaluate(self, _model, execution_evidence=None):
             return {"model_id": model.model_id, "assessment": {"evaluation_method": "evidence_based"}}
+
+    class Benchmarks:
+        def execution_evidence(self, model_id, owner_id=None):
+            assert model_id == model.model_id
+            return [{"category": "coding", "benchmark_runs": 1, "total_tests": 1, "passed_tests": 1}]
 
     class Repository:
         def __init__(self):
@@ -78,6 +83,7 @@ def test_evaluation_api_records_snapshots_and_exposes_history(monkeypatch):
     repository = Repository()
     monkeypatch.setattr(evaluation_api, "model_registry", registry)
     monkeypatch.setattr(evaluation_api, "model_evaluator", Evaluator())
+    monkeypatch.setattr(evaluation_api, "benchmark_repository", Benchmarks())
     monkeypatch.setattr(evaluation_api, "model_evaluation_repository", repository)
     app = FastAPI()
     app.include_router(evaluation_api.router)

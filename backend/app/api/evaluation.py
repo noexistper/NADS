@@ -5,6 +5,8 @@ from fastapi import Query
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.database.model_evaluation_repository import model_evaluation_repository
+from app.database.benchmark_repository import benchmark_repository
+from app.security.api_key import get_current_principal_id
 from app.security.api_key import require_api_key
 
 router = APIRouter(
@@ -27,7 +29,10 @@ async def evaluate_all_models():
 
     evaluations = []
     for model in models:
-        result = model_evaluator.evaluate(model)
+        measured = benchmark_repository.execution_evidence(
+            model.model_id, owner_id=get_current_principal_id(),
+        )
+        result = model_evaluator.evaluate(model, execution_evidence=measured)
         event = model_evaluation_repository.record(model.model_id, result)
         evaluations.append({**result, "history": event})
 
@@ -48,7 +53,10 @@ async def evaluate_single_model(model_id: str):
             detail=f"Model not found: {model_id}"
         )
 
-    result = model_evaluator.evaluate(model)
+    measured = benchmark_repository.execution_evidence(
+        model.model_id, owner_id=get_current_principal_id(),
+    )
+    result = model_evaluator.evaluate(model, execution_evidence=measured)
     result["history"] = model_evaluation_repository.record(model.model_id, result)
     return result
 

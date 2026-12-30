@@ -10,6 +10,7 @@ from app.database.model_repository import model_repository
 from app.database.model_change_repository import model_change_repository
 from app.database.model_lifecycle_repository import model_lifecycle_repository
 from app.database.model_selection_policy_repository import model_selection_policy_repository
+from app.database.benchmark_repository import benchmark_repository
 from app.intelligence.model_registry import model_registry
 from app.intelligence.model_evaluator import model_evaluator
 from app.intelligence.io_compatibility import io_compatibility_evaluator
@@ -416,7 +417,10 @@ async def get_model_lifecycle(
         )
     except Exception:
         adapter_contract = {"contract_version": "unknown", "protocol": "unspecified", "operations": []}
-    evaluation = model_evaluator.evaluate(model)
+    measured = benchmark_repository.execution_evidence(
+        model.model_id, owner_id=get_current_principal_id(),
+    )
+    evaluation = model_evaluator.evaluate(model, execution_evidence=measured)
     selection_denial = None
     try:
         selection_args = dict(
@@ -618,8 +622,6 @@ async def get_model_lifecycle(
     try:
         from app.database.connection import SessionLocal
         from app.database.execution_history_repository import ExecutionHistoryRepository
-        from app.security.api_key import get_current_principal_id
-
         with SessionLocal() as db:
             previous = ExecutionHistoryRepository(db).list(
                 limit=1, provider=model.provider, model_id=model.model_id,

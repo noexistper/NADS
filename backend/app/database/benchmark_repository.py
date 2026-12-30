@@ -166,6 +166,46 @@ class BenchmarkRepository:
 
         return comparison
 
+    def execution_evidence(
+        self,
+        model_id: str,
+        owner_id: str | None = None,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        """Return category-level evidence derived only from persisted benchmark runs."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000.")
+        runs = self.list_all(limit=limit, model_id=model_id, owner_id=owner_id)
+        grouped: dict[str, dict[str, Any]] = {}
+        for run in runs:
+            categories = run.get("category_scores") or {}
+            for category, score in categories.items():
+                entry = grouped.setdefault(category, {
+                    "scores": [], "durations": [], "benchmark_runs": 0,
+                    "total_tests": 0, "passed_tests": 0,
+                })
+                entry["benchmark_runs"] += 1
+                if isinstance(score, (int, float)) and not isinstance(score, bool):
+                    entry["scores"].append(float(score))
+                matching = [item for item in run.get("results", [])
+                            if item.get("category") == category]
+                entry["total_tests"] += len(matching)
+                entry["passed_tests"] += sum(1 for item in matching if item.get("passed") is True)
+                for item in matching:
+                    duration = item.get("execution_time_ms")
+                    if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration >= 0:
+                        entry["durations"].append(float(duration))
+        return [{
+            "category": category,
+            "benchmark_runs": entry["benchmark_runs"],
+            "average_score_percent": round(sum(entry["scores"]) / len(entry["scores"]), 2)
+            if entry["scores"] else None,
+            "total_tests": entry["total_tests"],
+            "passed_tests": entry["passed_tests"],
+            "average_duration_ms": round(sum(entry["durations"]) / len(entry["durations"]), 2)
+            if entry["durations"] else None,
+        } for category, entry in sorted(grouped.items()) if entry["total_tests"] > 0]
+
     def trend(
         self,
         model_id: str,

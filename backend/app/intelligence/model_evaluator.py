@@ -1,4 +1,5 @@
 
+import math
 from typing import Any
 
 from app.schemas.model import ModelRecord
@@ -230,6 +231,7 @@ class ModelEvaluator:
     def _evaluate_task_suitability(
         self,
         capability_result: dict[str, Any],
+        execution_evidence: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
 
         evidence = capability_result["evidence"]
@@ -262,14 +264,59 @@ class ModelEvaluator:
             else:
                 level = "unknown"
 
+            measured = execution_evidence.get(task)
             suitability[task] = {
-                "level": level,
+                "level": f"measured_{measured['status']}" if measured else level,
+                "capability_level": level,
                 "required_capabilities": requirements,
                 "evidence": required_results,
-                "benchmark_performed": False,
+                "benchmark_performed": task in execution_evidence,
+                "execution_evidence": measured,
             }
 
+        for category, measured in execution_evidence.items():
+            if category not in suitability:
+                suitability[category] = {
+                    "level": f"measured_{measured['status']}",
+                    "required_capabilities": [],
+                    "evidence": [],
+                    "benchmark_performed": True,
+                    "execution_evidence": measured,
+                }
         return suitability
+
+    @staticmethod
+    def _normalise_execution_evidence(rows: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+        """Keep only persisted, aggregate results from completed benchmark inference."""
+        evidence = {}
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            category = row.get("category")
+            runs = row.get("benchmark_runs")
+            total = row.get("total_tests")
+            passed = row.get("passed_tests")
+            score = row.get("average_score_percent")
+            duration = row.get("average_duration_ms")
+            if (not isinstance(category, str) or not category.strip() or
+                    type(runs) is not int or runs < 1 or type(total) is not int or total < 1 or
+                    type(passed) is not int or not 0 <= passed <= total):
+                continue
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score) or not 0 <= score <= 100:
+                score = None
+            if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+                duration = None
+            evidence[category] = {
+                "benchmark_runs": runs,
+                "average_score_percent": score,
+                "total_tests": total,
+                "passed_tests": passed,
+                "pass_rate_percent": round(passed / total * 100, 2),
+                "average_duration_ms": duration,
+                "status": "passed" if passed == total else "partial" if passed else "failed",
+                "source": "persisted_model_benchmark_execution",
+            }
+        return evidence
 
     def _evaluate_metadata(
         self,
@@ -393,7 +440,11 @@ class ModelEvaluator:
             ),
         }
 
-    def evaluate(self, model: ModelRecord) -> dict[str, Any]:
+    def evaluate(
+        self,
+        model: ModelRecord,
+        execution_evidence: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
 
         capability_result = self._evaluate_capabilities(model)
 
@@ -408,9 +459,14 @@ class ModelEvaluator:
             capability_result,
         )
 
-        task_suitability = self._evaluate_task_suitability(
-            capability_result,
-        )
+        measured = self._normalise_execution_evidence(execution_evidence)
+        task_suitability = self._evaluate_task_suitability(capability_result, measured)
+        readiness_result["execution_tested"] = bool(measured)
+        if measured:
+            readiness_result["note"] = (
+                "Provider availability is supplemented by persisted benchmark inference results; "
+                "these results apply only to the recorded benchmark categories."
+            )
 
         counts = capability_result["counts"]
 
@@ -448,6 +504,8 @@ class ModelEvaluator:
 
             "task_suitability": task_suitability,
 
+            "execution_evidence": measured,
+
             "readiness": readiness_result,
 
             "evidence_quality": evidence_result,
@@ -476,8 +534,8 @@ class ModelEvaluator:
                     metadata_result["total_fields"]
                 ),
                 "evaluation_method": "evidence_based",
-                "benchmark_performed": False,
-                "execution_tested": False,
+                "benchmark_performed": bool(measured),
+                "execution_tested": bool(measured),
             },
         }
 

@@ -540,6 +540,7 @@ def test_scheduler_allocates_local_model_for_file_generation_without_docker(tmp_
 
         def allocate(self, **kwargs):
             assert kwargs["execution_scope"] == "local"
+            assert kwargs["benchmark_category"] == "coding"
             return {"status": "allocated", "selected_model": {
                 "model_id": "qwen3.5:9b", "provider": "ollama", "context_length": 4096,
             }}

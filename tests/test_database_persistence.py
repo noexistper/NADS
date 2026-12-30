@@ -602,10 +602,10 @@ def test_benchmark_runs_persist_and_compare(test_database):
         "scoring_method": "deterministic_reference_v1",
         "category_scores": {"reasoning": 75.0, "coding": 60.0},
         "results": [
-            {"test_id": "reasoning-one", "category": "reasoning", "passed": True,
+            {"test_id": "reasoning-one", "category": "reasoning", "passed": True, "execution_time_ms": 10,
              "prompt_tokens": 8, "completion_tokens": 3,
              "metadata": {"cost": {"currency": "USD", "amount": 0.0002, "basis": "pricing_estimate"}}},
-            {"test_id": "coding-one", "category": "coding", "passed": False,
+            {"test_id": "coding-one", "category": "coding", "passed": False, "execution_time_ms": 20,
              "prompt_tokens": 4, "completion_tokens": 2,
              "metadata": {"cost": {"currency": "USD", "amount": None, "basis": "unknown"}}},
         ],
@@ -640,6 +640,12 @@ def test_benchmark_runs_persist_and_compare(test_database):
     assert comparison[0]["best_score_percent"] == 85.0
     assert comparison[0]["passed_tests"] == 6
     assert comparison[1]["benchmark_runs"] == 0
+    measured = repository.execution_evidence("ollama:test-model")
+    assert measured[0]["category"] == "coding"
+    assert measured[0]["total_tests"] == 2
+    assert measured[0]["passed_tests"] == 1
+    assert measured[0]["average_score_percent"] == 75.0
+    assert measured[0]["average_duration_ms"] == 20.0
 
     coding_comparison = repository.compare(
         ["ollama:test-model"],

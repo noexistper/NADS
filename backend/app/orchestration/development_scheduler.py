@@ -308,6 +308,11 @@ class DevelopmentTaskScheduler:
         budgets["task_token_limit"] = int(task_limit) if task_type in MODEL_TASKS and task_limit is not None else None
         allocation = {"provider": "local", "model_id": None, "confirmed_coding": False}
         repair_history = list(task.get("repair_history", [])) if task_type == "debug_repair" else []
+        benchmark_category = (
+            "reasoning" if task_type in {"requirements_analysis", "architecture", "requirement_validation", "delivery"}
+            else "summarisation" if task_type == "documentation"
+            else "coding"
+        )
         repair_escalation = None
         if task_type in MODEL_TASKS:
             excluded_models = []
@@ -317,6 +322,7 @@ class DevelopmentTaskScheduler:
                 excluded_models = [last_repair["model_id"]]
                 allocated = await self._allocate_coding_model(
                     estimated_context, excluded_models, session.get("project_id"),
+                    benchmark_category=benchmark_category,
                 )
                 if allocated.get("status") == "allocated":
                     repair_escalation = {"status": "alternate_local_model_selected",
@@ -326,9 +332,15 @@ class DevelopmentTaskScheduler:
                     repair_escalation = {"status": "no_alternative_local_model",
                                          "from_model": last_repair["model_id"],
                                          "reason": "No other available local coding model met capability, context, and resource policy; retry uses a changed strategy."}
-                    allocated = await self._allocate_coding_model(estimated_context, project_id=session.get("project_id"))
+                    allocated = await self._allocate_coding_model(
+                        estimated_context, project_id=session.get("project_id"),
+                        benchmark_category=benchmark_category,
+                    )
             else:
-                allocated = await self._allocate_coding_model(estimated_context, project_id=session.get("project_id"))
+                allocated = await self._allocate_coding_model(
+                    estimated_context, project_id=session.get("project_id"),
+                    benchmark_category=benchmark_category,
+                )
             selected = allocated.get("selected_model")
             if allocated.get("status") != "allocated" or selected is None:
                 if allocated.get("status") in {"manual_selection_required", "selection_confirmation_required"}:
@@ -564,6 +576,7 @@ class DevelopmentTaskScheduler:
     async def _allocate_coding_model(
         self, estimated_context: int, excluded_model_ids: list[str] | None = None,
         project_id: str | None = None,
+        benchmark_category: str | None = None,
     ) -> dict:
         try:
             owner_id = get_current_principal_id()
@@ -581,7 +594,7 @@ class DevelopmentTaskScheduler:
             required_capabilities=["coding"], min_context_length=estimated_context,
             excluded_model_ids=excluded_model_ids, resource_policy=self.resource_policy,
             require_execution_adapter=True, execution_scope="local", required_operation="generation",
-            project_id=project_id,
+            project_id=project_id, benchmark_category=benchmark_category,
         )
         if allocated.get("status") == "allocated":
             return allocated
@@ -641,7 +654,7 @@ class DevelopmentTaskScheduler:
                 required_capabilities=["coding"], min_context_length=estimated_context,
                 preferred_model_id=candidate.model_id, resource_policy=self.resource_policy,
                 require_execution_adapter=True, execution_scope="local", required_operation="generation",
-                project_id=project_id,
+                project_id=project_id, benchmark_category=benchmark_category,
             )
             if allocated.get("status") == "allocated":
                 return allocated
